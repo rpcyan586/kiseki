@@ -57,7 +57,7 @@ and two Z motors level the gantry. Its config is
 | Sovol SV06 ACE built-in host (a process, `kiseki-linux`) | Linux | socket pair | tested |
 | BTT SKR Pico V1.0 | RP2040 | USB | built |
 | Sovol SV08 main board | STM32F103VE | USB | built: all six motors on four STEP ports and their driver lines; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
-| Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater polarity, thermistor pull-up, crystal, Katapult offset, driver values) are placeholders |
+| Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater and fan polarity, thermistor pull-up, driver values) are placeholders |
 | Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | partly built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only) and LDC1612; not its accelerometer and MAX31865 (no SPI) |
 
 The two SV06 ACE boards have board files and a printer config. The main
@@ -79,7 +79,7 @@ The SV08 toolhead's image builds from its board file (the STM32F103CB on
 USB, its extruder's driver on the USART3 single wire). The SV08 main
 board's STM32F103VE is a build target with its six driver lines
 (TIM6/TIM7 and DMA2) and its six motors on four STEP ports (burst over
-several ports, 1 step per 10 kHz tick with all six driven: an estimate,
+several ports, 2 steps per 10 kHz tick with all six driven: an estimate,
 unmeasured). The whole board's image builds within the F103 frame and
 size budgets ([`fw/README.md`](../../fw/README.md) "Sovol SV08
 boards"). The SHT36

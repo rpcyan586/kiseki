@@ -3734,10 +3734,11 @@ cargo fw build --test-config fw/test-configs/sv08-main.kdl   # all six motors (b
   Katapult, USB on PA12/PA11, the extruder's TMC2209 on the USART3 single
   wire (PB10), the heater, the thermistor, four fan outputs and the SPI2
   bus. Its most complete image is `fw/test-configs/sv08-toolhead.kdl`.
-  The owner's stock configuration for the board has not been read, so
-  the crystal, the Katapult offset, the output polarities, the driver's
-  address and sense resistor and the thermistor's pull-up are
-  placeholders in the board file, not evidence.
+  The crystal (8 MHz) and the Katapult offset (8 KiB) are the owner's
+  statement. The owner's stock configuration for the board has not been
+  read, so the output polarities, the driver's address, sense resistor
+  and line idle and the thermistor's pull-up are placeholders in the
+  board file, not evidence.
 * **The STM32F103VE.** The main board's part: the high-density die of
   the STM32F103RE (512 KiB flash, 64 KiB SRAM) in LQFP100, built with its
   own chip feature `stm32f103ve` (embassy's pin set for the package, which

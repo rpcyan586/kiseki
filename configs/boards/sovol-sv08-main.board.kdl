@@ -12,10 +12,12 @@
 //   [CFG] The owner's printer configuration, read for printer facts only (polarities, sense
 //         resistor, driver address, the firmware's USB link, the display header's pin aliases;
 //         not committed).
+//   [OWN] The owner's statement, 2026-12-25: STM32F103VET6 with 512 KiB flash, 8 MHz crystal, 8 KiB
+//         bootloader offset, USB to the Linux host on PA11/PA12.
 //   [DS]  DS5792 Rev 13 (STM32F103xC/D/E datasheet), Table 5 "High-density STM32F103xx pin
 //         definitions" (LQFP100 column).
 // No board schematic beyond the MCU sheet is published: every electrical fact below that is not in
-// [PIN], [MCU] or [CFG] (pulls, what an undriven pin does) is UNVERIFIED.
+// [PIN], [MCU], [CFG] or [OWN] (pulls, what an undriven pin does) is UNVERIFIED.
 //
 // Names: [PIN] labels the connectors in English on the photo ("X-axis motor", "Heatbed thermal");
 // the short names below are ours, after those labels and the net names in [MCU] (MC_LIMIT_X1,
@@ -41,12 +43,10 @@ board {
 // ---------------------------------------------------------------- MCU
 
 mcu "STM32F103VE" {
-    // U14 STM32F103VET6, LQFP-100 [MCU]; 512 KiB flash, 64 KiB RAM [DS]. The crystal's frequency is
-    // not in [MCU]: 8 MHz is a PLACEHOLDER, not evidence. UNVERIFIED: read the crystal's marking.
+    // U14 STM32F103VET6, LQFP-100 [MCU, OWN]; 512 KiB flash, 64 KiB RAM [DS]. 8 MHz crystal [OWN].
     hse-hz 8_000_000
-    // Katapult is the board's bootloader (owner, 2026-12-20). Its application offset is not known
-    // here: 8 KiB (`0x2000`) is a PLACEHOLDER, not evidence. UNVERIFIED: the owner's Katapult build
-    // configuration for this board. Katapult must be built with the same offset.
+    // Katapult is the board's bootloader (owner, 2026-12-20), with the application at 8 KiB
+    // (`0x2000`) [OWN].
     bootloader "katapult" offset=0x2000
     flash-kib 512
     // SWD is PA13/PA14 on every F103 ([DS] Table 5; RM0008 Rev 21, Table 219, p. 1082). UNVERIFIED:
@@ -56,7 +56,7 @@ mcu "STM32F103VE" {
 
 // ---------------------------------------------------------------- Link to the host
 
-// USB full speed on PA12 (D+) / PA11 (D-) [MCU: MC_USB_P, MC_USB_N; DS Table 5], wired on the PCB to
+// USB full speed on PA12 (D+) / PA11 (D-) [OWN; MCU: MC_USB_P, MC_USB_N; DS Table 5], wired on the PCB to
 // the H616 host: [CFG] reaches the board as a USB serial device. Both pins are free here. The F103
 // has no internal D+ pull-up: the image supports a fixed one on the board (it pulls D+ low for 10 ms
 // at start); UNVERIFIED that this board's is fixed and not switched by a GPIO.

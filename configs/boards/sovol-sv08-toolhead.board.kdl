@@ -10,12 +10,13 @@
 //         no other part and no values beyond those three.
 //   [DS]  DS5319 Rev 20 (STM32F103x8/xB datasheet), Table 5 "Medium-density STM32F103xx pin
 //         definitions", pp. 28-31, LQFP48 column.
+//   [OWN] The owner's statement, 2026-12-25: STM32F103 with 128 KiB flash, 8 MHz crystal, 8 KiB
+//         bootloader offset, USB on PA11/PA12.
 // The owner's stock printer configuration for this board has not been read. Every value that only
 // it (or the board) could give is a PLACEHOLDER below, a stand-in that lets the file load and the
-// image build and is not evidence of anything: the crystal, the Katapult offset, the output
-// polarities, the driver's address, sense resistor and line idle, the thermistor's pull-up. Each is
-// marked PLACEHOLDER where it is set. Do not run a heater on this file before those are read and
-// measured.
+// image build and is not evidence of anything: the output polarities, the driver's address, sense
+// resistor and line idle, the thermistor's pull-up. Each is marked PLACEHOLDER where it is set. Do
+// not run a heater on this file before those are read and measured.
 //
 // The firmware builds for it (`cargo fw build --board sovol-sv08-toolhead`): USB link, the
 // extruder's driver on its single wire, heater, thermistor, the four fan outputs and the probe
@@ -34,14 +35,12 @@ board {
 
 // ---------------------------------------------------------------- MCU
 
-// U5 STM32F103CBT6, LQFP-48, 128 KiB flash, 20 KiB RAM [MCU] ([DS]).
+// U5 STM32F103CBT6, LQFP-48 [MCU], 128 KiB flash [OWN], 20 KiB RAM [DS].
 mcu "STM32F103CB" {
-    // The crystal's frequency is not in [MCU] (OSC_IN and OSC_OUT only): 8 MHz is a PLACEHOLDER.
-    // UNVERIFIED: read the crystal's marking.
+    // 8 MHz crystal [OWN].
     hse-hz 8_000_000
-    // Katapult is the bootloader on the SV08 (owner, 2026-12-20). The offset 8 KiB (`0x2000`) is a
-    // PLACEHOLDER. UNVERIFIED: the owner's Katapult build for this board (offset, flash and RAM
-    // size; docs/katapult-interface.md "STM32F103").
+    // Katapult is the bootloader on the SV08 (owner, 2026-12-20), with the application at 8 KiB
+    // (`0x2000`) [OWN].
     bootloader "katapult" offset=0x2000
     flash-kib 128
     // SWD is PA13/PA14 on every F103 (RM0008 Rev 21, Table 219, p. 1082). [MCU] shows SWDIO and
@@ -52,7 +51,7 @@ mcu "STM32F103CB" {
 // ---------------------------------------------------------------- Link to the host
 
 // USB full speed: USB_P PA12 (D+), USB_N PA11 (D-) on the "USB" connector (USB_N, GND, USB_P) [PIN]
-// ([DS] Table 5). A second connector "uart" (GND, TX PA9, RX PA10, 5 V) [PIN] carries USART1 (MC_LD_TX,
+// ([OWN]; [DS] Table 5). A second connector "uart" (GND, TX PA9, RX PA10, 5 V) [PIN] carries USART1 (MC_LD_TX,
 // MC_LD_RX [MCU]): not a link of this firmware. UNVERIFIED: that the board's D+ pull-up is fixed,
 // not switched by a GPIO (a switched one would leave the device unseen); the image supports a fixed one.
 link "usb" {
