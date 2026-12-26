@@ -44,6 +44,27 @@ pub const EDDY_PROBE_MAX_HOMING_SPEED: f64 = 10.0;
 pub const EDDY_PROBE_STOP_LATENCY_S: f64 = 0.008;
 /// Lowest `home-trigger-height`, mm (eddy-ng's minimum).
 pub const EDDY_PROBE_LOWEST_TRIGGER_HEIGHT: f64 = 1.0;
+
+/// How far below the highest calibrated height `top` a move toward the bed
+/// that waits for the range ends, so that the reading after it is well
+/// inside: 1 mm, or halfway to `above`, the height it must stay above.
+pub fn range_entry(above: f64, top: f64) -> f64 {
+    top - ((top - above) / 2.0).min(1.0)
+}
+/// With Z homed before an eddy probe home, the approach is never commanded below
+/// `trigger height - HOMED_APPROACH_BELOW` of the known Z, mm.
+pub const HOMED_APPROACH_BELOW: f64 = 1.5;
+/// ... and never below this known Z, mm.
+pub const HOMED_APPROACH_FLOOR: f64 = 0.3;
+
+/// The lowest known Z an eddy probe approach may be commanded to when Z was
+/// homed before it (a guard against an eddy probe that reads "far" all the way
+/// down: the approach then stops above the bed instead of running the full
+/// travel bound).
+pub fn homed_approach_floor(trigger: f64) -> f64 {
+    (trigger - HOMED_APPROACH_BELOW).max(HOMED_APPROACH_FLOOR)
+}
+
 /// Calibration fit: degree of the Chebyshev series (PROPOSED; eddy-ng
 /// fits degree 9 too: a degree-5 fit of the simulator's exponential model
 /// leaves 16 µm RMS, degree 9 under 1 µm).
@@ -322,13 +343,18 @@ impl EddyProbeConfig {
         EDDY_PROBE_STOP_LATENCY_S + extra.max(0.0) * 1e-6
     }
 
+    /// What the trigger samples after the first add to the stop latency, s:
+    /// one conversion each.
+    pub fn extra_trigger_s(&self) -> f64 {
+        f64::from(self.trigger_samples.saturating_sub(1)) * self.conversion_s()
+    }
+
     /// The homing speed limit of this eddy probe, mm/s: at most
     /// [`EDDY_PROBE_MAX_HOMING_SPEED`] and at most a quarter of the trigger
     /// height per worst-case stop latency (one more conversion per extra
     /// trigger sample).
     pub fn max_homing_speed(&self) -> f64 {
-        let lat = self.stop_latency_s()
-            + f64::from(self.trigger_samples.saturating_sub(1)) * self.conversion_s();
+        let lat = self.stop_latency_s() + self.extra_trigger_s();
         EDDY_PROBE_MAX_HOMING_SPEED.min(0.25 * self.trigger_height / lat)
     }
 }

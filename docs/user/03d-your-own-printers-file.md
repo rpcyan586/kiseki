@@ -27,6 +27,7 @@ simulator. They show features the real configs do not use:
 |---|---|
 | `configs/sim/trident-manta-extras.kdl` | The Trident with extra fans, sensors and a case light. |
 | `configs/sim/trident-eddy.kdl` | The Trident with an eddy probe on the EBB36 as its Z endstop, for Z tilt with an eddy probe. |
+| `configs/sim/sovol-sv08-eddy.kdl` | A CoreXY with four Z motors and an eddy probe on a board of its own as its Z endstop, for the quad gantry level with an eddy probe. |
 | `configs/sim/corexy-4z-ebb36.kdl` | A CoreXY printer with four Z motors and an EBB36 toolhead. |
 | `configs/sim/sovol-zero-sim.kdl` | A fast CoreXY printer (1200 mm/s). |
 

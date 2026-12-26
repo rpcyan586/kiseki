@@ -5804,6 +5804,8 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             axes: &axes,
             probing: &probing,
             bed_bounds: bed_bounds.as_ref(),
+            eddy: eddy_probe.as_ref(),
+            kin_max_velocity,
             has_bed_bounds,
             z_tilt: z_tilt_at.as_ref(),
         },

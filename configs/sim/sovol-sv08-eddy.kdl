@@ -1,0 +1,56 @@
+// TEST FIXTURE, simulator only: the four-Z CoreXY of
+// `sovol-sv08-burst-groups.kdl` with an eddy probe as the Z endstop instead
+// of its switch probe, for `quad-gantry-level` with an eddy probe. The coil
+// is that of a BTT Eddy USB, a device of its own, so a stop reaches the Z
+// motors through the host. Every value here is a stand-in, none is read from
+// a real printer: this is NOT a hardware config.
+//
+// Run it on the simulator (the simulator's model calibration stands in for
+// a measured one):
+//   ks-printer serve --config configs/sim/sovol-sv08-eddy.kdl --sim
+format-version 1
+include "sovol-sv08-burst-groups.kdl"
+
+device "eddy" board="btt-eddy-usb" {
+    link "usb" id="eddy"
+}
+
+axis "z" {
+    // Z 0 is the nozzle on the bed by the probe's calibration.
+    endstop eddy-probe="probe"
+    remove probe-offset
+    homing {
+        remove position
+        remove second-speed
+        direction "min"
+        speed 8
+        retract 3
+        // Where the COIL goes for Z homing.
+        xy-position 175 175
+    }
+}
+
+i2c-bus "ldc-i2c" from="eddy:LDC-I2C-BUS"
+eddy-probe "probe" from="eddy:LDC" bus="ldc-i2c" {
+    // Coil centre minus nozzle, mm: 25 mm behind the nozzle.
+    offset x=0 y=25
+    home-trigger-height 2
+    calibrate {
+        height 5
+        step 0.1
+        speed 2
+    }
+}
+
+probing {
+    // The switch probe's descent settings go.
+    remove lift
+    remove probe-speed
+    remove sample-retract
+    speed 200
+    scan-height 3
+    samples 2
+    sample-tolerance 0.02
+    settle-ms 50
+    dwell-ms 100
+}

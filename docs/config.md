@@ -34,6 +34,7 @@ Examples:
 | `configs/machines/deadender.kdl`, `configs/machines/bigfoot.kdl` | the owner's Ender 3 and Trident: each `include`s the representative config above and sets the values specific to that machine (device ids, probe offsets and Z homing position, eddy tuning, probing tolerances). Tuning from hardware tests goes here, so the tested configs stay fixed (saved data beside them is git-ignored); only a load check reads them |
 | `configs/sim/trident-manta-extras.kdl` | test fixture: `include`s the Trident config and adds outputs and sensors that are not on the real printer (bound fans, the `chamber` and `bay` sensors, a case light) for the simulator tests; `configs/sim/trident-chamber-heat.kdl` adds a third heater on top |
 | `configs/sim/trident-eddy.kdl` | test fixture: the Trident config with an eddy probe (LDC1612 on the EBB36's I2C header, 20 mm behind the nozzle) as the Z endstop instead of its switch probe, `probing { scan-height 3 }` and a `z-tilt` sized for the reading window: Z tilt with the eddy probe on the simulator (not a hardware config) |
+| `configs/sim/sovol-sv08-eddy.kdl` | test fixture: `include`s the four-Z CoreXY of `configs/sim/sovol-sv08-burst-groups.kdl`, with an eddy probe (a BTT Eddy USB, 25 mm behind the nozzle) as the Z endstop: the quad gantry level with an eddy probe on the simulator (not a hardware config) |
 | `configs/sim/corexy-4z-ebb36.kdl` | CoreXY, four Z motors on a simulator-only 7-port mainboard (`configs/sim/kiseki-sim-mainboard`), Z probe on the EBB36's `Probe` header on CAN |
 | `configs/sim/sovol-zero-sim.kdl` | simulator-only model of a fast CoreXY (1,200 mm/s, 40,000 mm/s^2, 152 mm bed; USB main board, CAN toolhead), for host-speed measurements |
 
@@ -1164,8 +1165,36 @@ writes `point`s replaces the included file's.
   and `QUAD_GANTRY_LEVEL` is refused.
 * `travel-height` plus `retries` times `max-correction` above Z's
   `position-max`
-* an eddy probe as the Z endstop. A switch-type probe or a load cell is
-  needed, with the same Z homing and `probing` rules as for `z-tilt`.
+* a Z endstop that is not a probe, or Z homing that is not toward `min` at
+  an `xy-position`. A switch-type probe, a load cell or an eddy probe can
+  level a gantry, with the `probing` rules of `z-tilt`.
+
+In the first pass `max-depth` holds in both directions: a bed that reads
+more than `max-depth` above the expected one ends the run too.
+
+**With an eddy probe** a `point` is where the coil measures, and what the
+probe can reach follows from the coil's `offset` in `eddy-probe`. Only the
+first pass goes down to look for the bed. The later ones read from
+`scan-height`, or from twice the last correction plus 1 mm when that is
+more. The search stops at `home-trigger-height` less 1.5 mm, and at least
+0.3 mm, above the expected bed, so with the defaults it finds a bed down to
+4.5 mm low. `ks-printer check` prints the real depth. These are load
+errors as well, and `QUAD_GANTRY_LEVEL`'s parameters are held to the same
+rules:
+
+* a [reading window](#probing) or a guard height that does not fit, with
+  `D` a quarter of `max-correction`, plus twice `sample-tolerance`, plus
+  0.1 mm
+* `2 x max-correction + 1 mm + D` above `calibrate { height }`: after such
+  a correction the coil would be out of range. With `height 5` and the
+  default `sample-tolerance`, `max-correction` can be up to 1.72 mm.
+* a coil too far from the nozzle for the tilt that the first pass allows
+  for: `retries` times `max-correction`, or `travel-height` when that is
+  more. The guard height covers a gantry that is out by that much at every
+  corner. It must stay 0.25 mm below the height at which the first pass
+  reads (4 mm with `height 5` and `scan-height 3`), and 0.25 mm below
+  `travel-height - max-depth`.
+* without `bed-bounds`, a `point` outside the X and Y limits
 
 ### Probing
 

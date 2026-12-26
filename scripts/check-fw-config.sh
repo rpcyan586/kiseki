@@ -148,6 +148,7 @@ bfw --config configs/printers/ender3-skr-mini-test-fixture.kdl --device main
 bfw --config configs/printers/trident-manta-ebb36.kdl --device main
 bfw --config configs/printers/ender3-skr-mini-eddy.kdl --device main
 bfw --config configs/printers/ender3-skr-mini-eddy.kdl --device eddy
+bfw --config configs/sim/sovol-sv08-eddy.kdl --device eddy
 bfw --config configs/printers/trident-manta-ebb36.kdl --device tool
 bfw --config configs/printers/sovol-zero.kdl --device main
 bfw --config configs/printers/sovol-zero.kdl --device toolhead
