@@ -1257,7 +1257,10 @@ task's poll frame (1.1 KiB above `install`). Now:
   now at most 1 448 bytes (the halves' step, with the Z motor group; the
   second step 592, `MotionStore::init` and the link side's `store` 1 136
   each). `BoardLink::device_id` is not inlined for the same reason: a
-  configured device id took 250 bytes in the halves' step. A one-motor
+  configured device id took 250 bytes in the halves' step. A bench image
+  (`bench-stream`) keeps its statistics windows in a static, built in a
+  frame of their own; in the link half they took 350 bytes more. Its
+  halves' step is 1 488 bytes with the Z motor group. A one-motor
   image keeps the halves inline: the extra step boundary costs about 350
   bytes of flash, which the F103 toolhead images at their size budget
   cannot spare.

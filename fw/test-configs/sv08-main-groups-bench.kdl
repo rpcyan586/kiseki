@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The bench image of the Sovol SV08 main board with its Z motors as one
+// group: `ks-device tick-bench`, split and with `--joined`. Driver enables
+// held inactive, no driver register traffic. Hardware tests 489 and 493. Its
+// boot step is the bench image nearest the STM32F103's stack frame budget
+// (fw/README.md "Boot stack").
+test-build board="sovol-sv08-main" {
+    clippy
+    features "bench-stream"
+}
+firmware { motor-groups "Z1+Z2+Z3+Z4"; }

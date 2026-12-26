@@ -624,6 +624,13 @@
     neopixel "off"
     log "on"
 
+[sv08-main-groups-bench] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve,bench-stream hash=0x00f405442f99a304
+    board "sovol-sv08-main"
+    link "usb"
+    motor-groups "Z1+Z2+Z3+Z4"
+    neopixel "off"
+    log "on"
+
 [sv08-main-port-d] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve hash=0x00f40544b7422c91
     board "sovol-sv08-main"
     link "usb"

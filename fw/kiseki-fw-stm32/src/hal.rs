@@ -951,6 +951,8 @@ pub fn take_stats() -> Stats {
 #[cfg(feature = "bench-stream")]
 #[derive(Clone, Copy, Default)]
 struct BenchWindows {
+    /// The last snapshot of the motion interrupt's statistics (means).
+    last: Stats,
     /// Window of the 10 s log (`status.rs`).
     log: Window,
     /// Window of `kiseki/system/timing` (reset by the host).
@@ -1486,11 +1488,20 @@ pub struct BoardLink {
     /// the LED port's; only in an image with the accelerometer.
     #[cfg(accelerometer)]
     accel: &'static mut kiseki_fw_core::AccelPort,
-    /// The last snapshot of the motion interrupt's statistics (means).
+    /// In a static like the LED port's: built in place, it put the boot step of
+    /// the six-motor SV08 main board over the STM32F103's frame budget.
     #[cfg(feature = "bench-stream")]
-    last: Stats,
-    #[cfg(feature = "bench-stream")]
-    windows: BenchWindows,
+    windows: &'static mut BenchWindows,
+}
+
+/// [`BoardLink`]'s statistics windows, in their static. Not inlined: the
+/// compiler builds the value on the stack first, in this frame then and not
+/// in the boot step's.
+#[cfg(feature = "bench-stream")]
+#[inline(never)]
+fn bench_windows() -> &'static mut BenchWindows {
+    static WINDOWS: static_cell::StaticCell<BenchWindows> = static_cell::StaticCell::new();
+    WINDOWS.init_with(BenchWindows::default)
 }
 
 impl BoardLink {
@@ -1513,9 +1524,7 @@ impl BoardLink {
             #[cfg(accelerometer)]
             accel: ACCEL_PORT.init_with(kiseki_fw_core::AccelPort::new),
             #[cfg(feature = "bench-stream")]
-            last: Stats::default(),
-            #[cfg(feature = "bench-stream")]
-            windows: BenchWindows::default(),
+            windows: bench_windows(),
         }
     }
 
@@ -1549,7 +1558,7 @@ impl BoardLink {
     #[cfg(feature = "bench-stream")]
     fn fold(&mut self) {
         let s = take_stats();
-        self.last = s;
+        self.windows.last = s;
         let mut w = Window {
             tick: s.tick.0,
             fast: s.fast.0,
@@ -1595,7 +1604,7 @@ impl BoardLink {
     #[cfg_attr(not(log), allow(dead_code))] // read by the statistics line only
     pub fn take_log_window(&mut self) -> (Window, Stats) {
         self.fold();
-        (core::mem::take(&mut self.windows.log), self.last)
+        (core::mem::take(&mut self.windows.log), self.windows.last)
     }
 }
 
@@ -2261,7 +2270,7 @@ impl Clock for BoardLink {
             self.windows.split,
         );
         let now = crate::status::MOTION_TICKS.load(Ordering::Relaxed);
-        let s = self.last;
+        let s = self.windows.last;
         let mut chore_typical = [0; kiseki_fw_core::Chore::COUNT];
         for (o, c) in chore_typical.iter_mut().zip(s.chores) {
             *o = c.1;
@@ -2358,7 +2367,7 @@ impl Clock for BoardLink {
             t
         };
         if reset {
-            let b = &mut self.windows;
+            let b = &mut *self.windows;
             b.host = Window::default();
             b.split = MotionSplit::default();
             b.host_ticks0 = now;
