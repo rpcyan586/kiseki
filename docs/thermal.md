@@ -179,7 +179,7 @@ temperatures.
   is the 30 s window: ~306 °C at a 260 °C target.
 * **Reset hi-Z window**: between reset and the first instructions of
   `main` every pin floats; a heater gate is then held only by the board's
-  pull-down (fitted on the SKR's MOSFET gates per schematic, not measured: hwtest 61).
+  pull-down (fitted on the SKR's MOSFET gates per schematic, not measured).
 * **Ambient / enclosure**: the models assume a fixed ambient; an enclosure
   heating up changes the hold duty (model consistency may fault; bang-bang
   unaffected).
@@ -808,7 +808,8 @@ addresses. CLI `neopixel <name> <r> <g> <b> [<w>] [@<n>|@<a>-<b>]`. An
 The simulated chain decodes the encoder's waveform against both
 datasheets; it does not model the timer's preload by one period, the
 final 0 word, the DMA request pending while the channel is disabled or
-the end-of-frame detection. Those rest on RM0444 until hwtest 182 runs.
+the end-of-frame detection. Those rest on RM0444
+and are not measured.
 
 ## Sensor models
 

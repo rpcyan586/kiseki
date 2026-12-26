@@ -65,7 +65,8 @@ file yet.
 | cartesian and CoreXY printers | tested |
 | TMC2209 drivers | tested |
 | TMC5160 drivers, soldered to the board | tested |
-| TMC5160 and TMC2209 modules in driver sockets (Manta, Octopus) | tested |
+| TMC2209 modules in driver sockets (Manta, Octopus) | tested on the Manta |
+| TMC5160 modules in driver sockets (Manta, Octopus) | not tested |
 | `SET_TMC_FIELD` (driver bridges off while steps run) | tested |
 | Driver registers read or written by a program (`driver.reg.read`, `driver.reg.write`) | not tested |
 | `burst` step output | tested |

@@ -29,8 +29,15 @@ The **Ender 3** has a BTT SKR Mini E3 V3.0 and a BTT Eddy USB probe,
 both on USB. Its config is
 `configs/printers/ender3-skr-mini-eddy.kdl`.
 
-The **Voron Trident**, with a Manta M8P and two EBB36 toolhead boards, is
-the next target. Its config runs on the simulator and its images build.
+The **Voron Trident**, with a Manta M8P and two EBB36 toolhead boards, has
+homed X and Y without switches and Z on a switch. It has not heated,
+levelled its bed or printed. Its config is
+`configs/printers/trident-manta-ebb36.kdl`.
+
+The **Sovol SV06 ACE** has its main board on a UART of the printer's own
+Linux host and its toolhead on USB. Z homes on the toolhead's load cell,
+and two Z motors level the gantry. Its config is
+`configs/printers/sovol-sv06-ace.kdl`.
 
 ## Boards
 
@@ -40,35 +47,32 @@ the next target. Its config runs on the simulator and its images build.
 | BTT Eddy USB | RP2040 | USB | tested; the image with the motion tick on core 1 built |
 | Sovol Zero main board | STM32H750 | USB, with a CAN bridge | tested |
 | Sovol Zero toolhead | STM32F103 | CAN | tested |
-| BTT EBB36 CAN V1.2 | STM32G0B1 | CAN or USB | built |
-| BTT Manta M8P V2.0 | STM32H723 | USB, with a CAN bridge | built |
+| BTT EBB36 CAN V1.2 | STM32G0B1 | CAN or USB | tested |
+| BTT Manta M8P V2.0 | STM32H723 | USB, with a CAN bridge | tested; its CAN bridge built |
 | BTT Octopus V1.1 | STM32H723 | USB, with a CAN bridge | built |
 | none (a build-check fixture) | STM32H743 | USB, with a CAN bridge | built |
 | BTT Octopus V1.1 | STM32F407, F446, F429 | USB or CAN | built; the F407's and F429's 12 MHz crystal is unverified, and the firmware does not measure it |
-| Sovol SV06 ACE main board | GD32F425 | UART | built |
-| Sovol SV06 ACE toolhead | STM32F103CB | USB | built |
-| Sovol SV06 ACE built-in host (a process, `kiseki-linux`) | Linux | socket pair | built |
+| Sovol SV06 ACE main board | GD32F425 | UART | tested |
+| Sovol SV06 ACE toolhead | STM32F103CB | USB | tested |
+| Sovol SV06 ACE built-in host (a process, `kiseki-linux`) | Linux | socket pair | tested |
 | BTT SKR Pico V1.0 | RP2040 | USB | built |
 | Sovol SV08 main board | STM32F103VE | USB | built: all six motors on four STEP ports and their driver lines; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
 | Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater polarity, thermistor pull-up, crystal, Katapult offset, driver values) are placeholders |
 | Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | partly built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only) and LDC1612; not its accelerometer and MAX31865 (no SPI) |
 
-The two SV06 ACE boards have board files and a printer config that runs
-on the simulator. The main board's image builds from that config: its
-GD32F425 as part of the STM32F4 family, with the UART host link and its
-four drivers on single-wire lines; the toolhead's as the STM32F103CB, on
-USB, with its extruder's driver on a USART single wire. It boots behind
-Katapult at 8 KiB over USB, which needs a 128 KiB flash window for the
-image. The SKR Pico has a
-board file, its
-RP2040 build options and a simulated printer
+The two SV06 ACE boards have board files and a printer config. The main
+board's image builds from that config: its GD32F425 as part of the
+STM32F4 family, with the UART host link and its four drivers on
+single-wire lines; the toolhead's as the STM32F103CB, on USB, with its
+extruder's driver on a USART single wire. It boots behind Katapult at 8
+KiB over USB, which needs a 128 KiB flash window for the image. The SKR
+Pico has a board file, its RP2040 build options and a simulated printer
 (`configs/sim/cartesian-skr-pico.kdl`); its image drives the four motors
-and their TMC2209s, the heaters, the fans on PWM slices, the thermistors,
-the inputs and the RGB LED chain, with the motion tick and the burst step
-output on core 1;
-a `motors-only` bench image drives the motors only. What is not built on
-the RP2040 is listed in [`docs/rp2040.md`](../rp2040.md) "What the image
-drives".
+and their TMC2209s, the heaters, the fans on PWM slices, the
+thermistors, the inputs and the RGB LED chain, with the motion tick and
+the burst step output on core 1; a `motors-only` bench image drives the
+motors only. What is not built on the RP2040 is listed in
+[`docs/rp2040.md`](../rp2040.md) "What the image drives".
 
 The SV08 and SHT36 V3 boards have board files and no printer config.
 The SV08 toolhead's image builds from its board file (the STM32F103CB on
@@ -93,27 +97,27 @@ Image sizes and their budgets are in "Size" in
 | boot, identify, clock synchronisation | tested | [chapter 3](03-wire-protocol.md) |
 | USB link (STM32G0, STM32H7, RP2040) | tested | [chapter 3](03-wire-protocol.md) |
 | CAN link on the STM32F103 | tested | [chapter 3](03-wire-protocol.md) |
-| CAN link on the STM32G0 (EBB36) | built | [chapter 3](03-wire-protocol.md) |
+| CAN link on the STM32G0 (EBB36) | tested | [chapter 3](03-wire-protocol.md) |
 | CAN link on the STM32F4 (Octopus V1.1 F407, F446, F429) | built | `fw/README.md` "STM32F4 and GD32F425" |
 | CAN link on the RP2040, the controller by PIO (SHT36 V3) | built | `docs/rp2040.md` "CAN link" |
-| USB link on the STM32F103 (SV06 ACE toolhead) | built | `fw/README.md` |
-| UART link on the STM32F4 (SV06 ACE main board) | built | `fw/README.md` "UART link" |
+| USB link on the STM32F103 (SV06 ACE toolhead) | tested | `fw/README.md` |
+| UART link on the STM32F4 (SV06 ACE main board) | tested | `fw/README.md` "UART link" |
 | CAN bridge in a main board, STM32H750 | tested | `docs/gs-usb-interface.md` |
 | CAN bridge in a main board, STM32H723 | built | `docs/gs-usb-interface.md` |
 | `burst` step output | tested | [chapter 6](06-step-output-and-drivers.md) |
 | `precise-dma` step output (STM32H7) | tested on the H750; built on the H723 | [chapter 6a](06a-dma-step-output.md) |
 | `precise-pio` step output (RP2040) | built; tested on the bare SKR Pico (the exact halt, a lock-out during motion, the arm, step sweeps), not with drivers or motors, not on an analyser; the simulator runs it as `burst` | [rp2040.md](../rp2040.md) |
 | `precise-ring` step output (every STM32 family, experimental) | built; tick cost measured on the H750 | [chapter 6](06-step-output-and-drivers.md), `docs/motion.md` "Precise-ring step output" |
-| motor groups: the steppers of one axis on one step schedule (every step output: `burst`, `precise-ring`, `precise-dma`, `precise-pio`) | built | `docs/host-architecture.md` "Motor groups", [chapter 6](06-step-output-and-drivers.md) |
+| motor groups: the steppers of one axis on one step schedule (every step output: `burst`, `precise-ring`, `precise-dma`, `precise-pio`) | tested; not on `precise-ring` or `precise-pio` | `docs/host-architecture.md` "Motor groups", [chapter 6](06-step-output-and-drivers.md) |
 | TMC2209 on a shared UART | tested | `docs/tmc2209.md` |
 | TMC2209 on a USART single wire (STM32F103) | tested | `docs/tmc2209.md` "Single wire on the STM32F103" |
 | TMC2209 on a line of its own (H750, F103) | tested | `docs/tmc2209.md` "Socket lines" |
-| TMC2209 on a line of its own (STM32F4, GD32F425) | built | `docs/tmc2209.md` "Socket lines" |
-| TMC2209 socket modules on the H723 | built | `docs/tmc2209.md` "Socket lines" |
+| TMC2209 on a line of its own (STM32F4, GD32F425) | tested | `docs/tmc2209.md` "Socket lines" |
+| TMC2209 socket modules on the H723 | tested | `docs/tmc2209.md` "Socket lines" |
 | TMC5160 on SPI, soldered (Sovol Zero) | tested | `docs/tmc5160.md` |
 | TMC5160 socket modules (Manta, Octopus) | built | `docs/tmc5160.md` |
 | driver current changed on an enabled motor | built | `docs/tmc2209.md` |
-| `SET_TMC_FIELD`: TOFF of a running TMC2209 or TMC5160 (0: bridges off, steps still run) | built | `docs/tmc2209.md` "Changing one field" |
+| `SET_TMC_FIELD`: TOFF of a running TMC2209 or TMC5160 (0: bridges off, steps still run) | tested | `docs/tmc2209.md` "Changing one field" |
 | driver registers for plugins (`driver.reg.*`: read, and the TMC5160's microstep table written), motor events and reference epochs | built | `docs/host-architecture.md` "Driver registers", "Motor references" |
 | hardware watchdog | tested | [chapter 5](05-firmware-architecture.md) |
 | RP2040 image run from SRAM, stack below it; safe pin levels from the first microseconds of the boot and on every fault path; watchdog reset scope checked | built | `docs/rp2040.md` "Image in SRAM", "Safe states" |
@@ -123,8 +127,8 @@ Image sizes and their budgets are in "Size" in
 | overrun guard, lock-outs, panic handling | built | [chapter 5](05-firmware-architecture.md) |
 | one host process per device, by lock file | built | `docs/protocol.md` |
 | ADXL345 accelerometer (STM32G0) | built | `fw/README.md` "Accelerometer" |
-| LIS2DW12 accelerometer (STM32G0, F103; on the F103 also on a bit-banged SPI bus) | built | `fw/README.md` "Accelerometer" |
-| ADXL345 or LIS2DW12 on the Linux host's SPI, read by a process the daemon starts | built | `docs/board-definition.md` "A sensor on the Linux host" |
+| LIS2DW12 accelerometer (STM32G0, F103; on the F103 also on a bit-banged SPI bus) | tested on the F103; built on the G0 | `fw/README.md` "Accelerometer" |
+| ADXL345 or LIS2DW12 on the Linux host's SPI, read by a process the daemon starts | tested | `docs/board-definition.md` "A sensor on the Linux host" |
 | addressable LEDs (STM32G0; RP2040 on a PIO state machine) | built | `docs/thermal.md` "Addressable LEDs" |
 | analyser mirror pins | built | `docs/config.md` "Analyser mirror pins" |
 
@@ -137,33 +141,33 @@ Image sizes and their budgets are in "Size" in
 | print-time queue with lookahead; the extruder as a motion axis | tested | `docs/host-architecture.md` |
 | cubic segments for dense stretches | tested | `docs/motion.md` |
 | queue-time segment budget per motor; device queues of 127 segments (64 on the STM32F103, which runs dense curves slower) | built | `docs/host-architecture.md` "Segment rate limits" |
-| input shaping (zv, mzv, zvd) | built | `docs/host-architecture.md` |
-| pressure advance | built | `docs/host-architecture.md` |
+| input shaping (zv, mzv, zvd) | tested | `docs/host-architecture.md` |
+| pressure advance | tested | `docs/host-architecture.md` |
 | arcs (`G2`, `G3`) | built | user guide, [Supported G-code](../user/14b-supported-gcode.md) |
 | firmware retraction (`G10`, `G11`) | built | `docs/config.md` "Firmware retraction" |
 | velocity limits, speed and flow factors | built | `docs/host-architecture.md` |
 | live G-code offset | tested | `docs/config.md` |
-| excluding an object | built | user guide, [Supported G-code](../user/14b-supported-gcode.md) |
-| resonance measurement and shaper suggestion | built | user guide, [Accelerometer](../user/13e-accelerometer.md) |
+| excluding an object | tested | user guide, [Supported G-code](../user/14b-supported-gcode.md) |
+| resonance measurement and shaper suggestion | tested | user guide, [Accelerometer](../user/13e-accelerometer.md) |
 
 ## Homing and probing
 
 | feature | state | read |
 |---|---|---|
 | homing on endstop switches | tested | [chapter 8](08-triggered-stops.md) |
-| sensorless homing, `STALLGUARD_TUNE` | built | `docs/triggered-stops.md` |
-| homing `hop` and the Z `xy-speed` | built | `docs/config.md` "Axes, endstops and homing" |
+| sensorless homing, `STALLGUARD_TUNE` | tested | `docs/triggered-stops.md` |
+| homing `hop` and the Z `xy-speed` | tested | `docs/config.md` "Axes, endstops and homing" |
 | eddy probe on a board of its own (Eddy USB), stop relayed by the host | tested | `docs/eddy-probe.md`, `docs/rp2040.md` |
 | eddy probe on the toolhead board's I2C (STM32F103) | tested | `docs/eddy-probe.md` |
 | eddy probe on the I2C of an SKR or EBB36 | built | `docs/eddy-probe.md` |
-| load cell (HX711): device trigger, stream, tare, contact fit | built: wire, device trigger, simulator, STM32 reader (`load-cell` option), board and printer-config nodes with the speed check, configured at bring-up and recover, `LOAD_CELL_READ` summary of raw readings, Z homing and probing by the contact fit (`endstop load-cell=`), `LOAD_CELL_CALIBRATE_DELAY`, raw readings with tare and trigger on the monitor feed, in recordings and the web Load cell panel; not run on hardware | `docs/load-cell.md` |
+| load cell (HX711): device trigger, stream, tare, contact fit | tested: wire, device trigger, simulator, STM32 reader (`load-cell` option), board and printer-config nodes with the speed check, configured at bring-up and recover, `LOAD_CELL_READ` summary of raw readings, Z homing and probing by the contact fit (`endstop load-cell=`), `LOAD_CELL_CALIBRATE_DELAY`, raw readings with tare and trigger on the monitor feed, in recordings and the web Load cell panel | `docs/load-cell.md` |
 | eddy calibration | tested | `docs/eddy-probe.md` |
 | Z homing by the eddy probe | tested | `docs/eddy-probe.md` |
 | eddy travel guard | built | `docs/host-architecture.md` |
-| switch probe, `probe-at` | built | `docs/triggered-stops.md` |
-| Z tilt, with a switch or eddy probe, with coarse steps, with two or more Z motors | built | `docs/host-architecture.md` |
-| bed mesh, whole bed or the print's region | built | `docs/host-architecture.md` |
-| bed mesh scanned while moving, with the eddy probe | built | `docs/eddy-probe.md` |
+| switch probe, `probe-at` | switch probe tested; `probe-at` built | `docs/triggered-stops.md` |
+| Z tilt, with a switch or eddy probe, with coarse steps, with two or more Z motors | tested with two motors and a load cell; built for a switch or eddy probe, coarse steps and three motors | `docs/host-architecture.md` |
+| bed mesh, whole bed or the print's region | tested | `docs/host-architecture.md` |
+| bed mesh scanned while moving, with the eddy probe | tested | `docs/eddy-probe.md` |
 | `force-move` | tested | `docs/host-architecture.md` |
 
 ## Thermal
@@ -172,9 +176,9 @@ Image sizes and their budgets are in "Size" in
 |---|---|---|
 | thermistors | tested | `docs/thermal.md` |
 | bang-bang control | tested | `docs/thermal.md` |
-| model-based control, `heater calibrate` | built | `docs/thermal.md` |
-| PID control, `heater calibrate --pid` | built | `docs/thermal.md` "Calibration (PID)" |
-| device-side limits and deadlines, runaway monitor | built; no fault has been provoked on a board | `docs/thermal.md` |
+| model-based control, `heater calibrate` | tested | `docs/thermal.md` |
+| PID control, `heater calibrate --pid` | tested | `docs/thermal.md` "Calibration (PID)" |
+| device-side limits and deadlines, runaway monitor | tested: over-temperature on a hotend; the other faults built | `docs/thermal.md` |
 | fans on hardware PWM; fans bound to heaters and motors | tested | `docs/thermal.md` "Bound fans" |
 | single-colour LEDs | tested | `docs/thermal.md` "LEDs" |
 | heater commands from G-code (`SET_HEATER_TEMPERATURE`, `TEMPERATURE_WAIT`, `TURN_OFF_HEATERS`) | built | `docs/thermal.md` |
@@ -190,7 +194,7 @@ Image sizes and their budgets are in "Size" in
 | config reload | tested | [chapter 9](09-host.md) |
 | idle timeout: motors released, heaters and free fans off (`idle-timeout`) | built | `docs/host-architecture.md` "Idle timeout" |
 | one-shot modes `check`, `run`, `exec` | tested | user guide, [Other command line tools](../user/14c-other-command-line-tools.md) |
-| macros | built | user guide, [Macros](../user/12-macros.md) |
+| macros | tested | user guide, [Macros](../user/12-macros.md) |
 | API object model; macro names from it | tested | [chapter 9](09-host.md) "The object model" |
 | actions that do not wait for the queue (heater and fan targets, factors) | built | [chapter 9](09-host.md) "Typed methods for the panels" |
 | password and API tokens | built | [chapter 9](09-host.md) |
@@ -208,7 +212,7 @@ Image sizes and their budgets are in "Size" in
 | feature | state | read |
 |---|---|---|
 | `ks`, `ks console` | tested | user guide, [The ks tool](../user/10-ks-tool.md) |
-| web interface: Dashboard, Monitor and Calibrate tabs, your own tabs, phone layout, camera panel | built | `web/README.md`, user guide, [The web interface](../user/07-web-interface.md) |
+| web interface: Dashboard, Monitor and Calibrate tabs, your own tabs, phone layout, camera panel | tested | `web/README.md`, user guide, [The web interface](../user/07-web-interface.md) |
 | Setup: a web page that writes the printer config and board files (tree, forms, raw KDL, printer builder) and flashes the devices | partly built: the daemon's side (the config's state with structured diagnostics, `serve` with no config, the `setup.*` file API, validation of drafts, lossless edits), the schema files with their drift tests and the API methods `setup.schema` and `setup.board_resources`, and the page at `/setup/` (home, tree, form and raw KDL editor, saving and applying, the printer builder: components, checklist, board-aware pickers, new printer from a board; the board editor: the chip picker and what follows from the chip, pin pickers over the pins Kiseki's chip tables know with each pin's users on the board, the board hash and build target, boards based on a shipped board (each base and the file it came from), blank boards with the required nodes; `setup.chips`, `setup.chip_pins`), and its Firmware tab (per device the build the config needs, what the device ran at bring-up, saved images, the request and images zips, the commands for flashing by hand; `serve --fw-tool`), and flashing a device from the page as a daemon job (Katapult USB, CAN and UART, RP2040 ROM: dry run, typed confirmation, the tool's log, the session ended and brought back, what the board was left in and the way back per method; built, not run on hardware: before a user is told it works, each method must flash and come back matching, the heater outputs must be measured off from the session's end until it is back, a failure in the middle of the write must be recovered by the page's text alone (USB, CAN, UART, RP2040), a board already in its bootloader and a CAN board that does not answer after its reset must be shown as they are, a `systemctl restart` during the write must end as the docs say, and an emergency stop during the write must be taken with the session back halted); building on the host is designed | `docs/config.md` "Editing the config over the API", `web/README.md` "Setup", `docs/proposals/config-ui-proposal.md` |
 | `ks-tui` | built: the shell, the emergency stop (Ctrl-\ twice, or the STOP chip clicked twice), every tab, layouts from 200 x 60 down to the compact view, light and dark themes, 24-bit, 256, 16 and no colour, ASCII, the mouse, the `tui.kdl` settings file, Sixel, kitty and iTerm2 pictures of the mesh and the zoomed charts (untested on a graphics terminal) | user guide, [The terminal interface](../user/08-terminal-interface.md) |
 | `ks-gui`, the touchscreen front end on the Linux framebuffer, built on Slint | tested: the session with reconnection, the glance (from 120 x 120), small, medium, large and strip layouts, the settings file's `layout` block with panel sizes measured and `--check-settings` against the display, rotation by quarter turns for the picture and the touches, a BGR channel order, the performance levels, Home, Heat with the number pad and presets, Move, the live tune, Files, the macros, More, Calibrate, the settings file `gui.kdl`, the questions, the two-tap emergency stop on its own thread and connection with a guard over the controls near it, the halt banner, dimming, touch input from an input event device, the release package with its licences and the service unit. Tested on a 480 x 272 panel with a touch panel: the framebuffer, touch input, rotation, the stop, dimming and the backlight, reconnection, the user unit. Not run on hardware: the BGR channel order, scrolling by finger, the system unit and the text console, the packaged aarch64 binary, frame times on a Raspberry Pi | `crates/kiseki-gui/README.md`, `docs/user/09-touchscreen-interface.md` |
@@ -225,14 +229,14 @@ Image sizes and their budgets are in "Size" in
 | build hash and image id checked at connect and at flash | built | [chapter 11](11-build-system.md) |
 | flashing through Katapult over USB | tested | user guide, [Flashing](../user/05-flashing.md) |
 | flashing through Katapult over CAN, a board already waiting in Katapult | tested | user guide, [Flashing](../user/05-flashing.md) |
-| flashing through Katapult over CAN, the reset into Katapult from a running Kiseki image | built | user guide, [Flashing](../user/05-flashing.md) |
-| flashing through Katapult over a UART | built | user guide, [Flashing](../user/05-flashing.md) |
-| moving a board from Klipper to Kiseki in one run, over CAN, USB or a UART | built | user guide, [Flashing](../user/05-flashing.md) |
+| flashing through Katapult over CAN, the reset into Katapult from a running Kiseki image | tested | user guide, [Flashing](../user/05-flashing.md) |
+| flashing through Katapult over a UART | tested | user guide, [Flashing](../user/05-flashing.md) |
+| moving a board from Klipper to Kiseki in one run, over CAN, USB or a UART | tested | user guide, [Flashing](../user/05-flashing.md) |
 | flashing through the RP2040 ROM bootloader | tested | user guide, [Flashing](../user/05-flashing.md) |
-| flashing with a debug probe; `--uf2-dir` | built | user guide, [Flashing](../user/05-flashing.md) |
-| flashing every device of a printer in one run | built | user guide, [Flashing](../user/05-flashing.md) |
-| saved images; images built on another machine | built | user guide, [Building on another machine](../user/04a-building-on-another-machine.md) |
-| reading a board's firmware through Katapult into a file (`ks-fw backup`), and before `ks-fw flash` writes a board that does not run Kiseki; writing such a backup back (`ks-fw restore`); every device of a printer in one run | built | user guide, [Backing up and restoring firmware](../user/05a-backing-up-firmware.md) |
+| flashing with a debug probe; `--uf2-dir` | debug probe tested; `--uf2-dir` built | user guide, [Flashing](../user/05-flashing.md) |
+| flashing every device of a printer in one run | tested | user guide, [Flashing](../user/05-flashing.md) |
+| saved images; images built on another machine | tested | user guide, [Building on another machine](../user/04a-building-on-another-machine.md) |
+| reading a board's firmware through Katapult into a file (`ks-fw backup`), and before `ks-fw flash` writes a board that does not run Kiseki; writing such a backup back (`ks-fw restore`); every device of a printer in one run | tested | user guide, [Backing up and restoring firmware](../user/05a-backing-up-firmware.md) |
 | release package and installer | built | user guide, [Installer](../user/14d-installer.md) |
 | host programs cross-built for a Raspberry Pi | built | `docs/development.md` |
 
