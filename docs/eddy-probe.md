@@ -792,6 +792,23 @@ The simulated chip averages the height over a window that ends when it
 delivers a sample, half a poll after the conversion ends, so a scan on it
 reads the bed 0.5 ms late.
 
+## Sensor-only devices
+
+`kiseki_fw_core::sensor_only::SensorDevice` is the device logic for a chip
+too small for the full device: one eddy probe, no motors, pins, heaters or
+other sensors, all owned by one loop. No firmware image uses it yet.
+
+- The configuration check, the sample and batch state and the trigger rule
+  are the full device's code, called from both.
+- Its answers are those of a full device with no motors. It reports a queue
+  depth of 2, because the host refuses less. Requests for motors, drivers,
+  heaters, outputs, LEDs and the other sensors get `UnknownKey`.
+- The loop calls `sample` for each reading and then `poll`, at least once a
+  millisecond. A trigger fires, or faults on a stale or failed reading, in
+  `poll`.
+- A silent host (the host-loss timer) and an ended link session disarm every
+  trigger. The device raises no fault for either: it has nothing to stop.
+
 ## Limits
 
 One probe per device, one channel. A single trigger threshold (no

@@ -243,7 +243,7 @@ pub struct MotionCore<const M: usize, const Q: usize, const P: usize> {
 
 /// Largest tick parameter: wrapping tick arithmetic compares signed
 /// 32-bit differences.
-const MAX_PARAM_TICKS: u32 = i32::MAX as u32;
+pub(crate) const MAX_PARAM_TICKS: u32 = i32::MAX as u32;
 
 impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
     /// Not inlined, every large field a constant: built straight into the
@@ -2288,14 +2288,14 @@ pub(crate) fn eddy_probe_past(v: u32, above: bool, threshold: u32) -> bool {
     }
 }
 
-enum EddyProbeCheck {
+pub(crate) enum EddyProbeCheck {
     Nothing,
     Below,
     Past(Tick),
     Fault(FaultCode, u32),
 }
 
-fn eddy_probe_check(
+pub(crate) fn eddy_probe_check(
     st: Option<&EddyProbeSnap>,
     now: Tick,
     above: bool,

@@ -2946,6 +2946,7 @@ dependencies = [
  "kiseki-link",
  "kiseki-motion-eval",
  "kiseki-proto",
+ "postcard",
  "serde",
 ]
 

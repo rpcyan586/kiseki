@@ -85,6 +85,8 @@ mod link;
 pub mod load_cell;
 mod motion;
 mod ring;
+#[cfg(any(feature = "sensor-only", test))]
+pub mod sensor_only;
 pub mod shared;
 pub mod thermal;
 pub use thermal::Thermal;
@@ -139,6 +141,8 @@ mod tests_motor_groups_members;
 mod tests_prepared;
 #[cfg(test)]
 mod tests_schedule;
+#[cfg(test)]
+mod tests_sensor_only;
 #[cfg(test)]
 mod tests_thermal;
 
