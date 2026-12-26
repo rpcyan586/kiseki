@@ -1670,11 +1670,12 @@ impl Inner {
         let cur = self.homing_toolhead(Axis::Z)?;
         // The homing `xy-speed` (at most the kinematics' `max-velocity`),
         // as the load check assumes.
-        let v = self.guard_speeds().homing;
+        let speeds = self.guard_speeds();
+        let v = speeds.homing;
         let offset = p.cfg.offset;
         let r = (to.0 - cur[0]).hypot(to.1 - cur[1]);
         let g = self.travel_guard_height(
-            kiseki_config::probing::GuardNeed::xy_travel(offset, v),
+            kiseki_config::probing::GuardNeed::xy_travel(offset, v, speeds.stop_s),
             self.default_probe_depth(),
         );
         let Some(g) = g.filter(|_| r > 1e-9) else {

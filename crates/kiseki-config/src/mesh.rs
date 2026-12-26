@@ -325,7 +325,12 @@ pub(crate) fn resolve(
                 crate::probing::check_guard(
                     probing,
                     p.offset,
-                    crate::probing::GuardSpeeds::of(probing, z, kin_max_velocity),
+                    crate::probing::GuardSpeeds::of(
+                        probing,
+                        z,
+                        kin_max_velocity,
+                        p.extra_trigger_s(),
+                    ),
                     p.calibrate.height,
                     (r.max_range, &format!("max-range {}", r.max_range)),
                     "bed-mesh",
@@ -410,7 +415,12 @@ pub(crate) fn resolve(
                 Some("remove `scan-speed` and use `method \"static\"`".into()),
             ),
             Some(p) => {
-                let speeds = crate::probing::GuardSpeeds::of(probing, z, kin_max_velocity);
+                let speeds = crate::probing::GuardSpeeds::of(
+                    probing,
+                    z,
+                    kin_max_velocity,
+                    p.extra_trigger_s(),
+                );
                 if let Some((m, help)) = scan_problem(&cfg, probing, p, speeds) {
                     e.at(at, format!("bed-mesh: {m}"), Some(help));
                 }

@@ -52,7 +52,7 @@ use kiseki_config::gantry_level::{
     CORNERS, DESCENT_CLEARANCE, EddyAround, Gantry, GantryLevelConfig, LevelSettings,
     covered_depth, first_pass_depth, prediction_limit, settings_problems,
 };
-use kiseki_config::probing::{GUARD_CLEARANCE, GUARD_LATENCY_S, GUARD_MARGIN, GuardNeed};
+use kiseki_config::probing::{GUARD_CLEARANCE, GUARD_MARGIN, GuardNeed};
 use kiseki_config::ztilt::LIFT_MARGIN;
 
 const OP: &str = "quad-gantry-level";
@@ -514,10 +514,6 @@ impl Inner {
                 .eddy_probe
                 .as_ref()
                 .map_or(0.0, |p| p.cfg.trigger_height),
-            extra_stop_s: self
-                .eddy_probe
-                .as_ref()
-                .map_or(0.0, |p| p.cfg.extra_trigger_s()),
         };
         let scan = probing.height.z();
         let depth = around.depth(s);
@@ -882,8 +878,8 @@ impl Inner {
             (speeds.travel * down.max(0.0) / across).min(self.cfg.axis(Axis::Z).max_velocity)
         };
         let need = GuardNeed {
-            drop: sink * GUARD_LATENCY_S,
-            ..GuardNeed::xy_travel(l.offset, speeds.travel)
+            drop: sink * speeds.stop_s,
+            ..GuardNeed::xy_travel(l.offset, speeds.travel, speeds.stop_s)
         };
         // The predicted bed says how much nearer the nozzle is than the
         // coil. The guard never stops over a bed the check accepts.

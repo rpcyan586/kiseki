@@ -839,8 +839,9 @@ nozzle, probe, z, samples, spread, kind }`:
   with the device's eddy trigger at the guard height: the larger of
   `guard-height` (default `min(1.0, (scan-height - D) / 2)`) and what
   `guard-slope` (default 2.5 %) needs for that move at its speed (X/Y:
-  `s (|offset| + v x 11 ms) + 0.1`; descent: `s |offset| + v_z x 11 ms +
-  0.1`). Eddy Z homing's move to `xy-position` is guarded the same way;
+  `s (|offset| + v x t) + 0.1`; descent: `s |offset| + v_z x t + 0.1`; `t`
+  is `GuardSpeeds::stop_s`, 11 ms and one conversion for each of
+  `trigger-samples` after the first). Eddy Z homing's move to `xy-position` is guarded the same way;
   with Z not homed the guard lifts Z blind at most once until Z homes
   (`Inner::guard_blind_lift`). A guard height above `scan-height - D -
   0.25` is refused before motion. A guard stop keeps the machine Ready:
@@ -850,7 +851,7 @@ nozzle, probe, z, samples, spread, kind }`:
   unhomed (steps may be lost; Z stays homed). Coverage: the coil sees the
   bed `offset` away from the nozzle, so a bed of slope `s` can be `s
   |offset|` closer under the nozzle; a move is covered for slopes up to
-  `(g - 0.1 - v_z x 11 ms) / (|offset| + v x 11 ms)`. The refusal contains
+  `(g - 0.1 - v_z x t) / (|offset| + v x t)`. The refusal contains
   `guard::GUARD_STOPPED`; `Machine::guard_stop` keeps the details. An
   erroring or stale stream, a lost keepalive, an unconfirmed stop or an
   abort faults the machine.

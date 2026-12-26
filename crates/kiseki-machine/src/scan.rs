@@ -244,7 +244,7 @@ impl Inner {
         else {
             return Err(err("a scan needs the eddy probe and a row of points"));
         };
-        let need = GuardNeed::xy_travel(offset, mc.scan_speed);
+        let need = GuardNeed::xy_travel(offset, mc.scan_speed, self.guard_speeds().stop_s);
         let g = self
             .travel_guard_height(need, mc.max_range)
             .ok_or_else(|| err("a scan needs the eddy travel guard (`guard-height` is \"off\")"))?;

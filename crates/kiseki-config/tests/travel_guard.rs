@@ -92,25 +92,31 @@ fn defaults_larger_wins_and_the_slope_need_has_no_direction() {
     // Every X/Y move: 2.5 % x (41.23 + 0.55) + 0.1 = 1.1445, above the
     // default distance min(1, (2.5 - 1)/2) = 0.75.
     let xy = g
-        .height_for(scan, depth, GuardNeed::xy_travel(off, v))
+        .height_for(scan, depth, GuardNeed::xy_travel(off, v, GUARD_LATENCY_S))
         .unwrap();
     let r = 40f64.hypot(10.0);
     assert!((xy - (0.025 * (r + v * GUARD_LATENCY_S) + GUARD_CLEARANCE)).abs() < 1e-12);
     assert!((xy - 1.1445).abs() < 1e-4, "{xy}");
     // The Z descent (Z homing speed 5): 2.5 % x 41.23 + 0.055 + 0.1. Z
     // homing's move to its xy-position at the X/Y homing speed 10.
-    let speeds = GuardSpeeds::of(&c.probing, c.axis(Axis::Z), c.kinematics.max_velocity);
+    let speeds = GuardSpeeds::of(
+        &c.probing,
+        c.axis(Axis::Z),
+        c.kinematics.max_velocity,
+        c.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+    );
     assert_eq!(
         speeds,
         GuardSpeeds {
             travel: 50.0,
             descent: 5.0,
-            homing: 10.0
+            homing: 10.0,
+            stop_s: GUARD_LATENCY_S,
         }
     );
     let [t, h, zd] = speeds.needs(off);
-    assert_eq!(t, GuardNeed::xy_travel(off, v));
-    assert_eq!(h, GuardNeed::xy_travel(off, 10.0));
+    assert_eq!(t, GuardNeed::xy_travel(off, v, GUARD_LATENCY_S));
+    assert_eq!(h, GuardNeed::xy_travel(off, 10.0, GUARD_LATENCY_S));
     let wz = g.slope_height(zd);
     assert!((wz - (0.025 * r + 0.055 + 0.1)).abs() < 1e-9, "{wz}");
     // Both below the limit 2.5 - 1 - 0.25 = 1.25: the config loads.
@@ -127,7 +133,11 @@ fn defaults_larger_wins_and_the_slope_need_has_no_direction() {
     let h = f
         .probing
         .guard
-        .height_for(2.5, 1.0, GuardNeed::xy_travel((0.0, 0.0), 100.0))
+        .height_for(
+            2.5,
+            1.0,
+            GuardNeed::xy_travel((0.0, 0.0), 100.0, GUARD_LATENCY_S),
+        )
         .unwrap();
     assert_eq!(h, 0.75);
 }
@@ -135,7 +145,7 @@ fn defaults_larger_wins_and_the_slope_need_has_no_direction() {
 #[test]
 fn distance_only_slope_only_both_and_off() {
     let off = (-40.0, -10.0);
-    let n = GuardNeed::xy_travel(off, 50.0);
+    let n = GuardNeed::xy_travel(off, 50.0, GUARD_LATENCY_S);
     let lead = 40f64.hypot(10.0) + 0.55;
     // Distance set above the slope's need: it wins.
     let c = load_with(
@@ -219,7 +229,12 @@ fn the_homing_move_is_checked_at_its_own_speed() {
     assert!(e.contains("must stop at 1.27 mm"), "{e}");
     let c = load("homing-300", "300").unwrap();
     let off = c.eddy_probe.as_ref().unwrap().offset;
-    let s = GuardSpeeds::of(&c.probing, c.axis(Axis::Z), c.kinematics.max_velocity);
+    let s = GuardSpeeds::of(
+        &c.probing,
+        c.axis(Axis::Z),
+        c.kinematics.max_velocity,
+        c.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+    );
     assert_eq!(s.homing, 300.0);
     let h = c.probing.guard.slope_height(s.needs(off)[1]);
     assert!(
@@ -533,7 +548,12 @@ fn the_real_tridents_limits_fit_a_5_mm_calibration_with_the_guard() {
     let pa = probe_at_depth(None, Some(zt.max_correction));
     assert_eq!(pa, 2.0);
     assert_eq!(eddy_window_problem(3.0, pa, "probe-at", 5.0), None);
-    let speeds = GuardSpeeds::of(&c.probing, c.axis(Axis::Z), c.kinematics.max_velocity);
+    let speeds = GuardSpeeds::of(
+        &c.probing,
+        c.axis(Axis::Z),
+        c.kinematics.max_velocity,
+        c.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+    );
     assert_eq!(
         guard_problem(&c.probing, p.offset, speeds, (pa, "probe-at"), 5.0),
         None
@@ -1004,6 +1024,7 @@ fn a_scan_the_printer_cannot_do_is_refused_at_load() {
         travel: 10.0,
         descent: 1.0,
         homing: 10.0,
+        stop_s: GUARD_LATENCY_S,
     };
     let mut m = c.bed_mesh.clone().unwrap();
     let problem = |m: &_| kiseki_config::mesh::scan_problem(m, &c.probing, p, speeds);
@@ -1037,4 +1058,94 @@ fn the_stream_is_decimated_below_its_rate_bound() {
         assert_eq!(p.stream_decimate(), dec, "{rate}");
         assert!((p.stream_rate() - 250.0).abs() < 1.0, "{}", p.stream_rate());
     }
+}
+
+/// Each trigger sample after the first stops a guarded move one conversion
+/// later: every need counts it, and the load check refuses a `scan-height`
+/// that leaves no room for it, naming `trigger-samples`.
+#[test]
+fn trigger_samples_raise_the_guard_height_of_every_move() {
+    let load = |n: u32, scan: f64| {
+        let text = std::fs::read_to_string(root().join(ENDER)).unwrap();
+        let line = "    sample-rate 250\n";
+        assert_eq!(text.matches(line).count(), 1);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("guard-samples-{n}-{scan}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("base.kdl"),
+            text.replace(line, &format!("{line}    trigger-samples {n}\n")),
+        )
+        .unwrap();
+        let p = dir.join("printer.kdl");
+        std::fs::write(
+            &p,
+            format!(
+                "format-version 1\ninclude \"base.kdl\"\nprobing {{ speed 50; scan-height {scan}; }}\n"
+            ),
+        )
+        .unwrap();
+        PrinterConfig::load(&p, &opts())
+    };
+    let speeds = |c: &PrinterConfig| {
+        GuardSpeeds::of(
+            &c.probing,
+            c.axis(Axis::Z),
+            c.kinematics.max_velocity,
+            c.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+        )
+    };
+    // 7 more conversions of about 4 ms: the descent at 5 mm/s loses
+    // 0.14 mm more, 1.33 mm in all, above the 1.25 mm of scan-height 2.5.
+    let e = err_text(load(8, 2.5));
+    assert!(e.contains("28 ms later to stop"), "{e}");
+    assert!(e.contains("must stop at 1.33 mm"), "{e}");
+    assert!(
+        e.contains("or lower the eddy probe's `trigger-samples`"),
+        "{e}"
+    );
+    let (one, eight) = (load(1, 2.6).unwrap(), load(8, 2.6).unwrap());
+    let extra = 7.0 * eight.eddy_probe.as_ref().unwrap().conversion_s();
+    let off = one.eddy_probe.as_ref().unwrap().offset;
+    let (a, b) = (speeds(&one), speeds(&eight));
+    assert_eq!(a.stop_s, GUARD_LATENCY_S);
+    assert!((b.stop_s - a.stop_s - extra).abs() < 1e-12);
+    let g = &one.probing.guard;
+    let more: Vec<f64> = (a.needs(off).iter().zip(b.needs(off)))
+        .map(|(a, b)| g.slope_height(b) - g.slope_height(*a))
+        .collect();
+    let want = [0.025 * 50.0 * extra, 0.025 * 10.0 * extra, 5.0 * extra];
+    for (m, w) in more.iter().zip(want) {
+        assert!((m - w).abs() < 1e-12, "{more:?} {want:?}");
+    }
+}
+
+/// The refusal names only remedies that work: `trigger-samples` when one
+/// sample would fit, `guard-slope` when the coil is off the nozzle.
+#[test]
+fn the_slope_refusal_names_only_remedies_that_work() {
+    use kiseki_config::probing::guard_problem;
+    let mut c = PrinterConfig::load(root().join(ENDER), &opts()).unwrap();
+    let mut help = |scan: f64, offset: (f64, f64), stop_s: f64| {
+        c.probing.height = kiseki_config::probing::ProbeHeight::ScanHeight(scan);
+        let speeds = GuardSpeeds {
+            travel: 250.0,
+            descent: 5.0,
+            homing: 10.0,
+            stop_s,
+        };
+        guard_problem(&c.probing, offset, speeds, (1.0, "depth"), 5.0)
+            .unwrap()
+            .1
+    };
+    let slow = GUARD_LATENCY_S + 0.06;
+    let (samples, slope) = ("`trigger-samples`", "`guard-slope`");
+    let h = help(1.6, (0.0, 0.0), slow);
+    assert!(h.contains(samples) && !h.contains(slope), "{h}");
+    let h = help(2.6, (-40.0, -10.0), slow);
+    assert!(h.contains(samples) && h.contains(slope), "{h}");
+    let h = help(2.0, (-40.0, -10.0), slow);
+    assert!(!h.contains(samples) && h.contains(slope), "{h}");
+    let h = help(2.0, (-40.0, -10.0), GUARD_LATENCY_S);
+    assert!(!h.contains(samples) && h.contains(slope), "{h}");
 }

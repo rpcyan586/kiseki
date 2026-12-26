@@ -7,9 +7,7 @@
 //! geometry of such a gantry ([`Gantry`]).
 
 use crate::eddy_probe::{EddyProbeConfig, homed_approach_floor, range_entry};
-use crate::probing::{
-    GUARD_CLEARANCE, GUARD_LATENCY_S, GUARD_MARGIN, GuardNeed, GuardSpeeds, ProbingConfig,
-};
+use crate::probing::{GUARD_CLEARANCE, GUARD_MARGIN, GuardNeed, GuardSpeeds, ProbingConfig};
 use crate::ztilt::{LIFT_MARGIN, PROBE_DEPTH_MARGIN};
 use crate::{AxisConfig, Drives, Errs, Origin, Role, StepperConfig};
 use kiseki_kdl::kdl::KdlNode;
@@ -375,15 +373,12 @@ pub struct EddyAround<'a> {
     pub probing: &'a ProbingConfig,
     /// Coil centre less nozzle, mm.
     pub offset: (f64, f64),
-    /// The speeds of the guarded moves.
+    /// The speeds of the guarded moves and their stop time.
     pub speeds: GuardSpeeds,
     /// The highest calibrated height, mm.
     pub top: f64,
     /// `home-trigger-height`, mm.
     pub trigger: f64,
-    /// What the trigger samples after the first add to a stop, s
-    /// ([`EddyProbeConfig::extra_trigger_s`]).
-    pub extra_stop_s: f64,
 }
 
 impl EddyAround<'_> {
@@ -416,15 +411,12 @@ impl EddyAround<'_> {
         let slope = (total / (g.max.0 - g.min.0), total / (g.max.1 - g.min.1));
         let rise = self.offset.0.abs() * slope.0 + self.offset.1.abs() * slope.1;
         let stop = (self.speeds.travel * slope.0.hypot(slope.1)).max(self.speeds.descent)
-            * (GUARD_LATENCY_S + self.extra_stop_s);
+            * self.speeds.stop_s;
         let guard = &self.probing.guard;
-        let descent = GuardNeed::z_descent(self.offset, self.speeds.descent);
+        let v = &self.speeds;
         [
-            GuardNeed::xy_travel(self.offset, self.speeds.travel),
-            GuardNeed {
-                drop: descent.drop + self.speeds.descent * self.extra_stop_s,
-                ..descent
-            },
+            GuardNeed::xy_travel(self.offset, v.travel, v.stop_s),
+            GuardNeed::z_descent(self.offset, v.descent, v.stop_s),
         ]
         .iter()
         .map(|n| guard.slope_height(*n))
@@ -589,10 +581,9 @@ pub(crate) fn resolve(
                 gantry: &gantry,
                 probing: a.probing,
                 offset: p.offset,
-                speeds: GuardSpeeds::of(a.probing, z, a.kin_max_velocity),
+                speeds: GuardSpeeds::of(a.probing, z, a.kin_max_velocity, p.extra_trigger_s()),
                 top: p.calibrate.height,
                 trigger: p.trigger_height,
-                extra_stop_s: p.extra_trigger_s(),
             };
             reached_depth = around.top - around.floor(max_depth);
             let d = around.depth(&r.settings);

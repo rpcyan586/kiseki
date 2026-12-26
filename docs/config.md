@@ -1234,8 +1234,10 @@ Z descent to `scan-height` and eddy Z homing's move to `xy-position`; a
 travel stops, and the command is refused, when the bed comes within the
 guard height of the nozzle. The guard height is the larger of
 `guard-height` (default `min(1.0, (scan-height - D) / 2)`) and what
-`guard-slope` needs for that move: X/Y `slope x (|offset| + v x 0.011) +
-0.1`, descent `slope x |offset| + v_z x 0.011 + 0.1` (`v` the probing
+`guard-slope` needs for that move: X/Y `slope x (|offset| + v x t) +
+0.1`, descent `slope x |offset| + v_z x t + 0.1` (`t` the time to stop:
+0.011 s, and one conversion more for each of the eddy probe's
+`trigger-samples` after the first; `v` the probing
 `speed` or, for homing, its `xy-speed` (at most the kinematics'
 `max-velocity`); `v_z` the Z homing
 speed). Example, the Ender 3 with the Eddy USB (41.2 mm offset, 50 mm/s):
@@ -1253,7 +1255,7 @@ accepted at the edge of the window with a bump, clip or raised screw more
 than that margin higher on the way to the next point stops the travel
 there (the Ender 3 above: 0.355 mm on X/Y). Fixes: level the bed by hand
 (the usual cause), remove the raised part, raise `scan-height` (each
-0.1 mm adds 0.1 mm of margin), lower `guard-slope` (less cover), or
+0.1 mm adds 0.1 mm of margin), lower `guard-slope` (less cover) or `trigger-samples`, or
 `guard-height "off"` for flush metal that reads raised.
 
 ### Live G-code offset

@@ -37,8 +37,9 @@ pub const GUARD_HEIGHT_MAX: f64 = 1.0;
 pub const DEFAULT_GUARD_SLOPE_PCT: f64 = 2.5;
 
 /// Latency the slope rule allows from the bed crossing the guard height
-/// to the motors standing still, s: the relayed worst-case estimate on
-/// hardware (`docs/rp2040.md`; the proposal's "Stopping distance").
+/// to the motors standing still at `trigger-samples 1`, s: the relayed
+/// worst-case estimate on hardware (`docs/rp2040.md`). Each further
+/// trigger sample adds one conversion ([`GuardSpeeds::stop_s`]).
 pub const GUARD_LATENCY_S: f64 = 0.011;
 
 /// Clearance the slope rule leaves between nozzle and bed at the stop, mm.
@@ -114,27 +115,27 @@ pub struct GuardNeed {
 impl GuardNeed {
     /// An X/Y move (a bed measurement's travel, Z homing's move to its
     /// `xy-position`) at `speed` mm/s with the coil at `offset` (coil
-    /// minus nozzle) from the nozzle: lead `|offset| + speed x`
-    /// [`GUARD_LATENCY_S`], in any direction.
-    pub fn xy_travel(offset: (f64, f64), speed: f64) -> Self {
+    /// minus nozzle) from the nozzle: lead `|offset| + speed x stop_s`
+    /// ([`GuardSpeeds::stop_s`]), in any direction.
+    pub fn xy_travel(offset: (f64, f64), speed: f64, stop_s: f64) -> Self {
         Self {
-            lead: offset.0.hypot(offset.1) + speed * GUARD_LATENCY_S,
+            lead: offset.0.hypot(offset.1) + speed * stop_s,
             drop: 0.0,
         }
     }
 
     /// A Z descent at `speed` mm/s: lead `|offset|`, and the stop path
-    /// `speed x` [`GUARD_LATENCY_S`] is lost directly.
-    pub fn z_descent(offset: (f64, f64), speed: f64) -> Self {
+    /// `speed x stop_s` ([`GuardSpeeds::stop_s`]) is lost directly.
+    pub fn z_descent(offset: (f64, f64), speed: f64, stop_s: f64) -> Self {
         Self {
             lead: offset.0.hypot(offset.1),
-            drop: speed * GUARD_LATENCY_S,
+            drop: speed * stop_s,
         }
     }
 }
 
-/// The speeds of the guarded moves, mm/s, as the machine runs them (the
-/// slope rule's stop path, [`GuardNeed`]).
+/// The speeds of the guarded moves, mm/s, as the machine runs them, and
+/// the time they take to stop (the slope rule's stop path, [`GuardNeed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GuardSpeeds {
     /// A bed measurement's X/Y travel: `probing { speed }`.
@@ -145,13 +146,23 @@ pub struct GuardSpeeds {
     /// most the kinematics' `max-velocity` (that alone without an
     /// `xy-position`).
     pub homing: f64,
+    /// From the bed crossing the guard height to the motors standing
+    /// still, s: [`GUARD_LATENCY_S`] and the trigger samples after the
+    /// first ([`crate::eddy_probe::EddyProbeConfig::extra_trigger_s`]).
+    pub stop_s: f64,
 }
 
 impl GuardSpeeds {
     /// The speeds of a config: `p`'s probing speed, Z's travel speed, Z's
     /// homing `xy-speed` capped by the kinematics' `max-velocity`
-    /// `kin_max_velocity`.
-    pub fn of(p: &ProbingConfig, z: &AxisConfig, kin_max_velocity: f64) -> Self {
+    /// `kin_max_velocity`; `extra_trigger_s` is the eddy probe's
+    /// ([`crate::eddy_probe::EddyProbeConfig::extra_trigger_s`]).
+    pub fn of(
+        p: &ProbingConfig,
+        z: &AxisConfig,
+        kin_max_velocity: f64,
+        extra_trigger_s: f64,
+    ) -> Self {
         Self {
             travel: p.speed,
             descent: z_travel_speed(z),
@@ -160,6 +171,7 @@ impl GuardSpeeds {
                 .as_ref()
                 .filter(|h| h.xy.is_some() && h.xy_speed > 0.0)
                 .map_or(kin_max_velocity, |h| h.xy_speed.min(kin_max_velocity)),
+            stop_s: GUARD_LATENCY_S + extra_trigger_s,
         }
     }
 
@@ -167,9 +179,9 @@ impl GuardSpeeds {
     /// homing's move, the Z descent.
     pub fn needs(&self, offset: (f64, f64)) -> [GuardNeed; 3] {
         [
-            GuardNeed::xy_travel(offset, self.travel),
-            GuardNeed::xy_travel(offset, self.homing),
-            GuardNeed::z_descent(offset, self.descent),
+            GuardNeed::xy_travel(offset, self.travel, self.stop_s),
+            GuardNeed::xy_travel(offset, self.homing, self.stop_s),
+            GuardNeed::z_descent(offset, self.descent, self.stop_s),
         ]
     }
 }
@@ -298,9 +310,34 @@ pub fn guard_problem(
         } else {
             String::new()
         };
+        let extra_ms = (speeds.stop_s - GUARD_LATENCY_S) * 1e3;
+        let samples = if extra_ms > 1e-6 {
+            format!(", each {extra_ms:.0} ms later to stop for the eddy probe's `trigger-samples`")
+        } else {
+            String::new()
+        };
+        // Fewer samples help only when one would fit.
+        let one = GuardSpeeds {
+            stop_s: GUARD_LATENCY_S,
+            ..speeds
+        };
+        let fits = |n: &GuardNeed| g.slope_height(*n) <= limit + 1e-9;
+        let fewer = if one.needs(offset).iter().all(fits) {
+            ", or lower the eddy probe's `trigger-samples`"
+        } else {
+            ""
+        };
+        // No slope is covered when the stop path alone takes the room, and
+        // `guard-slope` is refused with the coil at the nozzle.
+        let cover = fm(TravelGuard::slope_cover(limit, &needs));
+        let flatter = if cover > 0.0 && offset != (0.0, 0.0) {
+            format!(", or lower `guard-slope` to at most {cover} % (what this scan-height covers)")
+        } else {
+            String::new()
+        };
         return Some((
             format!(
-                "probing guard-slope {} %{default} cannot be covered at scan-height {scan}: with the nozzle {:.1} mm from the coil (eddy-probe `offset`), the X/Y travel at {} mm/s, Z homing's move to its xy-position at {} mm/s (its `xy-speed`) and the Z descent at {} mm/s, the travel guard must stop at {worst:.2} mm, above the {} mm (scan-height - {depth_name} - {GUARD_MARGIN}) at which it would already stop over a bed this procedure accepts",
+                "probing guard-slope {} %{default} cannot be covered at scan-height {scan}: with the nozzle {:.1} mm from the coil (eddy-probe `offset`), the X/Y travel at {} mm/s, Z homing's move to its xy-position at {} mm/s (its `xy-speed`) and the Z descent at {} mm/s{samples}, the travel guard must stop at {worst:.2} mm, above the {} mm (scan-height - {depth_name} - {GUARD_MARGIN}) at which it would already stop over a bed this procedure accepts",
                 g.slope_pct,
                 offset.0.hypot(offset.1),
                 speeds.travel,
@@ -308,11 +345,7 @@ pub fn guard_problem(
                 speeds.descent,
                 fm(limit)
             ),
-            format!(
-                "{}, or lower `guard-slope` to at most {} % (what this scan-height covers)",
-                room(worst + depth + GUARD_MARGIN),
-                fm(TravelGuard::slope_cover(limit, &needs))
-            ),
+            format!("{}{flatter}{fewer}", room(worst + depth + GUARD_MARGIN)),
         ));
     }
     None
@@ -346,7 +379,7 @@ pub(crate) fn check_guard(
 /// The checks of the guard settings that need no procedure: only with an
 /// eddy probe as the Z endstop; `guard-slope` needs a coil offset (with
 /// the coil at the nozzle the slope adds only its rise over the stop
-/// path, which the distance always covers: setting it would do nothing).
+/// path, for which the default slope is enough).
 pub(crate) fn check_guard_settings(
     p: &ProbingConfig,
     eddy_offset: Option<(f64, f64)>,
@@ -382,7 +415,7 @@ pub(crate) fn check_guard_settings(
     {
         e.at(
             o,
-            "probing: `guard-slope` needs the eddy probe's `offset`: the coil is at the nozzle (offset 0 0), so the bed under the nozzle is the bed the coil reads and a slope only adds its rise over the stop path, which the distance always covers",
+            "probing: `guard-slope` needs the eddy probe's `offset`: the coil is at the nozzle (offset 0 0), so the bed under the nozzle is the bed the coil reads and a slope only adds its rise over the stop path, for which the default slope is enough",
             Some("set the coil centre minus nozzle in `eddy-probe { offset x=... y=... }`, or use `guard-height` alone".into()),
         );
     }

@@ -312,7 +312,12 @@ fn ender_g(cfg: &PrinterConfig) -> f64 {
         .height_for(
             cfg.probing.height.z(),
             1.0,
-            GuardNeed::xy_travel(off, cfg.probing.speed),
+            GuardNeed::xy_travel(
+                off,
+                cfg.probing.speed,
+                kiseki_config::probing::GUARD_LATENCY_S
+                    + cfg.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+            ),
         )
         .unwrap()
 }
@@ -1628,7 +1633,12 @@ fn guard_stopped_text(e: &MachineError) -> bool {
 fn homing_move_guard_height_uses_its_xy_speed() {
     use kiseki_config::probing::GuardSpeeds;
     let cfg = oblique_printer("ender-fast");
-    let sp = GuardSpeeds::of(&cfg.probing, cfg.axis(Axis::Z), cfg.kinematics.max_velocity);
+    let sp = GuardSpeeds::of(
+        &cfg.probing,
+        cfg.axis(Axis::Z),
+        cfg.kinematics.max_velocity,
+        cfg.eddy_probe.as_ref().unwrap().extra_trigger_s(),
+    );
     assert_eq!((sp.travel, sp.homing), (50.0, 100.0));
     let off = cfg.probe_xy_offset();
     let want = cfg.probing.guard.slope_height(sp.needs(off)[1]);
@@ -1641,4 +1651,51 @@ fn homing_move_guard_height_uses_its_xy_speed() {
         low > 0.05 && (low - predicted).abs() < 0.03,
         "{low} vs {predicted}"
     );
+}
+
+/// Each trigger sample after the first stops a guarded move one conversion
+/// later, and its guard height counts that. The Ender with 8 samples and a
+/// Z homing speed of 10 mm/s goes down to the scan height over a bed that
+/// rises by the default 2.5 % from the coil to the nozzle: the nozzle stops
+/// above it. The 28 ms more take 0.28 mm, more than the clearance alone.
+#[test]
+fn trigger_samples_count_in_the_descents_guard_height() {
+    let mut text =
+        std::fs::read_to_string(root().join("configs/printers/ender3-skr-mini-eddy.kdl")).unwrap();
+    for (a, b) in [
+        (
+            "    sample-rate 250",
+            "    trigger-samples 8\n    sample-rate 250",
+        ),
+        ("        speed 5  ", "        speed 10  "),
+        ("\n    max-velocity 5\n", "\n    max-velocity 10\n"),
+        ("    scan-height 2.5 ", "    scan-height 2.8 "),
+    ] {
+        assert_eq!(text.matches(a).count(), 1, "{a}");
+        text = text.replace(a, b);
+    }
+    let cfg = config_text("guard-descent-samples", &text);
+    let (m, sim) = up(&cfg, &so(BedSurface::default()));
+    m.move_to([None, None, Some(8.0)], 10.0).unwrap();
+    let p = m.position().toolhead.map(|v| v.unwrap());
+    let o = cfg.probe_xy_offset();
+    let r = o.0.hypot(o.1);
+    // A smaller gap is a higher bed: 3 mm under the nozzle, 1.03 mm less
+    // under the coil.
+    let k = (0.025 * o.0 / r, 0.025 * o.1 / r);
+    sim.set_bed_tilt([-3.0 - k.0 * p[0] - k.1 * p[1], k.0, k.1]);
+    sim.reset_min_nozzle_gap();
+    let e = m.probe_point(p[0] + o.0, p[1] + o.1).unwrap_err();
+    let low = sim.min_nozzle_gap();
+    let gs = m.guard_stop().unwrap();
+    println!("{e}\n{gs:?}\nlowest nozzle gap {low:.3}");
+    assert!(guard_stopped_msg(&e), "{e}");
+    assert_eq!(gs.travel, GuardedTravel::Descent);
+    assert!(!gs.at_start, "{gs:?}");
+    let stop = 0.011 + 7.0 * cfg.eddy_probe.as_ref().unwrap().conversion_s();
+    let want = 0.025 * r + 10.0 * stop + 0.1;
+    assert!((gs.guard_height - want).abs() < 1e-9, "{gs:?} {want}");
+    assert!(low > 0.08, "nozzle down to {low:.3}");
+    drop(m);
+    sim.stop();
 }

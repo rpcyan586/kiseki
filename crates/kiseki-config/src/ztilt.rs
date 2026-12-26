@@ -917,7 +917,12 @@ pub(crate) fn resolve(
                         match crate::probing::guard_problem(
                             &q,
                             p.offset,
-                            crate::probing::GuardSpeeds::of(&q, z, kin_max_velocity),
+                            crate::probing::GuardSpeeds::of(
+                                &q,
+                                z,
+                                kin_max_velocity,
+                                p.extra_trigger_s(),
+                            ),
                             (d, &format!("the depth {d:.2}")),
                             p.calibrate.height,
                         ) {
@@ -1009,7 +1014,17 @@ pub(crate) fn resolve(
                                 .height_for(
                                     lift,
                                     d,
-                                    crate::probing::GuardNeed::xy_travel(p.offset, probing.speed),
+                                    crate::probing::GuardNeed::xy_travel(
+                                        p.offset,
+                                        probing.speed,
+                                        crate::probing::GuardSpeeds::of(
+                                            probing,
+                                            z,
+                                            kin_max_velocity,
+                                            p.extra_trigger_s(),
+                                        )
+                                        .stop_s,
+                                    ),
                                 )
                                 .map_or(lift - crate::probing::EDDY_MIN_CLEARANCE, |g| lift - g);
                             Some((
@@ -1084,7 +1099,12 @@ pub(crate) fn resolve(
                                 p.calibrate.height,
                                 Some((
                                     &probing.guard,
-                                    crate::probing::GuardSpeeds::of(probing, z, kin_max_velocity),
+                                    crate::probing::GuardSpeeds::of(
+                                        probing,
+                                        z,
+                                        kin_max_velocity,
+                                        p.extra_trigger_s(),
+                                    ),
                                 )),
                                 floor,
                             ) {
@@ -1105,7 +1125,12 @@ pub(crate) fn resolve(
                             crate::probing::check_guard(
                                 probing,
                                 p.offset,
-                                crate::probing::GuardSpeeds::of(probing, z, kin_max_velocity),
+                                crate::probing::GuardSpeeds::of(
+                                    probing,
+                                    z,
+                                    kin_max_velocity,
+                                    p.extra_trigger_s(),
+                                ),
                                 p.calibrate.height,
                                 (depth, &format!("the depth {depth:.2}")),
                                 "z-tilt",

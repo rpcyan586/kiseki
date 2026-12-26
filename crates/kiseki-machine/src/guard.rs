@@ -321,13 +321,16 @@ impl Inner {
     }
 
     /// The speeds the guarded moves run at (the probing speed, Z's travel
-    /// speed, the kinematics' `max-velocity`): the same the load check
-    /// uses.
+    /// speed, the kinematics' `max-velocity`) and the time they take to
+    /// stop: the same the load check uses.
     pub(crate) fn guard_speeds(&self) -> kiseki_config::probing::GuardSpeeds {
         kiseki_config::probing::GuardSpeeds::of(
             &self.cfg.probing,
             self.cfg.axis(Axis::Z),
             self.cfg.kinematics.max_velocity,
+            self.eddy_probe
+                .as_ref()
+                .map_or(0.0, |p| p.cfg.extra_trigger_s()),
         )
     }
 

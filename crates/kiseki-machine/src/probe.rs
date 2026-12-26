@@ -533,8 +533,11 @@ impl Inner {
                     offset,
                     scan_height,
                 } if z_now > travel => {
-                    let vz = self.guard_speeds().descent;
-                    match self.travel_guard_height(GuardNeed::z_descent(offset, vz), depth) {
+                    let v = self.guard_speeds();
+                    let vz = v.descent;
+                    match self
+                        .travel_guard_height(GuardNeed::z_descent(offset, vz, v.stop_s), depth)
+                    {
                         Some(g) => {
                             let cur = self.toolhead()?;
                             self.guarded_travel(
@@ -569,7 +572,10 @@ impl Inner {
                 offset,
                 scan_height,
             } => self
-                .travel_guard_height(GuardNeed::xy_travel(offset, t.speed), depth)
+                .travel_guard_height(
+                    GuardNeed::xy_travel(offset, t.speed, self.guard_speeds().stop_s),
+                    depth,
+                )
                 .map(|g| (offset, scan_height, g)),
             BedProbe::Switch { .. } => None,
         };

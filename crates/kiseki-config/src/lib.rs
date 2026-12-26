@@ -5858,7 +5858,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         probing::check_guard(
             &probing,
             p.offset,
-            probing::GuardSpeeds::of(&probing, z, kin_max_velocity),
+            probing::GuardSpeeds::of(&probing, z, kin_max_velocity, p.extra_trigger_s()),
             p.calibrate.height,
             (depth, &format!("the probe-at depth {depth}")),
             "probe-at",
