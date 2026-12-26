@@ -24,6 +24,8 @@ and the reasons behind them. Code locations: [dev/02-repository-map.md](dev/02-r
   bytes. A wider key is malformed. Replies echo the request's sequence
   number and its width.
 - `decode` rejects trailing bytes after the body.
+- One firmware, the sensor-only one, encodes and decodes the same bytes
+  without postcard ("The sensor-only device's codec" below).
 - Unknown key or undecodable body: the device replies under `ERROR_KEY`
   with postcard-rpc's `WireError` (`UnknownKey`, `DeserFailed`).
 - Endpoints an image cannot serve are compiled out and answer `UnknownKey`
@@ -60,6 +62,40 @@ and the reasons behind them. Code locations: [dev/02-repository-map.md](dev/02-r
   `schema-out/kiseki-schema-<hash>.json` (written by `ks-schema-dump`).
 - What a device can do comes from `Capabilities` in `kiseki/describe`;
   there is no capability tier.
+
+### The sensor-only device's codec
+
+The firmware for a chip with 32 KiB of flash (`kiseki-fw-f042`, an eddy
+probe and nothing else) has no room for the code serde generates. Its
+messages are encoded and decoded by hand in
+`crates/kiseki-fw-core/src/sensor_codec.rs`, in the bytes postcard gives
+them. The host and every other device use postcard. The codec changes
+neither a message nor `SCHEMA_HASH`.
+
+This states the wire format of those messages a second time, so a change to
+one of them in `kiseki-proto` needs the same change there:
+
+| change | what reports it | what to edit in `sensor_codec.rs` |
+|---|---|---|
+| a field added, removed, renamed or given another Rust type | a compile error, in the codec or where the device builds the message | the message's `Put` (device to host) or `Take` (host to device) |
+| fields reordered | the comparison test | the same, in declaration order |
+| a variant added to an enum with data that the device sends | a compile error | the enum's `Put` |
+| a variant added to an enum that the device receives, or its variants reordered | the comparison test | the `Take` of the message with the enum |
+| a request without data given some | a compile error | its row in `sensor_messages!`, moved from `queries` to `requests`, and a `Take` |
+| a message the device did not handle or send before | a compile error until it is listed, has a codec and, if received, is dispatched | `sensor_messages!` |
+
+Enums without data that the device sends are written as their variant's
+index and need no edit.
+
+`sensor_messages!` is the one list of the device's messages. The dispatch,
+the functions that read and send, and the tests are generated from it. The
+tests (`tests_sensor_codec.rs`) compare the codec with postcard on values
+made from each message's schema: every variant, both arms of every `Option`
+and the edge values of every field, then truncated, lengthened and altered
+bodies. They need no edit, and a failure names the type and the file.
+
+What they cannot see is a change of meaning that leaves the types alone.
+That needs a new `SEMANTIC_REVISION`, for this device as for every other.
 
 ## Identify: the stable part
 

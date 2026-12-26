@@ -5,13 +5,15 @@
 //! The STM32F042 image's logic as a device in a virtual-time world, for the
 //! host's tests (`sensor_only.rs` here) and the machine's
 //! (`kiseki-machine/tests/integration/sensor_only.rs`). What runs is the
-//! image's own code: the device logic (`sensor_only`), the LDC1612 session
-//! (`ldc1612_poll`), the transmit queue (the firmware crate's file), the
-//! bootloader request and, on CAN, the CAN port. The chip's registers, the
+//! image's own code: the device logic (`sensor_only`) with its codec
+//! (`sensor_codec`, not postcard), the LDC1612 session (`ldc1612_poll`), the
+//! transmit queue (the firmware crate's file), the bootloader request and,
+//! on CAN, the CAN port. The chip's registers, the
 //! USB framing and the LDC1612 are models.
 
+use kiseki_fw_core::Config;
+use kiseki_fw_core::sensor_codec::identity_reply;
 use kiseki_fw_core::sensor_only::{SensorDevice, SensorHal, SensorIdentity};
-use kiseki_fw_core::{Config, can_node::identity_reply};
 use kiseki_fw_support::boot::{RebootTimer, store_katapult_request};
 use kiseki_fw_support::i2c::BuiltBus;
 use kiseki_fw_support::ldc1612 as ldc;

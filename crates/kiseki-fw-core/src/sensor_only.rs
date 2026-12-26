@@ -19,9 +19,9 @@
 
 use crate::eddy_probe::{self, EddyProbeState, PendingEddyProbe};
 use crate::motion::{EddyProbeCheck, MAX_PARAM_TICKS, eddy_probe_check, eddy_probe_past};
+use crate::sensor_codec::{Answers, Body, Publishes, Received, Refusal, heard, request};
 use crate::shared::EddyProbeSnap;
 use crate::*;
-use postcard::ser_flavors::{Flavor, Slice};
 
 /// What the device needs of the board.
 pub trait SensorHal {
@@ -130,31 +130,6 @@ fn counts(k: WireKey) -> bool {
     word >> (k.0 % 32) & 1 != 0
 }
 
-type Encoder<'a> = postcard::Serializer<Slice<'a>>;
-
-/// A message body behind one non-generic call.
-trait Body {
-    /// `false`: no room.
-    fn put(&self, e: &mut Encoder<'_>) -> bool;
-}
-
-impl<T: Serialize> Body for T {
-    fn put(&self, e: &mut Encoder<'_>) -> bool {
-        self.serialize(e).is_ok()
-    }
-}
-
-/// How a request ended.
-enum Handled {
-    /// Carried out or refused; `true`: it restarts the host watch if its
-    /// key does that on a write only.
-    Done(bool),
-    /// The key is not one of this device's.
-    Unknown,
-    /// The body does not decode.
-    Malformed,
-}
-
 impl SensorDevice {
     /// A device at rest, `now` being the tick of the call.
     pub fn new(cfg: Config, id: SensorIdentity, now: Tick) -> Self {
@@ -197,22 +172,13 @@ impl SensorDevice {
     // -------------------------------------------------------------- output
 
     #[inline(never)]
-    fn put(&mut self, out: &mut dyn Outbox, hdr: Header, topic: bool, b: &dyn Body) -> bool {
+    fn put(&mut self, out: &mut dyn Outbox, hdr: &Header, topic: bool, b: Body<'_>) -> bool {
         let g = if topic {
             out.grant_topic()
         } else {
             out.grant()
         };
-        let n = g.ok().and_then(|buf| {
-            let h = hdr.write_to_slice(buf)?;
-            let mut e = Encoder {
-                output: Slice::new(buf.get_mut(h..)?),
-            };
-            if !b.put(&mut e) {
-                return None;
-            }
-            Some(h.saturating_add(e.output.finalize().ok()?.len()))
-        });
+        let n = g.ok().and_then(|buf| b.write(hdr, buf));
         match n {
             Some(n) => out.commit(n),
             None => self.tx_dropped = self.tx_dropped.saturating_add(1),
@@ -220,10 +186,19 @@ impl SensorDevice {
         n.is_some()
     }
 
+    /// Answer the request with the header `h`, of the endpoint `E`.
+    fn reply<E: Answers>(&mut self, out: &mut dyn Outbox, h: &Header, r: &E::Response) {
+        self.put(out, h, false, Body::answer::<E>(r));
+    }
+
+    fn publish<T: Publishes>(&mut self, out: &mut dyn Outbox, m: &T::Message) -> bool {
+        self.put_topic(out, T::TOPIC_ID, Body::topic::<T>(m))
+    }
+
     #[inline(never)]
-    fn publish(&mut self, out: &mut dyn Outbox, key: WireKey, b: &dyn Body) -> bool {
+    fn put_topic(&mut self, out: &mut dyn Outbox, key: WireKey, b: Body<'_>) -> bool {
         let seq_no = VarSeq::Seq1(self.seq);
-        let ok = self.put(out, Header { key, seq_no }, true, b);
+        let ok = self.put(out, &Header { key, seq_no }, true, b);
         if ok {
             self.seq = self.seq.wrapping_add(1);
         }
@@ -263,7 +238,7 @@ impl SensorDevice {
     /// Oldest first; a record the outbox refuses stays queued.
     fn flush_faults(&mut self, out: &mut dyn Outbox) {
         while let [Some(f), ..] = self.pending {
-            if !self.publish(out, FaultTopic::TOPIC_ID, &f) {
+            if !self.publish::<FaultTopic>(out, &f) {
                 break;
             }
             self.pending.copy_within(1.., 0);
@@ -306,20 +281,16 @@ impl SensorDevice {
             return;
         }
         let writes = match self.request(&h, b, at, hal, out) {
-            Handled::Done(w) => w,
-            e => {
+            Ok(w) => w,
+            Err(e) => {
                 self.bad = self.bad.saturating_add(1);
-                let err = if matches!(e, Handled::Unknown) {
-                    WireError::UnknownKey
-                } else {
+                if matches!(e, Refusal::Malformed) {
                     self.host_seen = true;
-                    WireError::DeserFailed
-                };
-                // A topic has no answer.
-                if h.key != GroupStopTopic::TOPIC_ID && h.key != GroupAliveTopic::TOPIC_ID {
+                }
+                if !Received::is_topic(h.key) {
                     let seq_no = h.seq_no;
                     let key = ERROR_KEY;
-                    self.put(out, Header { key, seq_no }, false, &err);
+                    self.put(out, &Header { key, seq_no }, false, Body::refusal(&e));
                 }
                 return;
             }
@@ -332,6 +303,8 @@ impl SensorDevice {
         }
     }
 
+    /// `Ok(true)`: it restarts the host watch if its key does that on a
+    /// write only.
     fn request(
         &mut self,
         h: &Header,
@@ -339,146 +312,158 @@ impl SensorDevice {
         at: Tick,
         hal: &dyn SensorHal,
         out: &mut dyn Outbox,
-    ) -> Handled {
-        let k = h.key;
+    ) -> Result<bool, Refusal> {
         let mut writes = false;
-        macro_rules! req {
-            ($t:ty, |$r:ident| $e:expr) => {
-                match decode::<$t>(b) {
-                    Ok($r) => $e,
-                    Err(_) => return Handled::Malformed,
-                }
-            };
-        }
-        // Every answer has the request's key and sequence number.
         macro_rules! reply {
-            ($ep:ty, $b:expr) => {{
-                const { assert!(<$ep>::RESP_ID.0 == <$ep>::REQ_ID.0) };
-                self.put(out, *h, false, $b);
-            }};
-        }
-        if k == Identify::REQ_ID {
-            let id = self.identity();
-            reply!(Identify, &id);
-        } else if k == Describe::REQ_ID {
-            let info = self.describe();
-            reply!(Describe, &info);
-        } else if k == ChipIdEp::REQ_ID {
-            let uid_hash = identity::uid_hash(&self.id.uid);
-            reply!(ChipIdEp, &ChipId { uid_hash });
-        } else if k == GetClock::REQ_ID {
-            reply!(GetClock, &ClockSample { tick: at });
-        } else if k == HostAliveEp::REQ_ID {
-            reply!(HostAliveEp, &ClockSample { tick: at });
-        } else if k == HaltEp::REQ_ID {
-            self.slots = [None; MAX_GROUPS];
-            reply!(HaltEp, &HaltAck { tick: hal.now() });
-        } else if k == ClearFaultEp::REQ_ID {
-            let cleared = if self.locked_out {
-                // Said again, ahead of the answer, for a host that missed it.
-                if let Some(f) = self.fault {
-                    self.queue_fault(f);
-                }
-                None
-            } else {
-                self.fault.take()
+            ($ep:ty, $b:expr) => {
+                self.reply::<$ep>(out, h, $b)
             };
-            self.flush_faults(out);
-            let tick = hal.now();
-            reply!(
-                ClearFaultEp,
-                &ClearFaultAck {
-                    tick,
-                    cleared,
-                    watched: 0
-                }
-            );
-        } else if k == GroupStopTopic::TOPIC_ID {
-            // No motors: nothing to stop.
-            req!(GroupRef, |_r| {});
-        } else if k == GroupAliveTopic::TOPIC_ID {
-            req!(GroupRef, |r| {
+        }
+        match Received::of(h.key).ok_or(Refusal::UnknownKey)? {
+            Received::Identify => {
+                let id = self.identity();
+                reply!(Identify, &id);
+            }
+            Received::Describe => {
+                let info = self.describe();
+                reply!(Describe, &info);
+            }
+            Received::ChipIdEp => {
+                let uid_hash = identity::uid_hash(&self.id.uid);
+                reply!(ChipIdEp, &ChipId { uid_hash });
+            }
+            Received::GetClock => {
+                reply!(GetClock, &ClockSample { tick: at });
+            }
+            Received::HostAliveEp => {
+                reply!(HostAliveEp, &ClockSample { tick: at });
+            }
+            Received::HaltEp => {
+                self.slots = [None; MAX_GROUPS];
+                reply!(HaltEp, &HaltAck { tick: hal.now() });
+            }
+            Received::ClearFaultEp => {
+                let cleared = if self.locked_out {
+                    // Said again, ahead of the answer, for a host that missed it.
+                    if let Some(f) = self.fault {
+                        self.queue_fault(f);
+                    }
+                    None
+                } else {
+                    self.fault.take()
+                };
+                self.flush_faults(out);
+                let tick = hal.now();
+                reply!(
+                    ClearFaultEp,
+                    &ClearFaultAck {
+                        tick,
+                        cleared,
+                        watched: 0
+                    }
+                );
+            }
+            Received::GroupStopTopic => {
+                // No motors: nothing to stop.
+                heard::<GroupStopTopic>(b)?;
+            }
+            Received::GroupAliveTopic => {
+                let r = heard::<GroupAliveTopic>(b)?;
                 if !self.slots.iter().flatten().any(|g| g.id == r) {
                     self.alive_unmatched = self.alive_unmatched.saturating_add(1);
                 }
-            });
-        } else if k == GroupJoinEp::REQ_ID {
-            let res: JoinResult = req!(GroupJoin, |_r| Err(if self.fault.is_some() {
-                GroupError::Faulted
-            } else {
-                GroupError::NoSuchMotor
-            }));
-            reply!(GroupJoinEp, &res);
-        } else if k == TriggerArmEp::REQ_ID {
-            let res = req!(TriggerArm, |r| self.arm(r, hal.now()));
-            reply!(TriggerArmEp, &res);
-        } else if k == GroupDisarmEp::REQ_ID {
-            let ack = req!(GroupRef, |r| self.disarm(r));
-            reply!(GroupDisarmEp, &ack);
-        } else if k == GroupListEp::REQ_ID {
-            let mut l = GroupList {
-                armings: [None; MAX_WIRE_GROUPS],
-            };
-            for (dst, g) in l.armings.iter_mut().zip(self.slots.iter()) {
-                *dst = g.map(|g| g.id);
             }
-            reply!(GroupListEp, &l);
-        } else if k == InputReadEp::REQ_ID {
-            let none = InputLevels {
-                count: 0,
-                levels: 0,
-                configured: 0,
-                watched: 0,
-            };
-            reply!(InputReadEp, &none);
-        } else if k == HostTimeoutEp::REQ_ID {
-            // The one request here that counts only when it writes.
-            const {
-                let l = host_liveness(HostTimeoutEp::REQ_ID);
-                assert!(matches!(l, Some(Liveness::OnWrite)));
+            Received::GroupJoinEp => {
+                request::<GroupJoinEp>(b)?;
+                let e = if self.fault.is_some() {
+                    GroupError::Faulted
+                } else {
+                    GroupError::NoSuchMotor
+                };
+                reply!(GroupJoinEp, &Err(e));
             }
-            let res = req!(HostTimeoutReq, |r| {
+            Received::TriggerArmEp => {
+                let r = request::<TriggerArmEp>(b)?;
+                let res = self.arm(r, hal.now());
+                reply!(TriggerArmEp, &res);
+            }
+            Received::GroupDisarmEp => {
+                let r = request::<GroupDisarmEp>(b)?;
+                let ack = self.disarm(r);
+                reply!(GroupDisarmEp, &ack);
+            }
+            Received::GroupListEp => {
+                let mut l = GroupList {
+                    armings: [None; MAX_WIRE_GROUPS],
+                };
+                for (dst, g) in l.armings.iter_mut().zip(self.slots.iter()) {
+                    *dst = g.map(|g| g.id);
+                }
+                reply!(GroupListEp, &l);
+            }
+            Received::InputReadEp => {
+                let none = InputLevels {
+                    count: 0,
+                    levels: 0,
+                    configured: 0,
+                    watched: 0,
+                };
+                reply!(InputReadEp, &none);
+            }
+            Received::HostTimeoutEp => {
+                // The one request here that counts only when it writes.
+                const {
+                    let l = host_liveness(HostTimeoutEp::REQ_ID);
+                    assert!(matches!(l, Some(Liveness::OnWrite)));
+                }
+                let r = request::<HostTimeoutEp>(b)?;
                 writes = r.is_some();
-                self.set_host_timeout(r)
-            });
-            reply!(HostTimeoutEp, &res);
-        } else if k == BootloaderEnterEp::REQ_ID {
-            let res = req!(BootloaderEnter, |r| self.enter_bootloader(r));
-            reply!(BootloaderEnterEp, &res);
-        } else if k == EddyProbeConfigEp::REQ_ID {
-            // An accepted job answers when it is done.
-            let r = req!(EddyProbeConfig, |r| self.configure(*h, r));
-            if let Err(e) = r {
-                let res: EddyProbeConfigResult = Err(e);
-                reply!(EddyProbeConfigEp, &res);
+                let res = self.set_host_timeout(r);
+                reply!(HostTimeoutEp, &res);
             }
-        } else if k == EddyProbeStreamEp::REQ_ID {
-            let res = req!(EddyProbeStream, |r| self.stream(r));
-            reply!(EddyProbeStreamEp, &res);
-        } else if k == EddyProbeStatsEp::REQ_ID {
-            let res: EddyProbeStatsResult = req!(u8, |p| if p == 0 {
-                Ok(self.eddy.eddy_poll.take())
-            } else {
-                Err(EddyProbeError::NoSuchEddyProbe)
-            });
-            reply!(EddyProbeStatsEp, &res);
-        } else if k == SystemInfoEp::REQ_ID {
-            let info = SystemInfo {
-                bootloader: self.cfg.bootloader,
-                reset_cause: self.cfg.reset_cause,
-                watchdog: self.cfg.watchdog,
-                bench: false,
-            };
-            reply!(SystemInfoEp, &info);
-        } else if k == LinkStatsEp::REQ_ID {
-            let mut s = hal.link_counters();
-            s.rx_bad = self.bad;
-            s.alive_unmatched = self.alive_unmatched;
-            reply!(LinkStatsEp, &s);
-        } else {
-            return Handled::Unknown;
+            Received::BootloaderEnterEp => {
+                let r = request::<BootloaderEnterEp>(b)?;
+                let res = self.enter_bootloader(r);
+                reply!(BootloaderEnterEp, &res);
+            }
+            Received::EddyProbeConfigEp => {
+                // An accepted job answers when it is done.
+                let r = request::<EddyProbeConfigEp>(b)?;
+                if let Err(e) = self.configure(h.seq_no, r) {
+                    reply!(EddyProbeConfigEp, &Err(e));
+                }
+            }
+            Received::EddyProbeStreamEp => {
+                let r = request::<EddyProbeStreamEp>(b)?;
+                let res = self.stream(r);
+                reply!(EddyProbeStreamEp, &res);
+            }
+            Received::EddyProbeStatsEp => {
+                let probe = request::<EddyProbeStatsEp>(b)?;
+                let res = if probe == 0 {
+                    Ok(self.eddy.eddy_poll.take())
+                } else {
+                    Err(EddyProbeError::NoSuchEddyProbe)
+                };
+                reply!(EddyProbeStatsEp, &res);
+            }
+            Received::SystemInfoEp => {
+                let info = SystemInfo {
+                    bootloader: self.cfg.bootloader,
+                    reset_cause: self.cfg.reset_cause,
+                    watchdog: self.cfg.watchdog,
+                    bench: false,
+                };
+                reply!(SystemInfoEp, &info);
+            }
+            Received::LinkStatsEp => {
+                let mut s = hal.link_counters();
+                s.rx_bad = self.bad;
+                s.alive_unmatched = self.alive_unmatched;
+                reply!(LinkStatsEp, &s);
+            }
         }
-        Handled::Done(writes)
+        Ok(writes)
     }
 
     fn describe(&self) -> DeviceInfo {
@@ -539,7 +524,7 @@ impl SensorDevice {
 
     // ------------------------------------------------------------ eddy probe
 
-    fn configure(&mut self, h: Header, r: EddyProbeConfig) -> Result<(), EddyProbeError> {
+    fn configure(&mut self, seq: VarSeq, r: EddyProbeConfig) -> Result<(), EddyProbeError> {
         if self.locked_out {
             return Err(EddyProbeError::Faulted);
         }
@@ -558,7 +543,7 @@ impl SensorDevice {
         self.eddy.cfg = None;
         self.eddy.latest = None;
         self.job = Some(PendingEddyProbe {
-            seq: h.seq_no,
+            seq,
             job: EddyProbeJob {
                 eddy_probe: 0,
                 cfg: r,
@@ -587,7 +572,7 @@ impl SensorDevice {
             key: EddyProbeConfigEp::RESP_ID,
             seq_no: j.seq,
         };
-        self.put(out, h, false, &r);
+        self.reply::<EddyProbeConfigEp>(out, &h, &r);
     }
 
     /// The configuration in force (`None`: do not sample).
@@ -638,7 +623,7 @@ impl SensorDevice {
             count: st.fill,
             samples: st.buf,
         };
-        if self.publish(out, EddyProbeTopic::TOPIC_ID, &b) {
+        if self.publish::<EddyProbeTopic>(out, &b) {
             self.eddy.fill = 0;
             self.eddy.dropped = 0;
             self.eddy.last_batch = Some(now);
@@ -792,10 +777,10 @@ impl SensorDevice {
             && let Some(tick) = g.trigger.and_then(|t| t.fired)
         {
             let m = Triggered { group: g.id, tick };
-            left.report_triggered = !self.publish(out, TriggeredTopic::TOPIC_ID, &m);
+            left.report_triggered = !self.publish::<TriggeredTopic>(out, &m);
         }
         if g.alive_due {
-            left.alive_due = !self.publish(out, TriggerAliveTopic::TOPIC_ID, &g.id);
+            left.alive_due = !self.publish::<TriggerAliveTopic>(out, &g.id);
         }
         if let Some(slot) = self.slots.get_mut(i) {
             *slot = Some(left);

@@ -86,6 +86,8 @@ pub mod load_cell;
 mod motion;
 mod ring;
 #[cfg(any(feature = "sensor-only", test))]
+pub mod sensor_codec;
+#[cfg(any(feature = "sensor-only", test))]
 pub mod sensor_only;
 pub mod shared;
 pub mod thermal;

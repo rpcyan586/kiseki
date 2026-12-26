@@ -17,7 +17,10 @@ Five decisions shape everything below.
 **The Rust types are the schema.** Every message is a Rust type in
 `kiseki-proto`, encoded with `postcard`. There is no separate interface
 description to keep in step with the code. Host and firmware compile the
-same crate, so a message cannot be read differently at the two ends.
+same crate, so a message cannot be read differently at the two ends. One
+firmware, for a chip too small for the code `serde` generates, has its own
+encoder and decoder for these types, which tests hold to `postcard`
+([protocol.md](../protocol.md#the-sensor-only-devices-codec)).
 
 **Compatibility is checked, not negotiated.** A hash of the whole schema
 is compiled into both sides. On connecting, the host reads the device's
@@ -406,5 +409,6 @@ design change:
 | schema file for calls by name | `crates/kiseki-proto/src/schema_file.rs`, `src/bin/schema_dump.rs` |
 | links and framing | `crates/kiseki-link/src/`: `lib.rs`, `cobs.rs`, `can.rs`, `can_discovery.rs`, `serial.rs`, `canlink.rs`, `mem.rs`, `vlink.rs` |
 | device request handling | `LinkCore` in `crates/kiseki-fw-core/src/link.rs` |
+| the sensor-only device's messages and codec | `crates/kiseki-fw-core/src/sensor_codec.rs` |
 | host client | `Client::identify` and `Client::request` in `crates/kiseki-host/src/lib.rs`, and `inflight.rs` |
 | firmware transmit queue | `fw/kiseki-fw-stm32/src/outbox.rs`, `usb_link.rs`, `can_link.rs` |

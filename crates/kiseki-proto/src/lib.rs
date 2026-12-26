@@ -7,7 +7,9 @@
 //! All messages are `postcard`-encoded Rust types. Request/response pairs and
 //! one-way streams are declared as `postcard-rpc` endpoints and topics, each
 //! with a hand-assigned 1-byte message key ([`WireKey`]) next to its
-//! declaration. Keys are checked unique per direction at compile time.
+//! declaration. Keys are checked unique per direction at compile time. A changed
+//! message may need the same change in one device's hand-written codec
+//! (`docs/protocol.md` "The sensor-only device's codec").
 //!
 //! # Message framing on a link
 //!

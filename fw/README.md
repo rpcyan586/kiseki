@@ -3957,7 +3957,9 @@ A sensor-only image for a chip with 32 KiB of flash and 6 KiB of SRAM. It
 has one LDC1612 eddy probe and one link, and no motors, heaters, inputs or
 other sensors. The device logic is `kiseki_fw_core::sensor_only`
 (`docs/eddy-probe.md` "Sensor-only devices"); the rest is one loop on
-register-level drivers, without Embassy.
+register-level drivers, without Embassy. Its messages go through the
+hand-written codec `kiseki_fw_core::sensor_codec`, not postcard
+(`docs/protocol.md` "The sensor-only device's codec").
 
 ```sh
 cargo fw build --board cartographer-v3 --out /tmp/images                                  # USB

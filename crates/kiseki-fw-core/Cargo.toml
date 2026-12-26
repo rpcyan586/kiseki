@@ -11,7 +11,6 @@ license.workspace = true
 kiseki-proto.workspace = true
 kiseki-motion-eval.workspace = true
 kiseki-link.workspace = true
-postcard = { workspace = true, optional = true }
 serde.workspace = true
 # The TMC2209 shared-UART transaction (`tmc_uart_bus`, feature `uart-bus`).
 embassy-time = { version = "0.5.1", optional = true }
@@ -24,7 +23,7 @@ kiseki-fw-support = { path = "../../fw/kiseki-fw-support" }
 # `sensor_only`, the device of an eddy-only image (kiseki-fw-f042). Not in
 # the other images: compiled beside their code it changes what the compiler
 # inlines there, 1 KB on the G0B1.
-sensor-only = ["dep:postcard"]
+sensor-only = []
 # Bench measurement image support: `kiseki/system/timing` and, when
 # `Config::bench` is set, refusal of every heater and PWM output request. Off in
 # normal firmware images (nothing of it is built); the firmware's
@@ -35,7 +34,8 @@ bench = []
 uart-bus = ["dep:embassy-time", "dep:embedded-io-async"]
 
 [dev-dependencies]
-postcard.workspace = true
+postcard = { workspace = true, features = ["use-std"] }
+postcard-schema.workspace = true
 # Host tests of the transaction: embassy-time's mock driver (time moves
 # only when a test advances it) and a host critical section for it.
 embassy-time = { version = "0.5.1", features = ["mock-driver", "generic-queue-8"] }

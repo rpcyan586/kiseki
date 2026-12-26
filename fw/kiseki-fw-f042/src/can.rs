@@ -11,8 +11,8 @@
 use crate::chip::{TICKS_PER_US, now, within};
 use crate::outbox::TxQueue;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use kiseki_fw_core::can_node::identity_reply;
 use kiseki_fw_core::can_port::{CanPort, PortRx, Queued, TX_TIMEOUT_US};
+use kiseki_fw_core::sensor_codec::identity_reply;
 use kiseki_fw_support::can_timing::{BitTiming, nominal_bxcan};
 use kiseki_fw_support::entropy::Entropy;
 use kiseki_link::can::CanFrame;

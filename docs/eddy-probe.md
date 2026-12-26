@@ -807,6 +807,8 @@ Cartographer V3 runs it (`fw/README.md` "STM32F042").
   send a keepalive or a trip, and this one does not. It reports a queue
   depth of 2, because the host refuses less. Requests for motors, drivers,
   heaters, outputs, LEDs and the other sensors get `UnknownKey`.
+- Its messages are encoded and decoded without postcard, in the same bytes
+  ([protocol.md](protocol.md#the-sensor-only-devices-codec)).
 - The loop calls `sample` for each reading and then `poll`, at least once a
   millisecond. A trigger fires, or faults on a stale or failed reading, in
   `poll`.

@@ -419,6 +419,13 @@ representative and machine configs, `PROTOCOL_VERSION`).
 - postcard encoding; the Rust types in `kiseki-proto` are the schema,
   identified by `SCHEMA_HASH`. Every endpoint and topic has a hand-assigned
   1-byte key (2026-11-26).
+- The sensor-only firmware (STM32F042) alone encodes and decodes its
+  messages by hand instead of with serde/postcard, so that the probe's
+  accelerometer fits beside a CAN link. Every other device and the host
+  keep postcard. Every message that firmware reads or sends must be
+  compared with postcard by the tests: its dispatch, codec and tests come
+  from one list (`docs/protocol.md` "The sensor-only device's codec")
+  (user, 2026-12-26).
 - Point-to-point per link, no routing layer. A link is reliable ordered
   datagrams: USB is CDC-ACM with COBS and CRC-16; CAN has its own
   fragmentation (not ISO-TP).
