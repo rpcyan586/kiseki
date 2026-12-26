@@ -30,27 +30,47 @@
 //! The SIO masks are written first in [`force_terminal`] too, so a pin is
 //! at its level both before and after the override takes effect.
 //!
+//! With `step-edges "both"` both forces leave the STEP pins alone
+//! ([`FAULT`]): an edge would be a step. ENABLE, forced as ever, holds the
+//! drivers released, also against a STEP edge core 1 may still make after
+//! a terminal force.
+//!
 //! The boot's safe levels ([`after_init`]) are the same stores without
 //! the precise-pio step output's force note: they are not a fault force,
 //! and the note would keep that output off until reset
 //! (`kiseki_fw_support::pio_gate`).
 
-use crate::board::{SAFE_HIGH, SAFE_LOW};
+use crate::board::{RELEASE_PINS, SAFE_HIGH, SAFE_LOW, STEP_PINS_KEPT};
 use embassy_rp::pac;
 
 /// Every safe pin.
 const SAFE: u32 = SAFE_HIGH | SAFE_LOW;
 
+/// The safe pins a fault forces: all but the STEP pins of a `step-edges
+/// "both"` image.
+const FAULT: u32 = SAFE & !STEP_PINS_KEPT;
+
+// No driver enable, heater or PWM output is ever among the pins a fault
+// leaves alone. As `force_terminal`: the masks may be zero.
+#[allow(clippy::bad_bit_mask)]
+const _: () = assert!(FAULT & RELEASE_PINS == RELEASE_PINS);
+
 /// FUNCSEL of SIO (DS 2.19.2, Table 280: F5).
 pub(crate) const FUNCSEL_SIO: u8 = 5;
 
-/// The safe levels through SIO, then compare 0 on every PWM slice that
-/// drives an output (`power::force_off`: SIO does not reach a pin on the
+/// The safe levels of `pins` through SIO, then compare 0 on every PWM slice
+/// that drives an output (`power::force_off`: SIO does not reach a pin on the
 /// PWM function). Shared by the fault force and the boot.
 #[inline(always)]
-fn set_levels() {
-    pac::SIO.gpio_out(0).value_set().write_value(SAFE_HIGH);
-    pac::SIO.gpio_out(0).value_clr().write_value(SAFE_LOW);
+fn set_levels(pins: u32) {
+    pac::SIO
+        .gpio_out(0)
+        .value_set()
+        .write_value(SAFE_HIGH & pins);
+    pac::SIO
+        .gpio_out(0)
+        .value_clr()
+        .write_value(SAFE_LOW & pins);
     #[cfg(power)]
     crate::power::force_off();
 }
@@ -63,7 +83,7 @@ pub fn force_recoverable() {
     // the force is noted and the output stops (`pio_step::force_recoverable`).
     #[cfg(step_precise_pio)]
     crate::pio_step::force_recoverable();
-    set_levels();
+    set_levels(FAULT);
 }
 
 /// The safe levels through the pad overrides (terminal; see the module).
@@ -74,7 +94,7 @@ pub fn force_terminal() {
     force_recoverable();
     for n in 0..30usize {
         let bit = 1u32 << n;
-        if SAFE & bit == 0 {
+        if FAULT & bit == 0 {
             continue;
         }
         let high = SAFE_HIGH & bit != 0;
@@ -110,7 +130,7 @@ pub fn force_terminal() {
 // As `force_terminal`: the masks may be zero.
 #[allow(clippy::bad_bit_mask)]
 pub fn after_init() {
-    set_levels();
+    set_levels(SAFE);
     pac::SIO.gpio_oe(0).value_set().write_value(SAFE);
     for n in 0..30usize {
         if SAFE & (1u32 << n) != 0 {

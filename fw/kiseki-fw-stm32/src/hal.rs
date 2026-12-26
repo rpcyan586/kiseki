@@ -271,9 +271,28 @@ impl InputSlot {
     }
 }
 
-/// Force the board's safe levels (`board::SAFE_LEVELS`: driver enables and
-/// STEP inactive, heaters and PWM outputs inactive) with direct BSRR writes, for
-/// the panic handler: it cannot take the device lock (the panic may have
+// Every driver enable, heater and PWM output is among the levels a fault
+// forces, whatever `step-edges` leaves out.
+const _: () = {
+    let mut i = 0;
+    while i < board::RELEASE_LEVELS.len() {
+        let (port, n, high) = board::RELEASE_LEVELS[i];
+        let mut found = false;
+        let mut k = 0;
+        while k < board::FAULT_LEVELS.len() {
+            let f = board::FAULT_LEVELS[k];
+            found |= f.0 == port && f.1 == n && f.2 == high;
+            k += 1;
+        }
+        assert!(found);
+        i += 1;
+    }
+};
+
+/// Force the board's safe levels (`board::FAULT_LEVELS`: driver enables and
+/// STEP inactive, heaters and PWM outputs inactive; with `step-edges
+/// "both"` STEP keeps its level, an edge would be a step) with direct BSRR
+/// writes, for the panic handler: it cannot take the device lock (the panic may have
 /// happened inside it). Writes only the output data; every listed pin is
 /// already a push-pull output by the time anything can panic after init.
 pub fn force_safe_levels() {
@@ -285,7 +304,7 @@ pub fn force_safe_levels() {
     // precise-dma: the gate, the pacer and every ring's stream off.
     #[cfg(step_precise_dma)]
     crate::precise_dma::stop();
-    for &(port, n, high) in board::SAFE_LEVELS.iter() {
+    for &(port, n, high) in board::FAULT_LEVELS.iter() {
         write_level(port, n, high);
     }
     // Hardware-PWM outputs: their pins follow the timer, not the output
@@ -493,7 +512,11 @@ pub fn safe_outputs_early() {
     // its `start()`, which leaves it startable (`step_interval::
     // EventIrqStop`'s boot order); only a stop after `start()` is for good.
     force_safe_levels();
-    for &(port, n, _) in board::SAFE_LEVELS.iter() {
+    for &(port, n, high) in board::SAFE_LEVELS.iter() {
+        // STEP, which `force_safe_levels` leaves alone in such an image.
+        if board::STEP_BOTH_EDGES {
+            write_level(port, n, high);
+        }
         let Some(gpio) = crate::chip::gpio_block(port) else {
             continue;
         };
@@ -1264,7 +1287,8 @@ impl BoardHal {
         }
     }
 
-    /// Safe state before a reset: every driver released, STEP idle, every
+    /// Safe state before a reset: every driver released, STEP idle (left as
+    /// it is with `step-edges "both"`, where an edge is a step), every
     /// exposed output pin inactive, heaters and PWM outputs inactive (the status
     /// LED is the link half's: [`force_status_led_off`]).
     pub fn all_off(&mut self) {
@@ -1275,7 +1299,9 @@ impl BoardHal {
         for m in &mut self.motors {
             m.enable.set(false);
             m.enabled = false;
-            if let Some(p) = &mut m.step {
+            if !board::STEP_BOTH_EDGES
+                && let Some(p) = &mut m.step
+            {
                 p.set(false);
             }
         }
@@ -1644,6 +1670,11 @@ impl StepIo for Io<'_> {
             d.set(forward);
         }
     }
+    const BOTH_EDGES: bool = board::STEP_BOTH_EDGES;
+    #[inline(always)]
+    fn step_levels(&self, index: usize) -> u32 {
+        STEP_GPIO.get(index).map_or(0, |g| g.odr().read().0)
+    }
     /// The STEP mirrors of port `index`, added once per run of slots
     /// (`step::pulse_run`), not per store.
     #[cfg(all(step_mirror, not(step_precise)))]
@@ -1891,6 +1922,10 @@ impl StepOutput for BoardHal {
 
     fn motor_available(&self, motor: u8) -> bool {
         motor_available(motor)
+    }
+
+    fn step_both_edges(&self) -> bool {
+        board::STEP_BOTH_EDGES
     }
 
     fn driver(&self, motor: u8) -> Option<DriverInfo> {
@@ -2385,6 +2420,10 @@ impl StepOutput for BoardLink {
 
     fn motor_available(&self, motor: u8) -> bool {
         motor_available(motor)
+    }
+
+    fn step_both_edges(&self) -> bool {
+        board::STEP_BOTH_EDGES
     }
 
     fn driver(&self, motor: u8) -> Option<DriverInfo> {

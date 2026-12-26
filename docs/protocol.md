@@ -283,7 +283,7 @@ The stop-group relay uses topics so it is fire-and-forget; semantics,
 `tick_rate_hz`, `motion_tick_ticks`, `max_segment_order`, `motors`,
 `queue_depth`, `pins`, `pin_schedule_depth`, `sensors`, `inputs`, `groups`,
 `max_message`, `max_steps_per_tick`, `unavailable_motors`,
-`sensor_dma_shared`.
+`sensor_dma_shared`, `step_both_edges`.
 
 - `max_steps_per_tick`: the most microsteps one motor may emit in one
   motion tick; above it the device emits the steps and raises a `Late`
@@ -303,6 +303,9 @@ The stop-group relay uses topics so it is fire-and-forget; semantics,
 - `sensor_dma_shared`: the eddy probe and the accelerometer share DMA
   channels (STM32F103 toolhead with both, K-553); the host then holds the
   eddy stream on for every eddy operation.
+- `step_both_edges`: every edge of STEP is a step (an image built with
+  `step-edges "both"`). The host writes `CHOPCONF.dedge` to match, on a
+  TMC2209 and a TMC5160, and has no setting of its own for it.
 
 ### System info, bootloader entry, timing
 
@@ -663,7 +666,7 @@ its setup.
   sequence number.
 - Errors: `NoSuchMotor`, `NoBus`, `BadRegister` (> 0x7F for a TMC2209),
   `Busy`, `NoReply`, `BadCrc`, `BadReply`, `BadEcho`, `Bus`, `MotorActive`,
-  `NotWritten`, `Unavailable`, `Faulted`. A write's `Ok` only means the
+  `NotWritten`, `Unavailable`, `Faulted`, `StepEdges`. A write's `Ok` only means the
   datagram went out; the host confirms with the chip's write counter.
 - **Writes are refused while the motor moves** (`MotorActive`); reads are
   always allowed. On an enabled idle motor only the retune registers may be
@@ -671,6 +674,10 @@ its setup.
   TCOOLTHRS, SGTHRS, COOLCONF, CHOPCONF, PWMCONF), and the motor stays
   configured (user decision 2026-12-06). While a write is pending a stream
   start is refused `DriverUnconfigured` and an enable `DriverBusy`.
+- **A CHOPCONF write must match the image.** A write to 0x6C whose bit 29
+  (`dedge`) differs from `Capabilities::step_both_edges` is refused
+  `StepEdges` before it reaches the bus. The rule holds in every image and
+  for a retune: a driver in the other mode would move double or half.
 - fw-core: `Device::take_driver_job` / `finish_driver_job`; board code runs
   the bus outside the device lock. `cancel_driver_job` (at every session
   change) drops a pending job without a reply, so a late reply cannot
@@ -688,8 +695,8 @@ without one are not gated.
 - Unconfigured: `motor/enable` -> `NotConfigured`, `motion/start` ->
   `DriverUnconfigured`, `group/join` -> `NotConfigured`.
 - `driver/configured { true }` is accepted only after a successful
-  register write to that driver since boot or since the flag last changed
-  (`NotWritten`), on a released idle motor (`MotorActive`), with no write
+  CHOPCONF write to that driver since boot or since the flag last changed
+  (`NotWritten`; other registers do not count), on a released idle motor (`MotorActive`), with no write
   pending (`Busy`).
 - A successful write on a released motor clears the flag (a
   reconfiguration has started). A retune write on an enabled idle motor

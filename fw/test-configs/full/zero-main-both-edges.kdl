@@ -1,0 +1,11 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Sovol Zero main board (STM32H750), a step on every STEP edge
+// (`step-edges "both"`): TMC5160s on the drivers' SPI bus and TMC2209s.
+test-build board="sovol-zero-main" {
+    clippy
+}
+firmware { step-edges "both"; }
+spi-bus "d" from="main:DRV-SPI-BUS"

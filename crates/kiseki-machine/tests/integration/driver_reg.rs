@@ -236,7 +236,10 @@ fn only_the_microstep_table_is_written() {
             assert!(m.write_driver_register(u, r, 0).is_err(), "{u} {r:#x}");
         }
     }
+    // Each is followed by CHOPCONF as it was.
     let mut sent = writes()[before..].to_vec();
+    assert_eq!(sent.iter().filter(|r| **r == reg::CHOPCONF).count(), 10);
+    sent.retain(|r| *r != reg::CHOPCONF);
     sent.dedup();
     assert_eq!(sent, (0x60..=0x69).collect::<Vec<u8>>());
     let e = m.write_driver_register(&name, reg::MSLUTSTART, 0x00F7_0100);
@@ -844,4 +847,121 @@ fn a_chip_that_does_not_answer_is_no_value_and_no_write() {
     assert_eq!(m.state(), State::Configured);
     drop(m);
     sim.stop();
+}
+
+/// The CHOPCONF a table write sends is the setup's, with a TOFF set since;
+/// a chip with another value is refused before anything is written to it.
+#[test]
+fn a_table_write_keeps_a_toff_set_since_and_refuses_another_chopper() {
+    for both in [false, true] {
+        table_write_chopper(both);
+    }
+}
+
+/// With `step-edges "both"` the value has dedge.
+fn table_write_chopper(both: bool) {
+    let mut cfg = zero();
+    if both {
+        for d in &mut cfg.devices {
+            d.firmware.step_edges = Some(kiseki_config::Setting {
+                value: "both".into(),
+                origin: d.origin.clone(),
+            });
+        }
+    }
+    let (i, name) = spi_stepper(&cfg);
+    let slot = usize::from(cfg.steppers[i].motor.index);
+    let (m, sim) = released(&cfg, [80.0, 80.0, 20.0]);
+    let tmc = sim.device(0).tmc();
+    let raw = |r| tmc.lock().unwrap().spi[slot].as_ref().unwrap().raw(r);
+    let good = raw(reg::CHOPCONF);
+    assert_eq!(good & 1 << 29 != 0, both);
+    for toff in [4, 0] {
+        m.enable().unwrap();
+        m.set_tmc_field(&name, TmcField::Toff, toff).unwrap();
+        m.disable().unwrap();
+        m.write_driver_register(&name, reg::MSLUT0, 10 + toff)
+            .unwrap();
+        assert_eq!(raw(reg::MSLUT0), 10 + toff);
+        assert_eq!(raw(reg::CHOPCONF), good & !0xF | toff);
+    }
+    let set = |v| {
+        let mut t = tmc.lock().unwrap();
+        t.spi[slot].as_mut().unwrap().set_raw(reg::CHOPCONF, v);
+    };
+    for other in [0, good, good ^ 1 << 29] {
+        set(other);
+        let e = m.write_driver_register(&name, reg::MSLUT0, 1).unwrap_err();
+        assert!(e.to_string().contains("not as it was set up"), "{e}");
+        assert_eq!((raw(reg::MSLUT0), raw(reg::CHOPCONF)), (10, other));
+        assert_eq!(m.state(), State::Configured);
+    }
+    drop(m);
+    sim.stop();
+}
+
+/// The reply line low, or the chip without supply, for a while anywhere in a
+/// table write, every request of it included: a write that succeeds leaves
+/// CHOPCONF as the setup wrote it, and one that fails leaves a driver that is
+/// not enabled. With the line low CHOPCONF reads 0, which written back would
+/// switch the bridges off and look right.
+#[test]
+fn a_fault_inside_a_table_write_never_changes_the_chopper() {
+    let cfg = zero();
+    let (i, name) = spi_stepper(&cfg);
+    let slot = usize::from(cfg.steppers[i].motor.index);
+    let (mut ok, mut failed) = (0, 0);
+    for (power, low) in [(false, 400), (false, 700), (true, 0)] {
+        for at in (100..2400).step_by(100) {
+            let what = format!("power {power} low {low} at {at} ms");
+            let (m, sim) = released(&cfg, [80.0, 80.0, 20.0]);
+            let tmc = sim.device(0).tmc();
+            let raw = |r| tmc.lock().unwrap().spi[slot].as_ref().unwrap().raw(r);
+            let good = raw(reg::CHOPCONF);
+            assert_ne!(good & 0xF, 0);
+            let up = &sim.delay(cfg.steppers[i].motor.device).unwrap().1;
+            up.set(Duration::from_millis(150));
+            let r = std::thread::scope(|s| {
+                let write = || m.write_driver_register(&name, reg::MSLUT0, 1);
+                let w = m.clock().clone().spawn_scoped(s, "write", write).unwrap();
+                m.clock().sleep(Duration::from_millis(at));
+                {
+                    let mut t = tmc.lock().unwrap();
+                    let c = t.spi[slot].as_mut().unwrap();
+                    if power {
+                        c.power_cycle();
+                    } else {
+                        c.fault = SpiFault::MisoLow;
+                    }
+                }
+                m.clock().sleep(Duration::from_millis(low));
+                tmc.lock().unwrap().spi[slot].as_mut().unwrap().fault = SpiFault::None;
+                w.join().unwrap()
+            });
+            up.set(Duration::ZERO);
+            // After the write a chip may still lose its supply: that is not
+            // the write's to see.
+            let reset = raw(reg::GSTAT) & 1 != 0;
+            match r {
+                Ok(_) => {
+                    ok += 1;
+                    assert!(reset || raw(reg::CHOPCONF) == good, "{what}");
+                }
+                Err(MachineError::Faulted(_)) => {
+                    failed += 1;
+                    assert!(m.enable().is_err(), "{what}");
+                    let info = m.with_devices(|d, _| {
+                        let c = &mut d[cfg.steppers[i].motor.device].client;
+                        c.driver_info(cfg.steppers[i].motor.index).unwrap()
+                    });
+                    assert!(!info.unwrap().configured, "{what}");
+                }
+                // Refused before anything was written.
+                Err(_) => assert!(reset || raw(reg::CHOPCONF) == good, "{what}"),
+            }
+            drop(m);
+            sim.stop();
+        }
+    }
+    assert!(ok > 0 && failed > 0, "{ok} {failed}");
 }

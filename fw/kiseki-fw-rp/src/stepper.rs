@@ -351,6 +351,12 @@ impl StepIo for Sio {
     #[inline(always)]
     fn settle(&mut self, _index: usize) {}
 
+    const BOTH_EDGES: bool = board::STEP_BOTH_EDGES;
+    #[inline(always)]
+    fn step_levels(&self, _index: usize) -> u32 {
+        pac::SIO.gpio_out(0).value().read()
+    }
+
     /// One store: the DIR pin and its mirror, if any.
     #[inline(always)]
     fn set_dir(&mut self, motor: usize, forward: bool) {

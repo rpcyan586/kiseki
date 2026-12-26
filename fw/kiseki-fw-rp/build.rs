@@ -789,6 +789,24 @@ fn motor_tables(
     let precise_pio = opts
         .get(OptionKey::StepOutput)
         .is_some_and(|v| v.trim() == "precise-pio");
+    // Which STEP edges step the motor (`step-edges`; burst only, the config
+    // refuses precise-pio first).
+    use kiseki_fw_support::step::StepEdges;
+    let edges = StepEdges::parse(opts.get(OptionKey::StepEdges)).unwrap_or_else(|e| fail(e));
+    let both_edges = edges == StepEdges::Both;
+    if both_edges && precise_pio {
+        fail("step-edges \"both\" is built for step-output \"burst\" only");
+    }
+    if both_edges {
+        kiseki_fw_support::tables::rp2040_both_edges_drivers(&motors)
+            .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
+    }
+    let kept = kiseki_fw_support::tables::rp2040_step_pins_kept(&motors, both_edges);
+    let release = kiseki_fw_support::tables::rp2040_release_pins(board);
+    let _ = writeln!(
+        rs,
+        "/// Every STEP edge is a step (`step-edges \"both\"`).\n#[allow(dead_code)]\npub const STEP_BOTH_EDGES: bool = {both_edges};\n/// The STEP pins a fault leaves at their level (bit n = GPIOn): every one if every edge steps.\npub const STEP_PINS_KEPT: u32 = {kept:#010x};\n/// Driver enables, heaters and PWM outputs: a fault forces them in every image (`safe.rs` checks it).\npub const RELEASE_PINS: u32 = {release:#010x};"
+    );
     let max_steps = if driven == 0 {
         0
     } else if precise_pio {
@@ -804,7 +822,7 @@ fn motor_tables(
         }
         m
     } else {
-        let m = kiseki_fw_support::step::rp2040_max_steps_per_tick(driven);
+        let m = kiseki_fw_support::step::rp2040_max_steps_per_tick(driven, edges);
         if m == 0 {
             fail(format!(
                 "board {}: {driven} motors at one step per tick do not fit the motion tick (kiseki_fw_support::step::RP2040_BURST_COST)",
@@ -883,7 +901,7 @@ fn motor_tables(
         } else {
             use kiseki_fw_support::burst_group::{BurstModel, burst_grouping_limits};
             burst_grouping_limits(
-                BurstModel::Cost(kiseki_fw_support::step::RP2040_BURST_COST),
+                BurstModel::Cost(kiseki_fw_support::step::RP2040_BURST_COST.with_edges(edges)),
                 driven_mask,
                 &g,
             )

@@ -1,0 +1,15 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Octopus V1.1 with the STM32F446ZE, a step on every STEP edge
+// (`step-edges "both"`): three TMC2209 modules on two STEP ports.
+test-build board="btt-octopus-v1.1-f446" {
+    clippy
+}
+link "usb"
+firmware {
+    step-edges "both"
+    socket-modules "MOTOR0=tmc2209" "MOTOR1=tmc2209" "MOTOR2=tmc2209"
+    unused-motors "MOTOR3" "MOTOR4" "MOTOR5" "MOTOR6" "MOTOR7"
+}

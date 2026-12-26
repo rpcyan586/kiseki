@@ -407,6 +407,12 @@ pub trait StepOutput {
     fn motor_available(&self, _motor: u8) -> bool {
         true
     }
+    /// Every edge of STEP is a step in this image (`step-edges "both"`),
+    /// reported as `Capabilities::step_both_edges`: a CHOPCONF write whose
+    /// dedge bit differs is refused. Default: a step is a pulse.
+    fn step_both_edges(&self) -> bool {
+        false
+    }
     /// The image has motor groups (`docs/protocol.md` "Motor groups"):
     /// `false` (the default) compiles fw-core's group code out (join and
     /// split, every follower path); the link core then answers

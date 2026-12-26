@@ -420,8 +420,9 @@ pub mod chopconf {
 pub const TOFF: u8 = 5;
 
 /// Compute the register values. `chopconf_now` supplies the bits kept as
-/// they are (diss2g, diss2vs). dedge is written 0 whatever it reads: a
-/// driver left powered with it set would take two steps per STEP pulse.
+/// they are (diss2g, diss2vs). dedge is 0 whatever it reads: a driver left
+/// powered with it set would take two steps per STEP pulse; [`apply`] and
+/// [`retune`] add [`RegBus::dedge`].
 /// Chopper timing is the datasheet's
 /// starting configuration (quick configuration guide, section 16, pp.
 /// 70-71): TOFF = 5, TBL = 2 and HSTRT = 4, HEND = 0 for StealthChop,
@@ -480,12 +481,19 @@ pub trait RegBus {
     fn read(&mut self, reg: u8) -> Result<u32, HostError>;
     /// Write a register.
     fn write(&mut self, reg: u8, value: u32) -> Result<(), HostError>;
+    /// The CHOPCONF.dedge bit this driver needs ([`chopconf::DEDGE`] or 0;
+    /// the same bit on the TMC5160): what its device's firmware reports,
+    /// never a setting.
+    fn dedge(&self) -> u32 {
+        0
+    }
 }
 
 /// [`RegBus`] for one motor of a device.
 pub struct MotorBus<'a, L> {
     client: &'a mut Client<L>,
     motor: u8,
+    dedge: u32,
 }
 
 impl<'a, L: BlockingLink> MotorBus<'a, L>
@@ -530,7 +538,16 @@ where
                 if unconfigure && i.configured {
                     client.set_driver_configured(motor, false)?;
                 }
-                Ok(Self { client, motor })
+                let dedge = if client.step_both_edges()? {
+                    chopconf::DEDGE
+                } else {
+                    0
+                };
+                Ok(Self {
+                    client,
+                    motor,
+                    dedge,
+                })
             }
             Some(i) => Err(HostError::DriverCheck(format!(
                 "motor {motor}: driver {:?} is not a {kind:?}",
@@ -552,6 +569,9 @@ where
     }
     fn write(&mut self, reg: u8, value: u32) -> Result<(), HostError> {
         self.client.write_driver_reg(self.motor, reg, value)
+    }
+    fn dedge(&self) -> u32 {
+        self.dedge
     }
 }
 
@@ -702,7 +722,8 @@ pub fn apply(bus: &mut impl RegBus, s: &Settings) -> Result<Applied, HostError> 
     let before = bus.read(reg::IFCNT)? as u8;
     let was_reset = bus.read(reg::GSTAT)? & 1 != 0;
     let chop_now = bus.read(reg::CHOPCONF)?;
-    let r = registers(s, chop_now)?;
+    let mut r = registers(s, chop_now)?;
+    r.chopconf |= bus.dedge();
     let mut writes = vec![
         (reg::GSTAT, 0b111),
         (reg::GCONF, r.gconf),
@@ -992,8 +1013,10 @@ pub fn retune(
     st.check().map_err(e)?;
     let chop_now = bus.read(reg::CHOPCONF).map_err(e)?;
     let gconf_now = bus.read(reg::GCONF).map_err(e)?;
-    let fr = registers(from, chop_now).map_err(e)?;
-    let tr = registers(to, chop_now).map_err(e)?;
+    let mut fr = registers(from, chop_now).map_err(e)?;
+    let mut tr = registers(to, chop_now).map_err(e)?;
+    fr.chopconf |= bus.dedge();
+    tr.chopconf |= bus.dedge();
     if chop_now != fr.chopconf || gconf_now != fr.gconf {
         return Err(e(HostError::DriverCheck(format!(
             "driver not in the expected state: GCONF {gconf_now:#x} (expected {:#x}), CHOPCONF {chop_now:#010x} (expected {:#010x})",

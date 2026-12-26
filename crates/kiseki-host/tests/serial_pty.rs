@@ -109,6 +109,7 @@ fn stale_replies_from_an_earlier_session_are_ignored() {
                 max_steps_per_tick: 8,
                 unavailable_motors: 0,
                 sensor_dma_shared: false,
+                step_both_edges: false,
             },
             uid_hash: 0,
         };

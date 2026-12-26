@@ -1592,3 +1592,38 @@ fn motor_groups_in_board_mode() {
         "{e}"
     );
 }
+
+/// `step-edges`: "both" is an option of the image, "rising" (the default)
+/// none; refused with a precise step output and on a device that drives no
+/// motor, at the key's line.
+#[test]
+fn step_edges_option_and_refusals() {
+    use kiseki_board::build_options::OptionKey::StepEdges;
+    let derive = |name: &str, fw: &str, stepper: &str| {
+        let text = format!(
+            "format-version 1\ndevice \"main\" board=\"btt-skr-mini-e3-v3.0\" {{\n    link \"usb\" id=\"a\"\n    firmware {{ {fw} }}\n}}\n{stepper}"
+        );
+        let v = PrinterConfig::load_firmware(write(name, &[("p.kdl", &text)]), &opts()).unwrap();
+        kiseki_config::firmware_options::derive(&v, 0)
+    };
+    let e = "stepper \"e\" motor=\"main:E\" { }\n";
+    let both = derive("edges-both", "step-edges \"both\"", e).unwrap();
+    let plain = derive("edges-none", "", e).unwrap();
+    let rising = derive("edges-rising", "step-edges \"rising\"", e).unwrap();
+    let has = |d: &kiseki_config::firmware_options::Derived, v: &str| {
+        d.options.iter().any(|(k, o, _)| *k == StepEdges && o == v)
+    };
+    assert!(has(&both, "both") && !has(&plain, "both") && !has(&rising, "both"));
+    let r = derive(
+        "edges-ring",
+        "step-edges \"both\"; step-output \"precise-ring\"",
+        e,
+    );
+    let r = r.unwrap_err();
+    assert!(
+        r.contains("is built for `step-output \"burst\"` only") && r.contains("p.kdl:4"),
+        "{r}"
+    );
+    let r = derive("edges-idle", "step-edges \"both\"", "").unwrap_err();
+    assert!(r.contains("drives no motor"), "{r}");
+}

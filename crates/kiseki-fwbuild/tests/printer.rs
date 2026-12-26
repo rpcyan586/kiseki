@@ -1098,6 +1098,29 @@ fn bench_options_enter_the_plan_hash_as_the_build_script_computes_it() {
     );
 }
 
+/// `step-edges "both"` on an RP2040 board with a motor that has no driver
+/// register bus: refused in the plan, not only by the build script.
+#[test]
+fn both_edges_on_an_rp2040_needs_a_register_bus() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fwbuild-rp-both-edges");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pico = repo().join("configs/boards/btt-skr-pico-v1.0.board.kdl");
+    let text = std::fs::read_to_string(pico).unwrap();
+    // One more motor, a plain STEP/DIR driver on free pins.
+    let bare = "stepper \"BARE\" connector=\"BARE\" {\n    step \"GPIO0\"\n    dir \"GPIO1\"\n    enable \"GPIO29\"\n}\n";
+    std::fs::write(dir.join("bare.board.kdl"), text + bare).unwrap();
+    let plan = |edges: &str| {
+        let node = format!("firmware {{ step-edges \"{edges}\"; }}");
+        let file = dir.join("bare.board.kdl").display().to_string();
+        let args = [&file, "--board", "--config-node", &node];
+        plan::plan(&parse(&args.map(String::from))?, &at())
+    };
+    plan("rising").unwrap();
+    let e = plan("both").unwrap_err();
+    assert!(e.contains("motor `BARE` has no TMC2209 or TMC5160"), "{e}");
+}
+
 /// `--board-dir DIR` finds a board the way `ks-printer --board-dir` does
 /// (finding 9).
 #[test]

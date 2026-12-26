@@ -618,6 +618,20 @@ impl SimTmcBus {
         Some((f64::from(mscnt), f64::from(width)))
     }
 
+    /// Whether `motor`'s chip of `kind` steps on every STEP edge
+    /// (CHOPCONF.dedge, bit 29 on both chips).
+    pub(crate) fn dedge(&self, motor: usize, kind: DriverKind) -> bool {
+        let chopconf = match kind {
+            DriverKind::Tmc5160 => self
+                .spi
+                .get(motor)
+                .and_then(|c| c.as_ref())
+                .map(|c| c.raw(reg::CHOPCONF)),
+            DriverKind::Tmc2209 => self.chips.get(motor).map(|c| c.raw(reg::CHOPCONF)),
+        };
+        chopconf.is_some_and(|c| c & (1 << 29) != 0)
+    }
+
     /// The register traffic from here on takes place at `now` (never told:
     /// every motor stands still).
     pub fn at(&mut self, now: Instant) {

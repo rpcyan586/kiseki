@@ -105,6 +105,7 @@ Image sizes and their budgets are in "Size" in
 | CAN bridge in a main board, STM32H750 | tested | `docs/gs-usb-interface.md` |
 | CAN bridge in a main board, STM32H723 | built | `docs/gs-usb-interface.md` |
 | `burst` step output | tested | [chapter 6](06-step-output-and-drivers.md) |
+| `burst` with a step on both STEP edges (`step-edges "both"`) | built | `docs/motion.md` "A step on both STEP edges" |
 | `precise-dma` step output (STM32H7) | tested on the H750; built on the H723 | [chapter 6a](06a-dma-step-output.md) |
 | `precise-pio` step output (RP2040) | built; tested on the bare SKR Pico (the exact halt, a lock-out during motion, the arm, step sweeps), not with drivers or motors, not on an analyser; the simulator runs it as `burst` | [rp2040.md](../rp2040.md) |
 | `precise-ring` step output (every STM32 family, experimental) | built; tick cost measured on the H750 | [chapter 6](06-step-output-and-drivers.md), `docs/motion.md` "Precise-ring step output" |

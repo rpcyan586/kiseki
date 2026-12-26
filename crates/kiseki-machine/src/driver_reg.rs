@@ -15,10 +15,15 @@
 //!
 //! The device takes a write to such a register only while the motor is
 //! released, and then holds the driver unconfigured, as after any write. The
-//! table is no part of the setup, so the write is followed by "configured"
-//! again. So that a driver without its setup is never marked as having it,
-//! the device must hold it configured before the write, and `GSTAT.reset`
-//! must be clear before and after it.
+//! table is no part of the setup, so the write is followed by CHOPCONF (the
+//! device takes "configured" only after a CHOPCONF write, whose dedge bit it
+//! checks) and "configured" again. CHOPCONF is written with the value of the
+//! setup, never with one read: a reply line held low reads as 0, which is a
+//! driver with its bridges off. So that a driver without its setup is never
+//! marked as having it, the device must hold it configured before the write,
+//! the chip's CHOPCONF must be the setup's before and after it, and the chip
+//! must answer with its version and a clear `GSTAT.reset` before it and as
+//! the last thing before "configured".
 //!
 //! What a table does to the coil currents is the caller's business: they
 //! stay within the run current at the peak, but the heat does not
@@ -27,7 +32,7 @@
 //! An emergency stop waits for one request to the device at most: a pending
 //! halt is looked for before each ([`Inner::register_halt`]).
 
-use crate::machine::{Inner, lock};
+use crate::machine::{Inner, driver_settings, lock};
 use crate::{Machine, MachineError, State};
 use kiseki_config::ModuleKind;
 use kiseki_host::{tmc2209, tmc5160};
@@ -188,8 +193,24 @@ impl Machine {
                 format!("the driver of `{stepper}` was reset since its setup (GSTAT {gstat:#x})"),
             ));
         }
+        let chop = g.chopconf_set_up(OP, i)?;
+        let now = g.register(OP, i, tmc5160::reg::CHOPCONF)?;
+        if now != chop {
+            return Err(refuse(
+                OP,
+                format!(
+                    "the driver of `{stepper}` is not as it was set up (CHOPCONF {now:#010x}, \
+                     expected {chop:#010x}); bring the machine up again"
+                ),
+            ));
+        }
         g.register_halt(OP)?;
-        if let Err(e) = g.write_table(OP, i, reg, value) {
+        if let Err(e) = g.write_table(OP, i, reg, value, chop) {
+            // As good as it gets: the recover sets the driver up again
+            // whatever the device holds. Not in the way of a halt.
+            if g.register_halt(OP).is_ok() {
+                let _ = g.devs[d].client.set_driver_configured(m, false);
+            }
             // Anything may be in the chip, and the device may hold the
             // driver configured: the recover counts it as not set up.
             g.drivers_stale = true;
@@ -285,23 +306,61 @@ impl Inner {
         ))
     }
 
-    /// The write itself, and the driver marked as set up again.
-    fn write_table(&mut self, op: &str, i: usize, reg: u8, value: u32) -> Result<(), String> {
+    /// The CHOPCONF motor `i`'s TMC5160 was set up with: the config's, with a
+    /// `SET_TMC_FIELD` TOFF and the dedge bit its device needs.
+    fn chopconf_set_up(&mut self, op: &str, i: usize) -> Result<u32, MachineError> {
+        let cfg = self.cfg.clone();
+        let base = driver_settings(&cfg, &self.kin, i, None, None)
+            .ok_or_else(|| refuse(op, "the driver has no register bus".into()))?;
+        let settings = tmc2209::Settings {
+            toff: self.toff.get(i).copied().flatten().or(base.toff),
+            ..base
+        };
+        let r = tmc5160::registers(&settings).map_err(|e| refuse(op, e.to_string()))?;
+        self.register_halt(op)?;
+        let d = self.motors[i].device;
+        let both = self.devs[d].client.step_both_edges();
+        let both = both.map_err(|source| MachineError::Device {
+            device: self.dname(d),
+            source,
+        })?;
+        // The same bit on both chips.
+        Ok(r.chopconf | if both { tmc2209::chopconf::DEDGE } else { 0 })
+    }
+
+    /// The write itself, and the driver marked as set up again, with `chop`
+    /// the CHOPCONF of its setup.
+    fn write_table(
+        &mut self,
+        op: &str,
+        i: usize,
+        reg: u8,
+        value: u32,
+        chop: u32,
+    ) -> Result<(), String> {
         let (d, m) = (self.motors[i].device, self.motors[i].index);
-        let text = |e: kiseki_host::HostError| e.to_string();
-        self.devs[d]
-            .client
-            .write_driver_reg(m, reg, value)
-            .map_err(text)?;
-        let gstat = self
-            .register(op, i, tmc5160::reg::GSTAT)
-            .map_err(|e| e.to_string())?;
+        let text = |e: MachineError| e.to_string();
+        for (reg, value) in [(reg, value), (tmc5160::reg::CHOPCONF, chop)] {
+            self.register_halt(op).map_err(text)?;
+            let c = &mut self.devs[d].client;
+            c.write_driver_reg(m, reg, value)
+                .map_err(|e| e.to_string())?;
+        }
+        let now = self.register(op, i, tmc5160::reg::CHOPCONF).map_err(text)?;
+        if now != chop {
+            return Err(format!("CHOPCONF reads {now:#010x}, wrote {chop:#010x}"));
+        }
+        // Last: whatever happened to the chip up to here shows in these.
+        self.spi_chip_answers(op, i).map_err(text)?;
+        let gstat = self.register(op, i, tmc5160::reg::GSTAT).map_err(text)?;
         if gstat & 1 != 0 {
             return Err(format!("the driver was reset meanwhile (GSTAT {gstat:#x})"));
         }
-        self.register_halt(op).map_err(|e| e.to_string())?;
+        self.register_halt(op).map_err(text)?;
         let c = &mut self.devs[d].client;
-        c.set_driver_configured(m, true).map(drop).map_err(text)
+        c.set_driver_configured(m, true)
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 
     /// Stepper `name`'s motor and chip.

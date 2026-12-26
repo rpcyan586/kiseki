@@ -133,6 +133,12 @@ or 256 ns at 125 MHz by the Cortex-M0+ cycle counts, and
 (`docs/rp2040.md` "Step pulse timing"). The TMC2209 needs about 100 ns for each (datasheet Rev. 1.09
 p. 63). The margin covers series resistors, input capacitance and slew.
 
+With `step-edges "both"` a step is one edge and one wait: `emit` and
+`emit_sio` read each STEP level at the start of the burst and alternate a
+word that flips the pins with one that flips them back. The fault paths
+then leave STEP alone ([motion.md](../motion.md) "A step on both STEP
+edges").
+
 ### Catch-up
 
 A tick that runs late has to catch up, which means two samples per motor

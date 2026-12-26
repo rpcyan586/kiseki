@@ -1,0 +1,12 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The Sovol SV08 main board (STM32F103VE) on burst with a step on every
+// STEP edge (`step-edges "both"`) and its Z motors as one group: STEP on
+// four ports, each stored on every edge, the six TMC2209 lines whose
+// CHOPCONF.dedge the device checks (limits 2 split, 12 joined, ESTIMATES).
+test-build board="sovol-sv08-main" {
+    clippy
+}
+firmware { step-edges "both"; motor-groups "Z1+Z2+Z3+Z4"; }

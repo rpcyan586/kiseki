@@ -269,6 +269,15 @@
     neopixel "off"
     log "on"
 
+[octopus-f446-both-edges] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32f446ze hash=0x037c2550b4941ff2
+    board "btt-octopus-v1.1-f446"
+    link "usb"
+    step-edges "both"
+    unused-motors "MOTOR3,MOTOR4,MOTOR5,MOTOR6,MOTOR7"
+    socket-modules "MOTOR0=tmc2209,MOTOR1=tmc2209,MOTOR2=tmc2209"
+    neopixel "off"
+    log "on"
+
 [octopus-f446-can] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32f446ze hash=0x037c25516ff59898
     board "btt-octopus-v1.1-f446"
     link "can"
@@ -389,6 +398,14 @@
     log "on"
     step-mirror "PB5,PB8,PB9"
 
+[skr-both-edges] kiseki-fw-stm32 thumbv6m-none-eabi release features=stm32g0b1re hash=0x015c094474810949
+    board "btt-skr-mini-e3-v3.0"
+    link "usb"
+    step-edges "both"
+    neopixel "board"
+    log "on"
+    step-mirror "PD6,PB8/PB9,PB5"
+
 [skr-i2c-exp1-4] kiseki-fw-stm32 thumbv6m-none-eabi release features=stm32g0b1re hash=0x015c094417ce0e64
     board "btt-skr-mini-e3-v3.0"
     link "usb"
@@ -423,6 +440,13 @@
     log "on"
     steps-per-tick-limit "40"
     motors-only "1"
+
+[skr-pico-both-edges] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x01001440f77ba5b0
+    board "btt-skr-pico-v1.0"
+    link "usb"
+    step-edges "both"
+    neopixel "board"
+    log "on"
 
 [skr-pico-groups] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x01001440e22381c9
     board "btt-skr-pico-v1.0"
@@ -574,6 +598,14 @@
     neopixel "off"
     log "on"
 
+[sv08-main-both-edges] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve hash=0x00f405441b8a2a1e
+    board "sovol-sv08-main"
+    link "usb"
+    step-edges "both"
+    motor-groups "Z1+Z2+Z3+Z4"
+    neopixel "off"
+    log "on"
+
 [sv08-main-groups] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve hash=0x00f40544c513db27
     board "sovol-sv08-main"
     link "usb"
@@ -622,6 +654,14 @@
 [zero-main] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h750vb hash=0x02ec11d8bf6e0cf9
     board "sovol-zero-main"
     link "usb"
+    neopixel "off"
+    log "on"
+
+[zero-main-both-edges] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h750vb hash=0x02ec11d80b30dd28
+    board "sovol-zero-main"
+    link "usb"
+    spi-bus "DRV-SPI-BUS"
+    step-edges "both"
     neopixel "off"
     log "on"
 

@@ -130,7 +130,7 @@ pub const DEVICE_CHILD_NAMES: &[&str] = &[
     "max-clock-uncertainty-us",
     "firmware",
 ];
-const FIRMWARE_CHILDREN: &str = "watchdog, tick-in-ram, step-output, status-pin, spare-pins, unused-motors, hardware-pwm, log, socket-modules (board mode only), motor-groups (board mode only), comm-pin-idle";
+const FIRMWARE_CHILDREN: &str = "watchdog, tick-in-ram, step-output, step-edges, status-pin, spare-pins, unused-motors, hardware-pwm, log, socket-modules (board mode only), motor-groups (board mode only), comm-pin-idle";
 const STEPPER_CHILDREN: &str = "rotation-distance, full-steps-per-rotation, microsteps, \
      invert-direction, run-current, hold-fraction, max-current, driver-mode, interpolate, max-accel, driver";
 const KIN_CHILDREN: &str = "max-velocity, max-accel, square-corner-velocity, and the roles (cartesian: x, y, z; corexy: a, b, z)";
@@ -1169,6 +1169,7 @@ fn firmware(ctx: &mut Ctx<'_>, node: &KdlNode) -> Option<FirmwareConfig> {
                 )
                 .map(|s| f.step_output = Some(s)),
             },
+            "step-edges" => one_of(ctx, c, &["rising", "both"]).map(|s| f.step_edges = Some(s)),
             "hardware-pwm" => {
                 child_bool(ctx, c).map(|b| f.hardware_pwm = Some(Setting { value: b, origin }))
             }

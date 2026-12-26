@@ -58,9 +58,9 @@ fn configured(d: &mut Dev, motor: u8, configured: bool) -> ConfiguredResult {
     )
 }
 
-/// Write GCONF and mark the driver configured (the motor released).
+/// Write CHOPCONF and mark the driver configured (the motor released).
 fn configure(d: &mut Dev, motor: u8) {
-    reg(d, motor, 0, Some(0x1C0)).unwrap();
+    reg(d, motor, 0x6C, Some(0x1C0)).unwrap();
     configured(d, motor, true).unwrap();
 }
 

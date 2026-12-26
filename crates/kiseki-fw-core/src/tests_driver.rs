@@ -16,6 +16,7 @@ struct Mock {
     enables: Vec<(u8, bool)>,
     /// A motor this image does not drive (inert slot), if any.
     unavailable: Option<u8>,
+    both_edges: bool,
     /// Motor 1's entry in the driver table (a socket module the printer
     /// config names, a soldered line driver), if any; `None`: plain
     /// STEP/DIR.
@@ -66,6 +67,9 @@ impl StepOutput for Mock {
     }
     fn motor_available(&self, motor: u8) -> bool {
         self.unavailable != Some(motor)
+    }
+    fn step_both_edges(&self) -> bool {
+        self.both_edges
     }
 }
 impl DeviceIdentity for Mock {}
@@ -176,7 +180,8 @@ fn send<T: Serialize>(d: &mut Dev, out: &mut Out, key: WireKey, seq: u8, body: &
 
 /// Write one register (job run with success) and mark motor 0 configured.
 fn configure(d: &mut Dev) {
-    assert_eq!(write_reg(d, 0x00, 0x1C0), Ok(0x1C0));
+    let dedge = u32::from(d.capabilities().step_both_edges) << 29;
+    assert_eq!(write_reg(d, 0x6C, dedge | 3), Ok(dedge | 3));
     assert_eq!(set_configured(d, 0, true), Ok(()));
 }
 
@@ -582,7 +587,7 @@ fn configuration_gate() {
     configure(&mut d);
     assert_eq!(write_reg(&mut d, 0x10, 0), Ok(0));
     assert_eq!(enable(&mut d, 0, true), Err(EnableError::NotConfigured));
-    assert_eq!(set_configured(&mut d, 0, true), Ok(()));
+    configure(&mut d);
     assert!(enable(&mut d, 0, true).is_ok());
 }
 
@@ -716,7 +721,8 @@ fn reg_on(d: &mut Dev, motor: u8, write: Option<u32>) -> (DriverRegResult, Optio
         5,
         &DriverReg {
             motor,
-            reg: 0,
+            // CHOPCONF: what "configured" asks for.
+            reg: 0x6C,
             write,
         },
     );
@@ -828,7 +834,7 @@ fn spi_entry_jobs_carry_the_kind() {
     assert_eq!(
         job.spi_op(),
         tmc_spi::Op::Write {
-            reg: 0,
+            reg: 0x6C,
             value: 0x0A
         }
     );
@@ -1250,7 +1256,7 @@ fn enabled_idle_writes_are_retunes_of_the_allowed_registers() {
     enable(&mut d, 0, false).unwrap();
     assert_eq!(write_reg(&mut d, 0x22, 0), Ok(0));
     assert!(!info(&mut d, 0).unwrap().configured);
-    assert_eq!(set_configured(&mut d, 0, true), Ok(()));
+    configure(&mut d);
     enable(&mut d, 0, true).unwrap();
     // A retune pending: no stream start under it; enable is a no-op.
     let mut o = out();
@@ -1276,9 +1282,62 @@ fn enabled_idle_writes_are_retunes_of_the_allowed_registers() {
     d.finish_driver_job(Ok(job.write.unwrap()), &mut o);
     assert!(!info(&mut d, 0).unwrap().configured);
     assert_eq!(enable(&mut d, 0, true), Err(EnableError::NotConfigured));
-    assert_eq!(set_configured(&mut d, 0, true), Ok(()));
+    configure(&mut d);
     // A finished retune lets the stream start.
     enable(&mut d, 0, true).unwrap();
     assert_eq!(write_reg(&mut d, 0x10, 6), Ok(6));
     assert!(start(&mut d, 0, 1000).is_ok());
+}
+
+/// The step mode handshake (`Capabilities::step_both_edges`): a CHOPCONF
+/// write with the other dedge bit is refused before the bus, a retune's
+/// included, in both kinds of image; "configured" needs a CHOPCONF write
+/// since boot or since the flag last changed, other writes do not count.
+#[test]
+fn chopconf_must_carry_the_images_step_mode() {
+    const CHOPCONF: u8 = 0x6C;
+    for both in [false, true] {
+        let mut d = dev();
+        d.hal_mut().both_edges = both;
+        assert_eq!(d.capabilities().step_both_edges, both);
+        let good = 0x1400_0053 | u32::from(both) << 29;
+        let bad = good ^ 1 << 29;
+        assert_eq!(
+            write_reg(&mut d, CHOPCONF, bad),
+            Err(DriverError::StepEdges)
+        );
+        assert_eq!(d.take_driver_job(), None, "nothing went to the bus");
+        assert_eq!(write_reg(&mut d, 0x00, 0x1C0), Ok(0x1C0));
+        assert_eq!(
+            set_configured(&mut d, 0, true),
+            Err(DriverError::NotWritten)
+        );
+        assert_eq!(write_reg(&mut d, CHOPCONF, good), Ok(good));
+        assert_eq!(write_reg(&mut d, 0x10, 0), Ok(0));
+        assert_eq!(set_configured(&mut d, 0, true), Ok(()));
+        // Another register alone starts a configuration it cannot finish.
+        assert_eq!(write_reg(&mut d, 0x10, 0), Ok(0));
+        assert_eq!(
+            set_configured(&mut d, 0, true),
+            Err(DriverError::NotWritten)
+        );
+        // Unconfigured by the host: again.
+        assert_eq!(write_reg(&mut d, CHOPCONF, good), Ok(good));
+        assert_eq!(set_configured(&mut d, 0, false), Ok(()));
+        assert_eq!(
+            set_configured(&mut d, 0, true),
+            Err(DriverError::NotWritten)
+        );
+        configure(&mut d);
+        // Enabled: a retune is held to it too, and a refusal changes
+        // nothing.
+        enable(&mut d, 0, true).unwrap();
+        assert_eq!(
+            write_reg(&mut d, CHOPCONF, bad),
+            Err(DriverError::StepEdges)
+        );
+        assert_eq!(write_reg(&mut d, CHOPCONF, good), Ok(good));
+        assert!(info(&mut d, 0).unwrap().configured);
+        assert!(d.motor_enabled(0));
+    }
 }

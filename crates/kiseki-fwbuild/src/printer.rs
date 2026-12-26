@@ -73,13 +73,29 @@ pub fn resolve_stm32(
 ) -> Result<Option<kiseki_fw_support::tables::Resources>, String> {
     use kiseki_fw_support::tables;
     let family = target_of(&d.board)?.family;
-    if family == ChipFamily::Rp2040 {
-        return Ok(None);
-    }
     let g0 = family == ChipFamily::G0;
     let fw: &FirmwareConfig = &d.firmware;
     let fail =
         |o: &Origin, what: String| -> String { format!("device `{}`: {what} ({})", d.name, at(o)) };
+    // The unused motors as derived (the firmware node's and the motors no
+    // stepper uses), as the build script parks them.
+    let derived_unused = derived
+        .options
+        .iter()
+        .find(|(k, _, _)| *k == OptionKey::UnusedMotors);
+    let unused: Vec<&str> = derived_unused
+        .map(|(_, v, _)| v.split(',').collect())
+        .unwrap_or_default();
+    if family == ChipFamily::Rp2040 {
+        if let Some(s) = &fw.step_edges
+            && fw.both_edges()
+        {
+            tables::rp2040_motors(&d.board, &unused)
+                .and_then(|(motors, _)| tables::rp2040_both_edges_drivers(&motors))
+                .map_err(|e| fail(&s.origin, format!("board {}: {e}", d.board.id)))?;
+        }
+        return Ok(None);
+    }
     if let Some(s) = &fw.tick_in_ram
         && s.value
         && !g0
@@ -153,15 +169,6 @@ pub fn resolve_stm32(
             .unwrap_or(&d.origin);
         fail(o, format!("board {}: {e}", d.board.id))
     })?;
-    // The unused motors as derived (the firmware node's and the motors no
-    // stepper uses), as the build script parks them.
-    let derived_unused = derived
-        .options
-        .iter()
-        .find(|(k, _, _)| *k == OptionKey::UnusedMotors);
-    let unused: Vec<&str> = derived_unused
-        .map(|(_, v, _)| v.split(',').collect())
-        .unwrap_or_default();
     tables::park_motors(&mut res, &unused).map_err(|e| {
         let o = fw
             .unused_motors
@@ -219,7 +226,12 @@ pub fn resolve_stm32(
     if burst && let Some((chip, cost)) = burst_chip {
         let ports = tables::step_ports(&res).len() as u32;
         let driven = res.motors.iter().filter(|m| !m.unused).count() as u32;
-        if kiseki_fw_support::step::max_steps_per_tick(chip, ports, driven) == Some(0) {
+        let edges = if fw.both_edges() {
+            kiseki_fw_support::step::StepEdges::Both
+        } else {
+            kiseki_fw_support::step::StepEdges::Rising
+        };
+        if kiseki_fw_support::step::max_steps_per_tick(chip, ports, driven, edges) == Some(0) {
             return Err(format!(
                 "device `{}`: board {}: burst step output: a motion tick with {driven} motors on {ports} STEP ports at one step per tick does not fit ({cost}; kiseki_fw_support::step::max_steps_per_tick)",
                 d.name, d.board.id
@@ -317,6 +329,14 @@ pub fn resolve_stm32(
         None => (Vec::new(), "the board's drivers"),
     };
     tables::driver_table(&d.board, &mut res, &modules, fam).map_err(|e| err(modules_from, e))?;
+    // Both STEP edges: only drivers the host can set dedge on (the build
+    // script's check).
+    if let Some(s) = &fw.step_edges
+        && fw.both_edges()
+    {
+        tables::both_edges_drivers(&res)
+            .map_err(|e| fail(&s.origin, format!("board {}: {e}", d.board.id)))?;
+    }
     // The comm pins of module-less sockets (`comm-pin-idle`); the warnings
     // are the build script's to print.
     if let Some((_, v, from)) = get(OptionKey::CommPinIdle) {

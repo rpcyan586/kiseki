@@ -596,10 +596,15 @@ StealthChop chopper, and `VACTUAL` turns a TMC2209's motor by itself.
 
 A write also needs the motors released, because the device refuses these
 registers on an enabled motor. The device takes the driver for not set up
-after any write, and the host marks it as set up again. A driver that has
-lost its setup must not be marked, so the device must hold the driver
-configured before the write, and `GSTAT.reset` must be clear before and
-after it. If anything fails after the write was sent, or an emergency stop
+after any write, and accepts it as set up only once CHOPCONF has been
+written. The host writes the CHOPCONF of the driver's setup, with a TOFF
+that `SET_TMC_FIELD` has set since, and then marks the driver as set up
+again. It never writes back a value it has read, because a dead reply line
+reads as 0, and 0 switches the bridges off. A driver that has lost its setup
+must not be marked. Before the write the device must therefore hold the
+driver configured, and the chip must have the CHOPCONF of its setup and a
+clear `GSTAT.reset`, or the write is refused. After the write CHOPCONF is
+read back, and the chip's version and `GSTAT.reset` are checked again. If anything fails after the write was sent, or an emergency stop
 comes then, the machine faults and the drivers are set up afresh before a
 motor is energised. An emergency stop waits for one of the requests at
 most.

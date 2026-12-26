@@ -197,8 +197,8 @@ fn spawn_group_dev_with(
             let motor = motor as u8;
             host.call::<DriverRegEp>(&DriverReg {
                 motor,
-                reg: 0,
-                write: Some(0x1C0),
+                reg: 0x6C,
+                write: Some(0x1000_0053),
             })
             .unwrap();
             host.call::<DriverConfiguredEp>(&DriverConfigured {
@@ -729,8 +729,8 @@ fn spawn_burst_dev_with(seed: u64, motors: Vec<Option<SimDriver>>) -> (Host, Sim
             let motor = motor as u8;
             host.call::<DriverRegEp>(&DriverReg {
                 motor,
-                reg: 0,
-                write: Some(0x1C0),
+                reg: 0x6C,
+                write: Some(0x1000_0053),
             })
             .unwrap();
             host.call::<DriverConfiguredEp>(&DriverConfigured {

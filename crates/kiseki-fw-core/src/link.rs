@@ -214,6 +214,12 @@ pub(crate) fn segment_request(msg: &[u8]) -> Option<(u8, Segment)> {
     Some((motor, wire_segment(&w)))
 }
 
+/// CHOPCONF, at the same address with dedge at the same bit on both chips
+/// (TMC2209 datasheet Rev. 1.09 p. 33, TMC5160 Rev. 1.17 p. 52).
+const CHOPCONF: u8 = 0x6C;
+/// CHOPCONF.dedge: every STEP edge is a step.
+const CHOPCONF_DEDGE: u32 = 1 << 29;
+
 fn wire_segment(w: &WireSegment) -> Segment {
     Segment {
         duration: w.duration,
@@ -232,7 +238,8 @@ struct LMotor {
     /// M's stop epoch this bookkeeping belongs to.
     epoch: u32,
     configured: bool,
-    wrote: bool,
+    /// CHOPCONF was written since boot or the last change of `configured`.
+    wrote_chopconf: bool,
 }
 
 impl LMotor {
@@ -243,7 +250,7 @@ impl LMotor {
             expected_seq: None,
             epoch: 0,
             configured: false,
-            wrote: false,
+            wrote_chopconf: false,
         }
     }
 }
@@ -416,6 +423,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             max_steps_per_tick: self.cfg.max_steps_per_tick,
             unavailable_motors: Self::unavailable_mask(hal),
             sensor_dma_shared: hal.shares_dma_with_accel(),
+            step_both_edges: hal.step_both_edges(),
         }
     }
 
@@ -1355,6 +1363,13 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
         if r.reg > 0x7F {
             return Err(DriverError::BadRegister);
         }
+        // The driver must step on the edges this image makes.
+        if r.reg == CHOPCONF
+            && let Some(v) = r.write
+            && (v & CHOPCONF_DEDGE != 0) != hal.step_both_edges()
+        {
+            return Err(DriverError::StepEdges);
+        }
         // Writes: refused while the motor moves (a stream queued or
         // running); on an enabled motor at standstill only to the retune
         // registers (user decision 2026-12-06), which keep it configured.
@@ -1411,7 +1426,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             if j.job.write.is_some()
                 && let Some(m) = self.motors.get_mut(i)
             {
-                m.wrote = false;
+                m.wrote_chopconf = false;
                 m.configured = false;
             }
             return;
@@ -1427,7 +1442,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             && !retune
             && let Some(m) = self.motors.get_mut(i)
         {
-            m.wrote = true;
+            m.wrote_chopconf |= j.job.reg == CHOPCONF;
             m.configured = false;
         }
         let res: DriverRegResult = result;
@@ -1478,14 +1493,14 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             if writing {
                 return Err(DriverError::Busy);
             }
-            if !m.wrote {
+            if !m.wrote_chopconf {
                 return Err(DriverError::NotWritten);
             }
             m.configured = true;
-            m.wrote = false;
+            m.wrote_chopconf = false;
         } else {
             m.configured = false;
-            m.wrote = false;
+            m.wrote_chopconf = false;
             if enabled {
                 // The driver is in an unknown state: M releases it.
                 self.forward_m(p, out, None, MotionCmd::Release(r.motor));

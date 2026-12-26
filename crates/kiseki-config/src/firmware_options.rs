@@ -413,6 +413,21 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
     if let Some(s) = &fw.step_output {
         set_fw(&mut out, OptionKey::StepOutput, s.value.clone(), &s.origin);
     }
+    if let Some(s) = &fw.step_edges {
+        if s.value == "both"
+            && let Some(o) = fw.step_output.as_ref().filter(|o| o.value != "burst")
+        {
+            return Err(format!(
+                "device `{}`: `step-edges \"both\"` ({}) is built for `step-output \"burst\"` \
+                 only, not \"{}\" ({}); remove one of them",
+                d.name,
+                at(&s.origin),
+                o.value,
+                at(&o.origin)
+            ));
+        }
+        set_fw(&mut out, OptionKey::StepEdges, s.value.clone(), &s.origin);
+    }
     if let Some(s) = &fw.status_pin {
         set_fw(&mut out, OptionKey::StatusPin, s.value.clone(), &s.origin);
     }
@@ -474,6 +489,17 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
         }
         all_unused
     };
+    if let Some(s) = &fw.step_edges
+        && fw.both_edges()
+        && all_unused
+    {
+        return Err(format!(
+            "device `{}`: `step-edges \"both\"` ({}) on a device whose image drives no motor \
+             (no stepper uses one): remove it",
+            d.name,
+            at(&s.origin)
+        ));
+    }
     // Precise step output times the steps of driven motors: with none, the
     // image has no step path to time.
     if let Some(s) = &fw.step_output

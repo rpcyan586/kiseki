@@ -72,6 +72,7 @@ option_keys! {
     HeatWithoutWatchdog, "heat-without-watchdog", false;
     TickInRam, "tick-in-ram", false;
     StepOutput, "step-output", false;
+    StepEdges, "step-edges", false;
     StatusPin, "status-pin", false;
     SparePins, "spare-pins", false;
     UnusedMotors, "unused-motors", false;
@@ -1076,6 +1077,7 @@ pub fn canonical_value(key: OptionKey, v: &str) -> Option<String> {
             Err(_) => list(v),
         },
         OptionKey::StepOutput => dflt(v.trim(), "burst"),
+        OptionKey::StepEdges => dflt(v.trim(), "rising"),
         OptionKey::HardwarePwm => dflt(v.trim(), "on"),
         OptionKey::HeatWithoutWatchdog => dflt(v.trim(), "0"),
         // No bus is the same as leaving the option out.

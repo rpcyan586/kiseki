@@ -269,6 +269,10 @@ impl<const LINK: bool> StepOutput for Hal<LINK> {
     fn motor_available(&self, motor: u8) -> bool {
         crate::stepper::motor_available(motor)
     }
+
+    fn step_both_edges(&self) -> bool {
+        crate::board::STEP_BOTH_EDGES
+    }
 }
 
 impl<const LINK: bool> Sensors for Hal<LINK> {

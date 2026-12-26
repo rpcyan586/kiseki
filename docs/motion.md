@@ -431,6 +431,51 @@ estimate too, with a cap of 25, its limit on one to four ports. Until the
 loop is measured these limits only go down. The catch-up tick of the H7 and
 the reversal catch-up tick of the F4 are not modelled.
 
+### A step on both STEP edges
+
+An image built with `step-edges "both"` steps the motor on every edge of
+STEP. A step is then one write and one wait, where a pulse needs two of
+each. The option applies to `burst` only, and every driven motor must have
+a TMC2209 or TMC5160 on a register bus, whose `CHOPCONF.dedge` makes the
+driver count both edges.
+
+At the start of each burst `step::emit` reads the level each moving motor's
+STEP pin drives now (`StepIo::step_levels`: the port's output register)
+and makes two sets of edge words. The first flips every pin and the second
+flips it back. The two are written alternately, one per step. A run of
+equal counts with an odd number of steps ends with a single edge, after
+which the two sets change places. STEP rests at either level between
+bursts, and a pin's active level has no effect. No variable remembers the
+level, so a fault or a restart cannot leave a wrong one behind.
+
+Each wait is the pulse's: every edge is at least 250 ns (256 ns on the
+RP2040) from the next one and from a DIR change on either side.
+
+A driver in the wrong mode would move twice as far or half as far. The
+device therefore reports its mode, and refuses a CHOPCONF write with the
+other `dedge` ([protocol.md](protocol.md) "Register access").
+
+A fault releases the drivers as in every image and leaves STEP at its
+level, because an edge would be a step. At boot STEP is driven to its
+inactive level with the drivers released.
+
+The step limits come from the same cost models
+(`BurstCost::with_edges`, `SlotCost::step_ns`). A step costs half a slot
+rounded up, and on the G0, F103 and RP2040 one unit more. Reading the
+levels adds 2 to each of `emit`, `plan` and `run`. All of these are
+estimates on the slow side, and nothing in this mode has run on hardware.
+In the table every limit with both edges is an estimate, and so is every
+limit above 25 with pulses.
+
+| chip and STEP ports | pulses | both edges |
+|---|---|---|
+| G0, one port, one to four motors | 40, 34, 24, 12 | 40, 40, 36, 16 |
+| F103, one port, one to four motors | 29, 22, 16, 8 | 40, 37, 25, 11 |
+| F103, four ports, six motors; the SV08's Z joined | 2; 8 | 2; 12 |
+| H7, one to four ports | 20, 19, 17, 16 | 40, 38, 35, 32 |
+| F4, one to four ports | 25 | 40 |
+| RP2040, one to four motors | 40 | 40 |
+
 ### Motor groups on burst
 
 A burst image built with `motor-groups` (`docs/config.md` "Motor

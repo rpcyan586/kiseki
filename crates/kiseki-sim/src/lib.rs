@@ -19,6 +19,7 @@ pub mod tmc;
 pub mod tmc5160;
 pub use accel::{AccelSource, AccelTruth, SimAccel, SimAccelFault, SimAccelSpec};
 pub use eddy_probe::{HeightFn, SimEddyProbe, SimEddyProbeFault, SimEddyProbeSpec};
+pub use kiseki_fw_support::step::StepEdges;
 pub use kiseki_fw_support::step_event_ring::MergeStats;
 pub use load_cell::{GapFn, SimLoadCell, SimLoadCellFault, SimLoadCellSpec};
 pub use precise_dma::{DmaStats, DmaSwitches, SimDmaSpec, SimMotorPins};
@@ -92,6 +93,7 @@ pub fn firmware_step_limit(
     device: &kiseki_board::Device<'_>,
     unavailable: u8,
     output: SimStepOutput,
+    edges: StepEdges,
 ) -> Option<u8> {
     // The RP2040 firmware: burst output only, its fitted cost model
     // (`step::rp2040_max_steps_per_tick`); 0 for a device with no motor
@@ -109,10 +111,13 @@ pub fn firmware_step_limit(
         if driven == 0 {
             return Some(0);
         }
-        return u8::try_from(kiseki_fw_support::step::rp2040_max_steps_per_tick(driven)).ok();
+        return u8::try_from(kiseki_fw_support::step::rp2040_max_steps_per_tick(
+            driven, edges,
+        ))
+        .ok();
     }
     if let SimStepOutput::Burst = output
-        && let Some((model, _)) = burst_model(device, unavailable)
+        && let Some((model, _)) = burst_model(device, unavailable, edges)
     {
         let driven = device
             .board
@@ -202,7 +207,7 @@ pub fn firmware_step_limit(
     } else {
         kiseki_fw_support::step::BurstChip::G0
     };
-    kiseki_fw_support::step::max_steps_per_tick(chip, ports.len() as u32, driven)
+    kiseki_fw_support::step::max_steps_per_tick(chip, ports.len() as u32, driven, edges)
         .and_then(|n| u8::try_from(n).ok())
 }
 
@@ -217,17 +222,18 @@ pub fn firmware_rate(
     device: &kiseki_board::Device<'_>,
     unavailable: u8,
     output: SimStepOutput,
+    edges: StepEdges,
 ) -> Option<(u8, u32)> {
     if let SimStepOutput::Burst = output
         && kiseki_board::build_target::build_target(&device.mcu.chip)
             .is_some_and(|t| t.family == kiseki_board::build_target::ChipFamily::F1)
     {
-        let limit = firmware_step_limit(device, unavailable, output)?;
+        let limit = firmware_step_limit(device, unavailable, output, edges)?;
         return Some((limit, 8_000_000 / kiseki_fw_support::step::G0_BURST_PERIOD));
     }
     if let SimStepOutput::PreciseRing(_) = output {
         let period = firmware_ring_family(device)?.period;
-        let limit = firmware_step_limit(device, unavailable, output)?;
+        let limit = firmware_step_limit(device, unavailable, output, edges)?;
         return Some((limit, 8_000_000 / period));
     }
     let h7 = firmware_is_h7(device)?;
@@ -237,7 +243,7 @@ pub fn firmware_rate(
         SimStepOutput::PreciseDma(_) if h7 => kiseki_fw_support::step::H7_BURST_PERIOD,
         _ => return None,
     };
-    let limit = firmware_step_limit(device, unavailable, output)?;
+    let limit = firmware_step_limit(device, unavailable, output, edges)?;
     Some((limit, 8_000_000 / period))
 }
 
@@ -286,12 +292,13 @@ pub fn firmware_grouping_limits(
     device: &kiseki_board::Device<'_>,
     unavailable: u8,
     output: SimStepOutput,
+    edges: StepEdges,
     groups: [u8; kiseki_proto::MAX_MOTOR_GROUPS],
 ) -> Option<[u8; kiseki_fw_support::motor_group::GROUPINGS]> {
     if let SimStepOutput::Burst = output {
         // Burst on an STM32 the model covers: the image's table
         // (`burst_group::burst_grouping_limits`, as `build.rs`).
-        let (model, driven) = burst_model(device, unavailable)?;
+        let (model, driven) = burst_model(device, unavailable, edges)?;
         if !kiseki_fw_support::motor_group::groups_valid(8, driven, &groups) {
             return None;
         }
@@ -378,6 +385,7 @@ pub fn firmware_grouping_limits(
 fn burst_model(
     device: &kiseki_board::Device<'_>,
     unavailable: u8,
+    edges: StepEdges,
 ) -> Option<(kiseki_fw_support::burst_group::BurstModel, u8)> {
     use kiseki_board::build_target::{ChipFamily, build_target};
     use kiseki_fw_support::burst_group::BurstModel;
@@ -391,7 +399,7 @@ fn burst_model(
             .filter(|&i| unavailable & (1 << i) == 0)
             .fold(0u8, |a, i| a | (1 << i));
         return Some((
-            BurstModel::Cost(kiseki_fw_support::step::RP2040_BURST_COST),
+            BurstModel::Cost(kiseki_fw_support::step::RP2040_BURST_COST.with_edges(edges)),
             driven,
         ));
     }
@@ -415,12 +423,22 @@ fn burst_model(
         return None;
     }
     let model = match family {
-        ChipFamily::H7 => BurstModel::Slot(kiseki_fw_support::step::H7_SLOT_COST.limit(n.max(1))),
-        ChipFamily::F4 => BurstModel::Slot(kiseki_fw_support::step::F4_SLOT_COST.limit(n.max(1))),
-        ChipFamily::G0 if n <= 1 => {
-            BurstModel::Cost(kiseki_fw_support::step::G0_BURST_COST.at_ports(n))
+        ChipFamily::H7 => {
+            BurstModel::Slot(kiseki_fw_support::step::H7_SLOT_COST.limit(n.max(1), edges))
         }
-        ChipFamily::F1 => BurstModel::Cost(kiseki_fw_support::step::F1_BURST_COST.at_ports(n)),
+        ChipFamily::F4 => {
+            BurstModel::Slot(kiseki_fw_support::step::F4_SLOT_COST.limit(n.max(1), edges))
+        }
+        ChipFamily::G0 if n <= 1 => BurstModel::Cost(
+            kiseki_fw_support::step::G0_BURST_COST
+                .with_edges(edges)
+                .at_ports(n),
+        ),
+        ChipFamily::F1 => BurstModel::Cost(
+            kiseki_fw_support::step::F1_BURST_COST
+                .with_edges(edges)
+                .at_ports(n),
+        ),
         _ => return None,
     };
     Some((model, driven))
@@ -539,7 +557,7 @@ pub fn firmware_burst_motion_tick_ticks(
     unavailable: u8,
 ) -> Option<u32> {
     use kiseki_board::build_target::{ChipFamily, build_target};
-    firmware_step_limit(device, unavailable, SimStepOutput::Burst)?;
+    firmware_step_limit(device, unavailable, SimStepOutput::Burst, StepEdges::Rising)?;
     let period = match build_target(&device.mcu.chip)?.family {
         ChipFamily::H7 => kiseki_fw_support::step::H7_BURST_PERIOD,
         ChipFamily::G0 | ChipFamily::F1 => kiseki_fw_support::step::G0_BURST_PERIOD,
@@ -961,6 +979,10 @@ pub struct SimConfig {
     pub resources: SimResources,
     /// Step limit per motor per motion tick (reported and enforced).
     pub max_steps_per_tick: u8,
+    /// Burst only: the image was built with `step-edges "both"` (reported as
+    /// `Capabilities::step_both_edges`). The simulated drivers step by their
+    /// own CHOPCONF.dedge whatever this is ([`SimOutputs::steps`]).
+    pub step_edges: StepEdges,
     /// Segment queue depth per motor the device has and advertises:
     /// [`SIM_QUEUE`] (default) or [`SIM_QUEUE_SHALLOW`]; any other value is
     /// [`SIM_QUEUE`].
@@ -1202,6 +1224,7 @@ impl Default for SimConfig {
             link_bit_rate: 0,
             resources: SimResources::default(),
             max_steps_per_tick: SIM_MAX_STEPS_PER_TICK,
+            step_edges: StepEdges::Rising,
             queue_depth: SIM_QUEUE,
             record_steps: false,
             record_host_heard: false,
@@ -1359,7 +1382,9 @@ pub struct SimLeds {
 pub struct SimOutputs {
     /// The simulated addressable LED chain ([`SimConfig::neopixel`]).
     pub leds: SimLeds,
-    /// Net microsteps emitted per motor.
+    /// Net microsteps per motor. With the burst output, those its driver
+    /// makes of the image's STEP edges: where CHOPCONF.dedge is not the
+    /// image's mode, double or half the steps emitted.
     pub steps: Vec<i64>,
     /// Pin toggles: (pin, tick).
     pub toggles: Vec<(u8, Tick)>,
@@ -1518,6 +1543,11 @@ pub struct SimHal {
     tmc: Arc<Mutex<SimTmcBus>>,
     resources: SimResources,
     max_steps: u8,
+    /// [`SimConfig::step_edges`].
+    both_edges: bool,
+    /// The level of each STEP pin in a both-edges image: as in the
+    /// firmware, only a step changes it.
+    step_high: [bool; MAX_SIM_MOTORS],
     /// First sample above `max_steps` since the last check: (motor, steps).
     overrun: Option<(u8, i32)>,
     /// Record every step sample in [`SimOutputs::step_log`].
@@ -1562,6 +1592,28 @@ pub struct SimHal {
 }
 
 impl SimHal {
+    /// The microsteps `motor`'s driver makes of `steps` burst steps: every
+    /// STEP edge with CHOPCONF.dedge set, else the rising ones.
+    fn driver_steps(&mut self, motor: usize, steps: i32) -> i64 {
+        let dedge = self.driver(motor as u8).is_some_and(|d| {
+            let tmc = self.tmc.lock();
+            tmc.is_ok_and(|t| t.dedge(motor, d.kind))
+        });
+        let n = i64::from(steps.unsigned_abs());
+        let (rising, edges) = if self.both_edges {
+            let Some(high) = self.step_high.get_mut(motor) else {
+                return 0;
+            };
+            let first = i64::from(!*high);
+            *high ^= n % 2 != 0;
+            ((n + first) / 2, n)
+        } else {
+            (n, 2 * n)
+        };
+        let taken = if dedge { edges } else { rising };
+        taken * i64::from(steps.signum())
+    }
+
     /// `steps` of `motor` reached its pins (negative: backwards, or ones
     /// taken back that were played ahead of time): its driver counts them.
     /// Never with [`Self::outputs`] locked.
@@ -1579,19 +1631,20 @@ impl SimHal {
     /// unavailable slot gets nothing (the firmware's `emit_pending` clears
     /// it).
     fn play_burst(&mut self, p: &[i32; MAX_SIM_MOTORS]) {
+        let p: [i64; MAX_SIM_MOTORS] = core::array::from_fn(|m| self.driver_steps(m, p[m]));
         if let Ok(mut o) = self.outputs.lock() {
             for (m, &c) in p.iter().enumerate() {
                 if c == 0 || (m < 8 && self.resources.unavailable_motors & (1 << m) != 0) {
                     continue;
                 }
                 if let Some(s) = o.steps.get_mut(m) {
-                    *s += i64::from(c);
+                    *s += c;
                 }
             }
         }
         for (m, &c) in p.iter().enumerate() {
             if c != 0 && (m >= 8 || self.resources.unavailable_motors & (1 << m) == 0) {
-                self.at_driver(m, i64::from(c));
+                self.at_driver(m, c);
             }
         }
     }
@@ -2100,16 +2153,17 @@ impl StepOutput for SimHal {
         } else {
             0
         };
+        let taken = self.driver_steps(usize::from(motor), steps);
         if let Ok(mut o) = self.outputs.lock() {
             if let Some(s) = o.steps.get_mut(usize::from(motor)) {
-                *s += i64::from(steps);
+                *s += taken;
             }
             if self.record_steps {
                 o.step_log.push((tick, motor, steps));
             }
         }
-        if steps != 0 {
-            self.at_driver(usize::from(motor), i64::from(steps));
+        if taken != 0 {
+            self.at_driver(usize::from(motor), taken);
         }
     }
     fn set_enabled(&mut self, motor: u8, on: bool) {
@@ -2141,6 +2195,9 @@ impl StepOutput for SimHal {
                 c.enabled = on;
             }
         }
+    }
+    fn step_both_edges(&self) -> bool {
+        self.both_edges
     }
     /// Per [`SimResources::unavailable_motors`].
     fn motor_available(&self, motor: u8) -> bool {
@@ -2945,6 +3002,8 @@ impl<const M: usize, const Q: usize> CoreN<M, Q> {
             tmc: hooks.tmc.clone(),
             resources: cfg.resources.clone(),
             max_steps: cfg.max_steps_per_tick,
+            both_edges: cfg.step_edges == StepEdges::Both,
+            step_high: [false; MAX_SIM_MOTORS],
             overrun: None,
             record_steps: cfg.record_steps,
             device_id: cfg.reported_device_id(),
@@ -4275,7 +4334,7 @@ mod tests {
             let p = format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR"));
             let b = kiseki_board::Board::load(&p).unwrap();
             let d = b.resolve(&Default::default()).unwrap();
-            firmware_step_limit(&d, unused, SimStepOutput::Burst)
+            firmware_step_limit(&d, unused, SimStepOutput::Burst, StepEdges::Rising)
         };
         // Precise-dma: the H7 boards only, the cost model (25 up to seven
         // motors, 21 for eight) lowered to the reversal rule: 21 when a
@@ -4284,7 +4343,12 @@ mod tests {
             let p = format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR"));
             let b = kiseki_board::Board::load(&p).unwrap();
             let d = b.resolve(&Default::default()).unwrap();
-            firmware_step_limit(&d, unused, SimStepOutput::PreciseDma(SimDmaSpec::H7))
+            firmware_step_limit(
+                &d,
+                unused,
+                SimStepOutput::PreciseDma(SimDmaSpec::H7),
+                StepEdges::Rising,
+            )
         };
         assert_eq!(dma("configs/boards/sovol-zero-main.board.kdl", 0), Some(21));
         // RP2040: burst only, the cap, 40, for the SKR Pico
@@ -4299,7 +4363,7 @@ mod tests {
         for m in 1..=4 {
             assert_eq!(
                 kiseki_fw_support::step::rp2040_pio_max_steps_per_tick(m),
-                kiseki_fw_support::step::rp2040_max_steps_per_tick(m)
+                kiseki_fw_support::step::rp2040_max_steps_per_tick(m, StepEdges::Rising)
                     .min(kiseki_fw_support::step::PIO_STEP_CAP),
             );
         }
@@ -4318,7 +4382,14 @@ mod tests {
                 ([0b0110, 0, 0, 0], 0b1001),
                 ([0b1111, 0, 0, 0], 0),
             ] {
-                let t = firmware_grouping_limits(&d, unused, SimStepOutput::Burst, groups).unwrap();
+                let t = firmware_grouping_limits(
+                    &d,
+                    unused,
+                    SimStepOutput::Burst,
+                    StepEdges::Rising,
+                    groups,
+                )
+                .unwrap();
                 let driven = 0b1111 & !unused;
                 assert_eq!(
                     t.map(|n| n.min(PIO_STEP_CAP)),
@@ -4349,7 +4420,7 @@ mod tests {
             let d = b.resolve(&Default::default()).unwrap();
             let o = SimStepOutput::PreciseRing(SimTimedSpec::G0);
             (
-                firmware_step_limit(&d, unused, o),
+                firmware_step_limit(&d, unused, o, StepEdges::Rising),
                 firmware_step_output(&d, o),
             )
         };

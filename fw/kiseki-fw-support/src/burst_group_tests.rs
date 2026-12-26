@@ -18,8 +18,8 @@
 use super::*;
 use crate::motor_group::groups_valid;
 use crate::step::{
-    BurstChip, DIR_SETUP_NS, F1_BURST_COST, G0_BURST_COST, H7_SLOT_COST, StepBuffer, StepIo,
-    StepPin, StepTiming, emit, max_steps_per_tick,
+    BurstChip, DIR_SETUP_NS, F1_BURST_COST, G0_BURST_COST, H7_SLOT_COST, StepBuffer, StepEdges,
+    StepIo, StepPin, StepTiming, emit, max_steps_per_tick,
 };
 use core::cell::RefCell;
 
@@ -416,7 +416,7 @@ fn limit_tables_pinned() {
     // Split: six schedules (the plain image's limit); joined: X, Y and Z.
     assert_eq!(
         sv08[0] as u32,
-        max_steps_per_tick(BurstChip::F1, 4, 6).unwrap()
+        max_steps_per_tick(BurstChip::F1, 4, 6, StepEdges::Rising).unwrap()
     );
     assert_eq!((sv08[0], sv08[1]), (2, 8));
     assert!(sv08[2..].iter().step_by(2).all(|&l| l == sv08[0]));
@@ -438,7 +438,7 @@ fn limit_tables_pinned() {
     assert_eq!(&g0[..4], &[12, 23, 23, 31]);
     // H7 burst: the slot loop decides, whatever the grouping.
     let h7 = burst_grouping_limits(
-        BurstModel::Slot(H7_SLOT_COST.limit(3)),
+        BurstModel::Slot(H7_SLOT_COST.limit(3, StepEdges::Rising)),
         0b1_1111,
         &[0b1_1100, 0, 0, 0],
     );

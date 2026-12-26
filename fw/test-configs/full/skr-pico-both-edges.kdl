@@ -1,0 +1,12 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// BTT SKR Pico V1.0 (RP2040), burst with a step on every STEP edge
+// (`step-edges "both"`): the bank's flip words, the forces that leave STEP
+// alone.
+test-build board="btt-skr-pico-v1.0" {
+    clippy
+}
+firmware { step-edges "both"; }
+neopixel "led" output="main:RGB" { count 1; }

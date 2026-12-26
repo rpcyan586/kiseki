@@ -153,6 +153,11 @@ pub struct Capabilities {
     /// eddy trigger), so the host holds its stream on for every eddy
     /// operation. `false` on every other image.
     pub sensor_dma_shared: bool,
+    /// Every edge of STEP is a step (firmware built with `step-edges
+    /// "both"`): each driver needs `CHOPCONF.dedge` = 1, with `false` (a
+    /// step is a pulse) 0. The device refuses a CHOPCONF write with the
+    /// other value ([`DriverError::StepEdges`]).
+    pub step_both_edges: bool,
 }
 
 /// Response to [`Describe`]: everything the host checks and uses after
@@ -1423,12 +1428,17 @@ pub enum DriverError {
     /// THIGH, CHOPCONF, COOLCONF, PWMCONF), or "configuration
     /// done" on an enabled or moving motor; reads are always allowed.
     MotorActive,
-    /// "Configuration done" without a successful register write to the
-    /// driver since boot (or since the flag last changed).
+    /// "Configuration done" without a successful CHOPCONF write to the
+    /// driver since boot (or since the flag last changed): its dedge bit
+    /// would be unknown.
     NotWritten,
     /// The device tripped its motion-interrupt overrun guard
     /// ([`FaultCode::TickOverrun`]): nothing is configured until reset.
     Faulted,
+    /// CHOPCONF write whose dedge bit (29) is not the image's step mode
+    /// ([`Capabilities::step_both_edges`]): the motor would move double or
+    /// half.
+    StepEdges,
 }
 
 // ---------------------------------------------------------------- stop groups
@@ -4037,6 +4047,7 @@ mod tests {
                 max_steps_per_tick: u8::MAX,
                 unavailable_motors: u8::MAX,
                 sensor_dma_shared: true,
+                step_both_edges: true,
             },
             uid_hash: u64::MAX,
         };

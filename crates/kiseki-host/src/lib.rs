@@ -330,6 +330,8 @@ pub struct Client<L> {
     accel_stream: u8,
     clock: Clock,
     identity: Option<Identity>,
+    /// `Capabilities::step_both_edges` of the last identify.
+    step_both_edges: Option<bool>,
     /// A session: clock samples go out as `kiseki/host/alive` and restart
     /// the device's host-loss timer ([`Client::set_session`]).
     session: bool,
@@ -364,6 +366,7 @@ where
             events: VecDeque::new(),
             events_dropped: 0,
             identity: None,
+            step_both_edges: None,
             session: false,
             keepalive_lost: None,
             link_stats: None,
@@ -833,6 +836,16 @@ where
         self.identity.as_ref()
     }
 
+    /// Whether the device steps on both edges of STEP
+    /// (`Capabilities::step_both_edges`), from the last identify (asks if
+    /// there was none).
+    pub fn step_both_edges(&mut self) -> Result<bool, HostError> {
+        match self.step_both_edges {
+            Some(b) => Ok(b),
+            None => Ok(self.identify_no_drain()?.caps.step_both_edges),
+        }
+    }
+
     /// [`Client::identify`] without the initial drain.
     pub(crate) fn identify_no_drain(&mut self) -> Result<DeviceInfo, HostError> {
         let id = self.identify_stable()?;
@@ -860,6 +873,7 @@ where
             )));
         }
         self.max_message = self.link.mtu().min(usize::from(info.caps.max_message));
+        self.step_both_edges = Some(info.caps.step_both_edges);
         Ok(info)
     }
 
@@ -1244,6 +1258,9 @@ fn driver_reg_error(e: DriverError) -> HostError {
     match e {
         DriverError::Busy => HostError::DriverCheck(
             "driver register access refused (Busy): another driver transaction is running on the device; retry (firmware built before socket lines were timed by DMA also refuses socket-line jobs while a stop group, trigger, keepalive or pin toggle is active)".into(),
+        ),
+        DriverError::StepEdges => HostError::DriverCheck(
+            "CHOPCONF write refused (StepEdges): its dedge bit (29) does not match the firmware's `step-edges` (1 for \"both\", 0 for \"rising\")".into(),
         ),
         e => HostError::Driver(e),
     }

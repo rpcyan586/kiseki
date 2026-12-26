@@ -217,7 +217,8 @@ const CHOP_BASE: u32 = (4 << 4) | (1 << 7) | (2 << 15);
 /// Kiseki's `CHOPCONF.TOFF` on the TMC5160 ([`registers`]).
 pub const TOFF: u8 = 3;
 
-/// Compute [`Registers`].
+/// Compute [`Registers`]. CHOPCONF.dedge is 0: [`apply`] and [`retune`] add
+/// [`RegBus::dedge`].
 pub fn registers(s: &Settings) -> Result<Registers, HostError> {
     if s.stall.is_some() || s.tpwmthrs.is_some() {
         return Err(HostError::Invalid(
@@ -349,7 +350,8 @@ pub struct Applied {
 /// reset scales. CHOPCONF (TOFF > 0 enables the bridges' chopper, p. 52)
 /// and GCONF (StealthChop, which wants to start at standstill, p. 32) last.
 pub fn apply(bus: &mut impl RegBus, s: &Settings) -> Result<Applied, HostError> {
-    let r = registers(s)?;
+    let mut r = registers(s)?;
+    r.chopconf |= bus.dedge();
     let version = (bus.read(reg::IOIN)? >> 24) as u8;
     if version != VERSION {
         return Err(HostError::DriverCheck(format!(
@@ -432,8 +434,10 @@ pub fn retune(
 ) -> Result<Registers, crate::tmc2209::RetuneError> {
     use crate::tmc2209::RetuneError;
     let e = RetuneError::early;
-    let fr = registers(from).map_err(e)?;
-    let tr = registers(to).map_err(e)?;
+    let mut fr = registers(from).map_err(e)?;
+    let mut tr = registers(to).map_err(e)?;
+    fr.chopconf |= bus.dedge();
+    tr.chopconf |= bus.dedge();
     const TOFF_MASK: u32 = 0xF;
     if (fr.chopconf ^ tr.chopconf) & !TOFF_MASK != 0
         || (fr.gconf, fr.globalscaler, fr.ihold_irun, fr.tpowerdown)

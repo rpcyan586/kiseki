@@ -555,6 +555,20 @@
         },
         {
           "count": 1,
+          "default": "rising",
+          "enum": [
+            "rising",
+            "both"
+          ],
+          "help": "Which STEP edges step the motor: \"both\" halves the time per step (step-output \"burst\" only; every driven motor needs a TMC2209 or TMC5160 on a register bus)",
+          "many": false,
+          "name": "step-edges",
+          "repeat": "single",
+          "required": false,
+          "type": "enum"
+        },
+        {
+          "count": 1,
           "help": "Status LED pin (default: the board's `led`; or to free SWD)",
           "many": false,
           "name": "status-pin",

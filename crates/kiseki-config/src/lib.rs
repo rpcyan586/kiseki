@@ -675,6 +675,10 @@ pub struct FirmwareConfig {
     /// active-high STEP pins, not run with motors). The removed
     /// `"precise-interrupt"` is refused.
     pub step_output: Option<Setting<String>>,
+    /// `step-edges "rising"|"both"`: which STEP edges step the motor
+    /// (burst only; "both" needs a TMC2209 or TMC5160 register bus on every
+    /// driven motor and was not run on hardware).
+    pub step_edges: Option<Setting<String>>,
     /// `status-pin "<pin>"`: the status LED pin.
     pub status_pin: Option<Setting<String>>,
     /// `spare-pins "<pin>" ...`: header pins as host toggle pins.
@@ -707,11 +711,16 @@ pub struct FirmwareConfig {
 }
 
 impl FirmwareConfig {
+    /// `step-edges "both"`: every STEP edge is a step.
+    pub fn both_edges(&self) -> bool {
+        self.step_edges.as_ref().is_some_and(|s| s.value == "both")
+    }
     /// No key is set.
     pub fn is_empty(&self) -> bool {
         self.watchdog.is_none()
             && self.tick_in_ram.is_none()
             && self.step_output.is_none()
+            && self.step_edges.is_none()
             && self.status_pin.is_none()
             && self.spare_pins.is_none()
             && self.unused_motors.is_none()

@@ -489,6 +489,7 @@ pub fn motor_group_notes(cfg: &PrinterConfig) -> Vec<String> {
             "precise-dma" => O::PreciseDma(Default::default()),
             _ => O::Burst,
         };
+        let edges = step_edges(d);
         let resolved = d.board.resolve(&d.choices).ok();
         let unavailable = image_drivers(&view, i, d, &SimOptions::default())
             .map(|(_, unused)| {
@@ -520,8 +521,8 @@ pub fn motor_group_notes(cfg: &PrinterConfig) -> Vec<String> {
                 .filter(|(_, m)| **m != 0)
                 .fold(0usize, |a, (k, _)| a | (1 << k));
             let dev = resolved.as_ref()?;
-            let l = kiseki_sim::firmware_grouping_limits(dev, unavailable, out, t)?;
-            let (_, hz) = kiseki_sim::firmware_rate(dev, unavailable, out)?;
+            let l = kiseki_sim::firmware_grouping_limits(dev, unavailable, out, edges, t)?;
+            let (_, hz) = kiseki_sim::firmware_rate(dev, unavailable, out, edges)?;
             Some((l[0], l[all], hz))
         };
         // Whether this device's image carries the groups (every output;
@@ -541,7 +542,7 @@ pub fn motor_group_notes(cfg: &PrinterConfig) -> Vec<String> {
                 let now = if groups.is_empty() {
                     resolved
                         .as_ref()
-                        .and_then(|dev| kiseki_sim::firmware_rate(dev, unavailable, output))
+                        .and_then(|dev| kiseki_sim::firmware_rate(dev, unavailable, output, edges))
                 } else {
                     limits(output, None).map(|(_, joined, hz)| (joined, hz))
                 };
@@ -567,6 +568,15 @@ pub fn motor_group_notes(cfg: &PrinterConfig) -> Vec<String> {
         }
     }
     notes
+}
+
+/// The `step-edges` of `d`'s image.
+fn step_edges(d: &kiseki_config::DeviceConfig) -> kiseki_sim::StepEdges {
+    if d.firmware.both_edges() {
+        kiseki_sim::StepEdges::Both
+    } else {
+        kiseki_sim::StepEdges::Rising
+    }
 }
 
 /// `n` with a space between groups of three digits (`340 000`).
@@ -1070,16 +1080,18 @@ impl SimPrinter {
                 true => n.min(kiseki_sim::PIO_STEP_CAP),
                 false => n,
             };
+            let edges = step_edges(d);
             let max_steps_per_tick = opts.max_steps_per_tick.unwrap_or_else(|| {
                 if rp.is_some() {
                     return kiseki_sim::firmware_step_limit(
                         &resolved,
                         res.unavailable_motors,
                         output,
+                        edges,
                     )
                     .map_or(0, pio_cap);
                 }
-                kiseki_sim::firmware_step_limit(&resolved, res.unavailable_motors, output)
+                kiseki_sim::firmware_step_limit(&resolved, res.unavailable_motors, output, edges)
                     .filter(|n| *n > 0)
                     .unwrap_or(kiseki_sim::SIM_MAX_STEPS_PER_TICK)
             });
@@ -1200,6 +1212,7 @@ impl SimPrinter {
                 // The STM32F103 image with both sensors shares their DMA
                 // channels, one at a time (K-553); a bit-banged
                 // accelerometer uses none.
+                step_edges: edges,
                 shared_sensor_dma: cfg.eddy_probe.as_ref().is_some_and(|p| p.device == i)
                     && cfg
                         .accelerometers
@@ -1269,6 +1282,7 @@ impl SimPrinter {
                     &resolved,
                     unavailable,
                     output,
+                    edges,
                     sc.motor_groups,
                 )
                 .map(|t| t.map(pio_cap));

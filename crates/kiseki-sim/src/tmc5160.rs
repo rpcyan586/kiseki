@@ -125,6 +125,11 @@ impl SimTmc5160 {
         self.regs.get(&r).copied().unwrap_or(0)
     }
 
+    /// Set register `r` behind the host's back.
+    pub fn set_raw(&mut self, r: u8, v: u32) {
+        self.regs.insert(r, v);
+    }
+
     /// `up` STEP pulses at `at` with DIR low, less than 0: with DIR high.
     pub fn stepped(&mut self, up: i64, at: std::time::Instant) {
         if self.fault != SpiFault::Absent {

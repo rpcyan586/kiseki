@@ -326,6 +326,27 @@ pub fn rp2040_safe_pins(board: &kiseki_board::Board) -> Vec<(&str, &str, bool)> 
     v
 }
 
+/// The pins (bit n = `GPIOn`) every fault forces in every RP2040 image,
+/// whatever its step output and edges: driver enables, heaters and PWM
+/// outputs. The image checks its masks against it at compile time.
+pub fn rp2040_release_pins(board: &kiseki_board::Board) -> u32 {
+    let pins = board.resources.iter().filter_map(|r| match &r.kind {
+        ResourceKind::Stepper(s) => bank_pin(s.enable.pin.as_str()),
+        ResourceKind::Heater(o) | ResourceKind::PwmOutput(o) => bank_pin(o.pin.as_str()),
+        _ => None,
+    });
+    pins.fold(0, |w, n| w | 1 << n)
+}
+
+/// The STEP pins (bit n = `GPIOn`) a fault leaves at their level in an
+/// RP2040 image: every motor's if every STEP edge is a step, else none.
+pub fn rp2040_step_pins_kept(motors: &[Rp2040Motor], both_edges: bool) -> u32 {
+    if !both_edges {
+        return 0;
+    }
+    motors.iter().fold(0, |w, m| w | 1 << m.step.0)
+}
+
 /// The two SIO masks of (resource name, pin name, safe level high)
 /// triples. Errors: a pin that is not `GPIO0`..`GPIO29`, or one pin at
 /// both levels.
@@ -1018,6 +1039,33 @@ pub fn safe_levels(r: &Resources) -> Vec<(u8, u8, bool)> {
             pin: n.pin.clone(),
             active_low: false,
         });
+    }
+    v
+}
+
+/// The pins every fault forces in every image, whatever the step output and
+/// its edges: driver enables, heaters and PWM outputs, inactive. The images
+/// check [`fault_levels`] against it at compile time.
+pub fn release_levels(r: &Resources) -> Vec<(u8, u8, bool)> {
+    let enables = r.motors.iter().map(|m| &m.enable);
+    enables
+        .chain(r.held.iter().map(|h| &h.sig))
+        .filter_map(|s| port_pin(&s.pin).map(|(port, n)| (port, n, s.active_low)))
+        .collect()
+}
+
+/// Pins a fault forces: [`safe_levels`], but with STEP on both edges
+/// (`step-edges "both"`) without the STEP pins, where forcing a level could
+/// be a step. The drivers are released all the same.
+pub fn fault_levels(r: &Resources, both_edges: bool) -> Vec<(u8, u8, bool)> {
+    let mut v = safe_levels(r);
+    if both_edges {
+        let step: Vec<_> = r
+            .motors
+            .iter()
+            .filter_map(|m| port_pin(&m.step.pin))
+            .collect();
+        v.retain(|&(port, n, _)| !step.contains(&(port, n)));
     }
     v
 }
@@ -1923,6 +1971,33 @@ pub fn step_ports(r: &Resources) -> Vec<u8> {
     v.sort_unstable();
     v.dedup();
     v
+}
+
+/// `step-edges "both"`: every driven motor needs a driver on a register
+/// bus, for the host to set its CHOPCONF.dedge ([`driver_table`] first).
+pub fn both_edges_drivers(r: &Resources) -> Result<(), String> {
+    match r.motors.iter().find(|m| !m.unused && m.driver.is_none()) {
+        None => Ok(()),
+        Some(m) => Err(no_dedge(&m.name)),
+    }
+}
+
+/// [`both_edges_drivers`] of an RP2040 image's motors.
+pub fn rp2040_both_edges_drivers(motors: &[Rp2040Motor]) -> Result<(), String> {
+    let bare = |m: &&Rp2040Motor| !m.unused && m.driver_address.is_none();
+    match motors.iter().find(bare) {
+        None => Ok(()),
+        Some(m) => Err(no_dedge(&m.name)),
+    }
+}
+
+/// The refusal of `step-edges "both"` for motor `name`.
+fn no_dedge(name: &str) -> String {
+    format!(
+        "`step-edges \"both\"`: motor `{name}` has no TMC2209 or TMC5160 on a register bus, so \
+         its driver cannot be set to step on both edges; use `step-edges \"rising\"`, or list \
+         the motor in `unused-motors`"
+    )
 }
 
 /// Mark the motors named in `names` **unused**: each stays in the motor
@@ -3916,7 +3991,7 @@ pub fn render(r: &Resources) -> String {
     let safe = safe_levels(r);
     let _ = writeln!(
         s,
-        "/// (port, pin, high) the panic handler forces: enables, STEP, heaters, PWM outputs inactive.\n\
+        "/// (port, pin, high) driven at boot: enables, STEP, heaters, PWM outputs inactive.\n\
          pub const SAFE_LEVELS: [(u8, u8, bool); {}] = [{}];",
         safe.len(),
         list(
@@ -5529,6 +5604,83 @@ mod tests {
             Ok(vec![])
         );
         assert!(r.driver_spi.is_none());
+    }
+
+    /// With a step on both edges a fault forces every safe level but
+    /// STEP's: each driver is still released, each heater still off.
+    #[test]
+    fn a_fault_on_both_edges_forces_all_but_step() {
+        let b = octopus_h723();
+        let d = b.resolve(&DeviceChoices::default()).unwrap();
+        let r = resources(&d, &[], None).unwrap();
+        let safe = safe_levels(&r);
+        assert_eq!(fault_levels(&r, false), safe);
+        let fault = fault_levels(&r, true);
+        for m in &r.motors {
+            let on = |s: &Sig| {
+                let (port, n) = port_pin(&s.pin).unwrap();
+                fault.contains(&(port, n, s.active_low))
+            };
+            assert!(on(&m.enable) && !on(&m.step), "{}", m.name);
+        }
+        assert_eq!(fault.len(), safe.len() - r.motors.len());
+        assert!(fault.iter().all(|l| safe.contains(l)));
+        // No register bus in the empty sockets: refused, naming the motor.
+        let e = both_edges_drivers(&r).unwrap_err();
+        assert!(e.contains("`MOTOR0`"), "{e}");
+    }
+
+    /// On every board, in both modes: what a fault forces has every driver
+    /// enable, heater and PWM output at its inactive level, and what it
+    /// leaves alone has STEP pins only.
+    #[test]
+    fn a_fault_releases_drivers_and_heaters_on_every_board() {
+        let dir = format!("{}/../../configs/boards", env!("CARGO_MANIFEST_DIR"));
+        let (mut stm32, mut rp) = (0, 0);
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if !p.to_string_lossy().ends_with(".board.kdl") {
+                continue;
+            }
+            // Abstract bases (no `mcu`) do not load.
+            let Ok(b) = Board::load(&p) else {
+                continue;
+            };
+            let d = b.resolve(&DeviceChoices::default()).unwrap();
+            if kiseki_board::build_target::ChipFamily::of_chip(&b.mcu.chip)
+                == Some(kiseki_board::build_target::ChipFamily::Rp2040)
+            {
+                let safe = default_link_words(&b).unwrap();
+                let (motors, _) = rp2040_motors(&b, &[]).unwrap();
+                let release = rp2040_release_pins(&b);
+                for m in &motors {
+                    assert_ne!(release & 1 << m.enable.0, 0, "{} {}", b.id, m.name);
+                }
+                for both in [false, true] {
+                    let kept = rp2040_step_pins_kept(&motors, both);
+                    assert_eq!(kept.count_ones() as usize, usize::from(both) * motors.len());
+                    assert_eq!(kept & release, 0, "{}", b.id);
+                    assert_eq!((safe.high | safe.low) & !kept & release, release);
+                }
+                rp += usize::from(!motors.is_empty());
+                continue;
+            }
+            let Ok(r) = resources(&d, &[], None) else {
+                continue;
+            };
+            let release = release_levels(&r);
+            assert_eq!(release.len(), r.motors.len() + r.held.len(), "{}", b.id);
+            for both in [false, true] {
+                let fault = fault_levels(&r, both);
+                assert!(release.iter().all(|l| fault.contains(l)), "{}", b.id);
+                for l in safe_levels(&r).iter().filter(|l| !fault.contains(l)) {
+                    let step = |m: &Motor| port_pin(&m.step.pin) == Some((l.0, l.1));
+                    assert!(both && r.motors.iter().any(step), "{} {l:?}", b.id);
+                }
+            }
+            stm32 += usize::from(!r.motors.is_empty());
+        }
+        assert!(stm32 >= 8 && rp >= 1, "{stm32} {rp}");
     }
 
     #[test]

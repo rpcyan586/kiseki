@@ -1227,10 +1227,31 @@ fn main() {
         Family::H7 => kiseki_fw_support::step::BurstChip::H7,
         Family::F4 => kiseki_fw_support::step::BurstChip::F4,
     };
+    // Which STEP edges step the motor (`step-edges`; burst only, the config
+    // refuses the others first).
+    use kiseki_fw_support::step::StepEdges;
+    let edges = StepEdges::parse(opt(OptionKey::StepEdges).as_deref()).unwrap_or_else(|e| fail(e));
+    let both_edges = edges == StepEdges::Both;
+    if both_edges && (precise_dma || precise_ring) {
+        fail("step-edges \"both\" is built for step-output \"burst\" only");
+    }
+    let fault = kiseki_fw_support::tables::fault_levels(&res, both_edges);
+    let release = kiseki_fw_support::tables::release_levels(&res);
+    let _ = writeln!(
+        rs,
+        "/// Every STEP edge is a step (`step-edges \"both\"`).\npub const STEP_BOTH_EDGES: bool = {both_edges};\n/// (port, pin, high) a fault forces: `SAFE_LEVELS`, without the STEP pins if every edge steps.\npub const FAULT_LEVELS: [(u8, u8, bool); {}] = {fault:?};\n/// Driver enables, heaters and PWM outputs: a fault forces them in every image (`hal.rs` checks it).\npub const RELEASE_LEVELS: [(u8, u8, bool); {}] = {release:?};",
+        fault.len(),
+        release.len()
+    );
     let Some(max_steps) = (if precise_dma || precise_ring {
         Some(0)
     } else {
-        kiseki_fw_support::step::max_steps_per_tick(burst_chip, step_ports.len() as u32, driven)
+        kiseki_fw_support::step::max_steps_per_tick(
+            burst_chip,
+            step_ports.len() as u32,
+            driven,
+            edges,
+        )
     }) else {
         fail(format!(
             "board {}: STEP pins on {} GPIO ports: the step output handles at most {} (docs/motion.md \"Step output\")",
@@ -1342,8 +1363,16 @@ fn main() {
         use kiseki_fw_support::burst_group::{BurstModel, burst_grouping_limits};
         let ports = step_ports.len() as u32;
         let model = match family {
-            Family::G0 => BurstModel::Cost(kiseki_fw_support::step::G0_BURST_COST.at_ports(ports)),
-            Family::F1 => BurstModel::Cost(kiseki_fw_support::step::F1_BURST_COST.at_ports(ports)),
+            Family::G0 => BurstModel::Cost(
+                kiseki_fw_support::step::G0_BURST_COST
+                    .with_edges(edges)
+                    .at_ports(ports),
+            ),
+            Family::F1 => BurstModel::Cost(
+                kiseki_fw_support::step::F1_BURST_COST
+                    .with_edges(edges)
+                    .at_ports(ports),
+            ),
             Family::H7 | Family::F4 => BurstModel::Slot(max_steps),
         };
         let t = burst_grouping_limits(model, driven_mask(&res), &g);
@@ -1812,6 +1841,10 @@ fn main() {
     .unwrap_or_else(|e| fail(format!("`socket-modules`: {e}")));
     kiseki_fw_support::tables::driver_table(&board, &mut res, &modules, family)
         .unwrap_or_else(|e| fail(format!("driver table: board {}: {e}", board.id)));
+    if both_edges {
+        kiseki_fw_support::tables::both_edges_drivers(&res)
+            .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
+    }
     // The comm pins of sockets with no module, in the state the config
     // asks for (`comm-pin-idle`, default pull-up): rendered as
     // `idle_comm_pins!`.

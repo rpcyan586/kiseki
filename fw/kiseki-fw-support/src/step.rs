@@ -63,6 +63,32 @@ pub const DMA_STEP_CAP: u32 = 25;
 /// build's own limit is its `step_event_ring::RingFamily`'s.
 pub const RING_STEP_CAP: u32 = 25;
 
+/// Which edges of STEP step the motor: the image's `step-edges` option and
+/// the drivers' `CHOPCONF.dedge`. A step slot (`slot` in the cost models)
+/// is what one step costs: a pulse (two edges, two waits), or in the
+/// both-edges mode one edge and one wait.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepEdges {
+    /// The active edge steps: a step is a pulse.
+    #[default]
+    Rising,
+    /// Every edge steps: a step flips the pin and its level carries over
+    /// to the next step.
+    Both,
+}
+
+impl StepEdges {
+    /// The `step-edges` option's value (unset: rising).
+    #[cfg(feature = "build")]
+    pub fn parse(v: Option<&str>) -> Result<Self, String> {
+        match v.map(str::trim) {
+            None | Some("rising") => Ok(StepEdges::Rising),
+            Some("both") => Ok(StepEdges::Both),
+            Some(v) => Err(format!("step-edges \"{v}\": expected `rising` or `both`")),
+        }
+    }
+}
+
 /// Cost model of one step slot on a chip, for [`max_steps_per_tick`].
 /// Every figure is an ESTIMATE (instruction counts from the release
 /// build's disassembly, bus latencies from the bus structure, none
@@ -86,7 +112,7 @@ pub struct SlotCost {
     /// the interrupt (evaluation of every motor, fw-core, thermal) and a
     /// margin.
     pub budget_ns: u32,
-    /// The most steps per tick, whatever fits the budget.
+    /// The most pulses per tick, whatever fits the budget.
     pub cap: u32,
 }
 
@@ -130,7 +156,9 @@ pub const H7_SLOT_COST: SlotCost = SlotCost {
 /// fit 3/2 of the period at 25 steps, but a reversal catch-up tick, with
 /// its second burst and the work per motor in both, is not modelled, and by
 /// a rough estimate (K-1470) it already takes longer than that with eight
-/// motors on four ports. Limits 25 for 1..4 STEP ports.
+/// motors on four ports. Limits 25 for 1..4 STEP ports. With a step on both
+/// edges the limit is 40, an estimate too: its reversal catch-up tick is
+/// not modelled either, but a step costs half as much.
 pub const F4_SLOT_COST: SlotCost = SlotCost {
     core_hz: 144_000_000,
     tick_hz: 8_000_000,
@@ -186,12 +214,25 @@ impl SlotCost {
         ns_of(t.dir_setup_ticks as u64, self.tick_hz).saturating_add(self.edge_overhead_ns(0))
     }
 
-    /// Slots that fit the budget after the DIR setup, capped at
-    /// [`SlotCost::cap`].
-    pub const fn limit(&self, ports: u32) -> u32 {
-        let slot = self.slot_ns(ports);
+    /// Upper bound of one step (ns) with `ports` stores per edge: a slot
+    /// ([`SlotCost::slot_ns`]), or one edge and its wait.
+    pub const fn step_ns(&self, ports: u32, edges: StepEdges) -> u32 {
+        match edges {
+            StepEdges::Rising => self.slot_ns(ports),
+            StepEdges::Both => self.slot_ns(ports).div_ceil(2),
+        }
+    }
+
+    /// Steps that fit the budget after the DIR setup, capped at
+    /// [`SlotCost::cap`], or with both edges at [`BURST_STEP_CAP`].
+    pub const fn limit(&self, ports: u32, edges: StepEdges) -> u32 {
+        let cap = match edges {
+            StepEdges::Rising => self.cap,
+            StepEdges::Both => BURST_STEP_CAP,
+        };
+        let slot = self.step_ns(ports, edges);
         if slot == 0 || ports == 0 {
-            return self.cap;
+            return cap;
         }
         let n = match self
             .budget_ns
@@ -201,7 +242,7 @@ impl SlotCost {
             Some(n) => n,
             None => 0,
         };
-        if n > self.cap { self.cap } else { n }
+        if n > cap { cap } else { n }
     }
 }
 
@@ -482,8 +523,8 @@ pub const RP2040_BURST_COST: BurstCost = BurstCost {
 /// Step limit of an RP2040 burst build driving `motors`:
 /// [`RP2040_BURST_COST`]'s [`BurstCost::advertised`]. 0: not one step
 /// fits.
-pub const fn rp2040_max_steps_per_tick(motors: u32) -> u32 {
-    RP2040_BURST_COST.advertised(motors)
+pub const fn rp2040_max_steps_per_tick(motors: u32, edges: StepEdges) -> u32 {
+    RP2040_BURST_COST.with_edges(edges).advertised(motors)
 }
 
 /// Cost model of the RP2040's run-word PIO output (`step-output
@@ -692,6 +733,34 @@ impl BurstCost {
             u32::MAX
         } else {
             v as u32
+        }
+    }
+
+    /// This model with a step per STEP edge (`Rising`: itself). ESTIMATED,
+    /// on the slow side, from the rising-edge terms: `slot` and its
+    /// several-port terms are half a pulse's, rounded up, plus 1 for the
+    /// single edge that ends an odd run (the G0: 5, against 4 by the
+    /// measured pulse). By count of the SKR's `emit_pending` in this mode
+    /// (57 instructions more, 8 core cycles per G0 device tick): `plan` 2
+    /// more per motor (its STEP level read and the pin's two words chosen),
+    /// `run` 2 more (halving the run, the test for an odd one, the words
+    /// swapped) and `emit` 2 more.
+    pub const fn with_edges(&self, edges: StepEdges) -> BurstCost {
+        match edges {
+            StepEdges::Rising => *self,
+            StepEdges::Both => BurstCost {
+                slot: self.slot.div_ceil(2).saturating_add(1),
+                slot_port: self.slot_port.div_ceil(2),
+                slot_ports: if self.slot_ports == 0 {
+                    0
+                } else {
+                    self.slot_ports.div_ceil(2).saturating_add(1)
+                },
+                plan: self.plan.saturating_add(2),
+                run: self.run.saturating_add(2),
+                emit: self.emit.saturating_add(2),
+                ..*self
+            },
         }
     }
 
@@ -1027,15 +1096,26 @@ pub enum BurstChip {
 /// ([`BurstCost::at_ports`]) for `motors` (0 when not one step fits: the
 /// build refuses that). H7 and F4: the chip's slot cost ([`H7_SLOT_COST`],
 /// [`F4_SLOT_COST`]; ESTIMATES, not measured).
-pub const fn max_steps_per_tick(chip: BurstChip, ports: u32, motors: u32) -> Option<u32> {
+pub const fn max_steps_per_tick(
+    chip: BurstChip,
+    ports: u32,
+    motors: u32,
+    edges: StepEdges,
+) -> Option<u32> {
     if ports > PORTS as u32 {
         return None;
     }
     Some(match chip {
-        BurstChip::H7 => H7_SLOT_COST.limit(if ports == 0 { 1 } else { ports }),
-        BurstChip::F4 => F4_SLOT_COST.limit(if ports == 0 { 1 } else { ports }),
-        BurstChip::G0 => G0_BURST_COST.at_ports(ports).advertised(motors),
-        BurstChip::F1 => F1_BURST_COST.at_ports(ports).advertised(motors),
+        BurstChip::H7 => H7_SLOT_COST.limit(if ports == 0 { 1 } else { ports }, edges),
+        BurstChip::F4 => F4_SLOT_COST.limit(if ports == 0 { 1 } else { ports }, edges),
+        BurstChip::G0 => G0_BURST_COST
+            .with_edges(edges)
+            .at_ports(ports)
+            .advertised(motors),
+        BurstChip::F1 => F1_BURST_COST
+            .with_edges(edges)
+            .at_ports(ports)
+            .advertised(motors),
     })
 }
 
@@ -1094,6 +1174,17 @@ impl<const P: usize> PortWords<P> {
         if let Some(w) = self.0.get_mut(usize::from(pin.port)) {
             *w |= bit;
         }
+    }
+
+    /// Add the edge that takes `pin` to the electrical level `high`.
+    pub fn drive(&mut self, pin: StepPin, high: bool) {
+        self.add(
+            StepPin {
+                active_low: false,
+                ..pin
+            },
+            high,
+        );
     }
 
     /// Drop `pin` from both of its bit positions (its motor is done).
@@ -1170,6 +1261,17 @@ impl SioWords {
         }
     }
 
+    /// Add the edge that takes `pin` to the electrical level `high`.
+    pub fn drive(&mut self, pin: StepPin, high: bool) {
+        self.add(
+            StepPin {
+                active_low: false,
+                ..pin
+            },
+            high,
+        );
+    }
+
     /// Drop `pin` (its motor is done).
     pub fn remove(&mut self, pin: StepPin) {
         if pin.pin >= SIO_PINS {
@@ -1192,6 +1294,26 @@ pub fn slot_words_sio(pins: &[StepPin], counts: &[u32], slot: u32) -> (SioWords,
         }
     }
     (on, off)
+}
+
+/// The first two edges of a both-edges burst: every motor with steps flips
+/// its STEP pin from the level it has now, then flips it back. `high` is
+/// the electrical level driven on a pin (read from the output register), so
+/// nothing remembers a level that a fault path or a boot changed; the
+/// pin's active level plays no part.
+fn flip_words<W: Default>(
+    pins: &[StepPin],
+    counts: &[u32],
+    high: impl Fn(StepPin) -> bool,
+    drive: impl Fn(&mut W, StepPin, bool),
+) -> (W, W) {
+    let (mut flip, mut back) = (W::default(), W::default());
+    for (p, _) in pins.iter().zip(counts).filter(|(_, c)| **c > 0) {
+        let now = high(*p);
+        drive(&mut flip, *p, !now);
+        drive(&mut back, *p, now);
+    }
+    (flip, back)
 }
 
 /// What [`emit`] and [`emit_sio`] drive: the board's STEP ports, DIR pins and tick counter.
@@ -1235,6 +1357,18 @@ pub trait StepIo {
     /// word, which changes no pin: BSRR), instead of walking the list of
     /// ports with a pulse. `false` (the default): the list.
     const EVERY_PORT: bool = false;
+    /// A step is one edge of STEP ([`StepEdges::Both`]; the drivers have
+    /// `CHOPCONF.dedge` set). `false` (the default): a pulse, and the emit
+    /// code is as without the mode.
+    const BOTH_EDGES: bool = false;
+    /// The output bits STEP port `index` drives now (its ODR), read once
+    /// per moving motor at the start of a [`StepIo::BOTH_EDGES`] burst.
+    /// [`emit_sio`]: the bank's.
+    #[inline(always)]
+    fn step_levels(&self, index: usize) -> u32 {
+        let _ = index;
+        0
+    }
     /// The board adds bits to the STEP edge words ([`StepIo::port_word`]);
     /// `false` (the default) leaves the emit code as without the hook.
     const PORT_WORD: bool = false;
@@ -1340,7 +1474,17 @@ pub fn emit<const M: usize, const P: usize, IO: StepIo>(
         *c = b.count.min(256);
         max = max.max(*c);
     }
-    let (mut on, mut off) = slot_words::<P>(pins, &counts, 0);
+    // Both edges: `on` flips every pin and `off` flips it back.
+    let (mut on, mut off) = if IO::BOTH_EDGES {
+        flip_words(
+            pins,
+            &counts,
+            |p| io.step_levels(usize::from(p.port)) & (1u32 << (p.pin & 15)) != 0,
+            PortWords::<P>::drive,
+        )
+    } else {
+        slot_words::<P>(pins, &counts, 0)
+    };
     if dir_changed {
         // DIR pins are plain outputs on any port; settle on a STEP port
         // orders nothing for them, so read back after them (H7) through
@@ -1354,7 +1498,18 @@ pub fn emit<const M: usize, const P: usize, IO: StepIo>(
     let mut k = 0u32;
     while k < max {
         let next = next_count(&counts, k);
-        pulse_run(io, &on, &off, next.saturating_sub(k), t);
+        let n = next.saturating_sub(k);
+        if IO::BOTH_EDGES {
+            // Two steps per slot; an odd one is a single edge, after which
+            // the words change places.
+            pulse_run(io, &on, &off, n >> 1, t);
+            if n & 1 != 0 {
+                single_edge(io, &on, t);
+                core::mem::swap(&mut on, &mut off);
+            }
+        } else {
+            pulse_run(io, &on, &off, n, t);
+        }
         k = next;
         for (c, p) in counts.iter().zip(pins.iter()) {
             if *c == k {
@@ -1399,7 +1554,18 @@ pub fn emit_sio<const M: usize, IO: BankIo>(
         *c = b.count.min(256);
         max = max.max(*c);
     }
-    let (mut on, mut off) = slot_words_sio(pins, &counts, 0);
+    // Both edges: as in [`emit`].
+    let (mut on, mut off) = if IO::BOTH_EDGES {
+        let now = io.step_levels(0);
+        flip_words(
+            pins,
+            &counts,
+            |p| now & 1u32.wrapping_shl(u32::from(p.pin)) != 0,
+            SioWords::drive,
+        )
+    } else {
+        slot_words_sio(pins, &counts, 0)
+    };
     if dir_changed {
         io.settle(0);
         io.wait(t.dir_setup_ticks);
@@ -1407,7 +1573,8 @@ pub fn emit_sio<const M: usize, IO: BankIo>(
     let mut k = 0u32;
     while k < max {
         let next = next_count(&counts, k);
-        let mut left = next.saturating_sub(k);
+        let n = next.saturating_sub(k);
+        let mut left = if IO::BOTH_EDGES { n >> 1 } else { n };
         while left != 0 {
             io.write_bank(on.set, on.clr);
             io.settle(0);
@@ -1417,6 +1584,12 @@ pub fn emit_sio<const M: usize, IO: BankIo>(
             io.wait(t.low_ticks);
             left = left.wrapping_sub(1);
         }
+        if IO::BOTH_EDGES && n & 1 != 0 {
+            io.write_bank(on.set, on.clr);
+            io.settle(0);
+            io.wait(t.low_ticks);
+            core::mem::swap(&mut on, &mut off);
+        }
         k = next;
         for (c, p) in counts.iter().zip(pins.iter()) {
             if *c == k {
@@ -1425,6 +1598,27 @@ pub fn emit_sio<const M: usize, IO: BankIo>(
             }
         }
     }
+}
+
+/// One edge of every pin in `w` and its wait: the odd step of a
+/// [`StepIo::BOTH_EDGES`] run. Inlined, so that a several-port
+/// `emit_pending` calls nothing.
+#[inline(always)]
+fn single_edge<const P: usize, IO: StepIo>(io: &mut IO, w: &PortWords<P>, t: StepTiming) {
+    let mut last = 0;
+    for (i, w) in w.0.iter().enumerate() {
+        if *w != 0 {
+            let w = if IO::PORT_WORD {
+                io.port_word(i, *w)
+            } else {
+                *w
+            };
+            io.write_port(i, w);
+            last = i;
+        }
+    }
+    io.settle(last);
+    wait_after_edge(io, t.low_ticks);
 }
 
 /// The single-port slot loop, kept out of line so that its words, the
@@ -1785,6 +1979,15 @@ pub const fn max_step_rate(motion_hz: u32, limit: u32) -> u32 {
 mod tests {
     use super::*;
 
+    // The rising-edge limits (what every test not about the both-edges mode
+    // asks for).
+    fn max_steps_per_tick(chip: BurstChip, ports: u32, motors: u32) -> Option<u32> {
+        super::max_steps_per_tick(chip, ports, motors, StepEdges::Rising)
+    }
+    fn rp2040_max_steps_per_tick(motors: u32) -> u32 {
+        super::rp2040_max_steps_per_tick(motors, StepEdges::Rising)
+    }
+
     #[test]
     fn wait_rounds_up_plus_phase() {
         assert_eq!(wait_ticks(250, 8_000_000), 3); // 2 ticks + phase
@@ -1846,7 +2049,7 @@ mod tests {
             .map(|p| max_steps_per_tick(BurstChip::H7, p, 8).unwrap())
             .collect();
         assert_eq!(h7, [20, 19, 17, 16, 15, 14, 13, 12]);
-        let f4 = |p| F4_SLOT_COST.limit(p);
+        let f4 = |p| F4_SLOT_COST.limit(p, StepEdges::Rising);
         assert_eq!([f4(1), f4(2), f4(3), f4(4)], [25; 4]);
         // Through the build's own path: zero ports maps to one, the port
         // bound refuses.
@@ -2550,6 +2753,9 @@ mod tests {
             self.odr[index] = new;
         }
         fn settle(&mut self, _index: usize) {}
+        fn step_levels(&self, index: usize) -> u32 {
+            u32::from(self.odr[index])
+        }
         fn set_dir(&mut self, motor: usize, forward: bool) {
             self.ns += self.write_ns;
             self.dirs.push((self.ns, motor, forward));
@@ -2584,6 +2790,9 @@ mod tests {
         }
         fn settle(&mut self, index: usize) {
             self.sim.borrow_mut().settle(index);
+        }
+        fn step_levels(&self, index: usize) -> u32 {
+            self.sim.borrow().step_levels(index)
         }
         fn set_dir(&mut self, motor: usize, forward: bool) {
             self.sim.borrow_mut().set_dir(motor, forward);
@@ -2862,6 +3071,9 @@ mod tests {
         fn settle(&mut self, index: usize) {
             self.timed.settle(index);
         }
+        fn step_levels(&self, index: usize) -> u32 {
+            self.timed.step_levels(index)
+        }
         fn set_dir(&mut self, motor: usize, forward: bool) {
             self.timed.set_dir(motor, forward);
         }
@@ -3077,7 +3289,8 @@ mod tests {
         // motors at 2 us and the 14 us fixed part) within 3/2 of the 100 us
         // period. Not in it: the second burst of a reversal catch-up tick.
         for ports in 1..=4 {
-            let slots = 2 * F4_SLOT_COST.limit(ports) * F4_SLOT_COST.slot_ns(ports);
+            let slots =
+                2 * F4_SLOT_COST.limit(ports, StepEdges::Rising) * F4_SLOT_COST.slot_ns(ports);
             assert!(
                 slots + F4_SLOT_COST.dir_setup_ns() + 46_000 <= 150_000,
                 "{ports}"
@@ -3131,6 +3344,9 @@ mod tests {
             panic!("a bank is written through write_bank");
         }
         fn settle(&mut self, _index: usize) {}
+        fn step_levels(&self, _index: usize) -> u32 {
+            self.out
+        }
         fn set_dir(&mut self, motor: usize, forward: bool) {
             self.ns.set(self.ns.get() + 10);
             self.dirs.push((self.ns.get(), motor, forward));
@@ -3437,5 +3653,259 @@ mod tests {
         same::<1>([300]);
         same::<1>([-300]);
         same::<8>([300, -5, 0, 7, 256, 1, -300, 2]);
+    }
+
+    // ---- Both edges ----
+
+    /// A simulated board in the both-edges mode.
+    struct Both<IO>(IO);
+
+    impl<IO: StepIo> StepIo for Both<IO> {
+        const SHORT_MASK: u32 = IO::SHORT_MASK;
+        const EVERY_PORT: bool = IO::EVERY_PORT;
+        const PORT_WORD: bool = IO::PORT_WORD;
+        const BOTH_EDGES: bool = true;
+        fn now(&self) -> u32 {
+            self.0.now()
+        }
+        fn now_short(&self) -> u32 {
+            self.0.now_short()
+        }
+        fn write_port(&mut self, index: usize, word: u32) {
+            self.0.write_port(index, word);
+        }
+        fn settle(&mut self, index: usize) {
+            self.0.settle(index);
+        }
+        fn set_dir(&mut self, motor: usize, forward: bool) {
+            self.0.set_dir(motor, forward);
+        }
+        fn wait(&self, units: u32) {
+            self.0.wait(units);
+        }
+        fn port_word(&self, index: usize, word: u32) -> u32 {
+            self.0.port_word(index, word)
+        }
+        fn step_levels(&self, index: usize) -> u32 {
+            self.0.step_levels(index)
+        }
+    }
+
+    impl<IO: BankIo> BankIo for Both<IO> {
+        fn write_bank(&mut self, set: u32, clr: u32) {
+            self.0.write_bank(set, clr);
+        }
+    }
+
+    /// xorshift32: a fixed sequence.
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0
+        }
+        /// Counts of one burst: about a third of the motors still, the
+        /// others -40..=40.
+        fn pending<const M: usize>(&mut self) -> [i32; M] {
+            core::array::from_fn(|_| match self.next() % 3 {
+                0 => 0,
+                _ => (self.next() % 81) as i32 - 40,
+            })
+        }
+    }
+
+    /// What a driver with `CHOPCONF.dedge` set makes of a log: every edge
+    /// (`(time, port, pin, level)`) of its STEP pin is a step in the
+    /// direction DIR (`(time, motor, forward)`) has then. Checks the least
+    /// time between two edges of a motor and from each DIR change to the
+    /// edges before and after it, and returns the position per motor.
+    fn dedge_positions(
+        edges: &[(u64, usize, u8, bool)],
+        dirs: &[(u64, usize, bool)],
+        pins: &[StepPin],
+        min_ns: u64,
+    ) -> Vec<i32> {
+        pins.iter()
+            .enumerate()
+            .map(|(m, p)| {
+                let e: Vec<u64> = edges
+                    .iter()
+                    .filter(|e| e.1 == usize::from(p.port) && e.2 == p.pin)
+                    .map(|e| e.0)
+                    .collect();
+                for w in e.windows(2) {
+                    assert!(w[1] - w[0] >= min_ns, "motor {m}: {} ns", w[1] - w[0]);
+                }
+                let d: Vec<(u64, bool)> = dirs
+                    .iter()
+                    .filter(|d| d.1 == m)
+                    .map(|d| (d.0, d.2))
+                    .collect();
+                for (at, _) in &d {
+                    for t in &e {
+                        assert!(at.abs_diff(*t) >= min_ns, "motor {m}: DIR {at} edge {t}");
+                    }
+                }
+                e.iter()
+                    .map(|t| {
+                        let f = d.iter().rev().find(|d| d.0 < *t).expect("DIR driven").1;
+                        if f { 1 } else { -1 }
+                    })
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// Random bursts on one port, on several and on every port, with
+    /// active-low STEP pins, analyser mirrors and random starting levels:
+    /// the driver's position is the sum of the counts after every burst,
+    /// each pin is left at its level flipped by the parity of its count,
+    /// and every edge is at least 250 ns from the next and from DIR.
+    #[test]
+    fn both_edges_step_once_per_edge() {
+        fn run<const P: usize, IO: StepIo>(
+            seed: u32,
+            pins: [StepPin; 8],
+            io: IO,
+            sim: impl Fn(&IO) -> &core::cell::RefCell<Sim<P>>,
+        ) {
+            let mut rng = Rng(seed);
+            let mut io = Both(io);
+            for o in &mut sim(&io.0).borrow_mut().odr {
+                *o = rng.next() as u16;
+            }
+            // The mirror pins start at their STEP pins' levels.
+            {
+                let mut s = sim(&io.0).borrow_mut();
+                for (port, step, mirror) in s.mirrors.clone() {
+                    let on = s.odr[port] & (1 << step) != 0;
+                    s.odr[port] = s.odr[port] & !(1 << mirror) | u16::from(on) << mirror;
+                }
+            }
+            let mut want = [0i32; 8];
+            let mut fwd = [None; 8];
+            let t = StepTiming::for_tick(8_000_000);
+            for _ in 0..40 {
+                let pending: [i32; 8] = rng.pending();
+                let before = sim(&io.0).borrow().odr;
+                let mut p = pending;
+                emit::<8, P, _>(&mut io, &pins, &mut p, &mut fwd, t);
+                assert_eq!(p, [0; 8]);
+                let s = sim(&io.0).borrow();
+                let mut flips = [0u16; P];
+                for ((w, n), pin) in want.iter_mut().zip(pending).zip(&pins) {
+                    *w += n;
+                    if n % 2 != 0 {
+                        flips[usize::from(pin.port)] |= 1 << pin.pin;
+                    }
+                }
+                for (port, step, mirror) in &s.mirrors {
+                    if flips[*port] & (1 << step) != 0 {
+                        flips[*port] |= 1 << mirror;
+                    }
+                }
+                for i in 0..P {
+                    assert_eq!(s.odr[i], before[i] ^ flips[i], "port {i}");
+                }
+            }
+            let s = sim(&io.0).borrow();
+            assert_eq!(dedge_positions(&s.edges, &s.dirs, &pins, 250), want);
+            // A mirror has its STEP pin's edges, in the same store.
+            for (port, step, mirror) in &s.mirrors {
+                let of = |pin: u8| -> Vec<(u64, bool)> {
+                    let on = s.edges.iter().filter(|e| e.1 == *port && e.2 == pin);
+                    on.map(|e| (e.0, e.3)).collect()
+                };
+                assert_eq!(of(*step), of(*mirror));
+            }
+        }
+        for seed in 1..=20u32 {
+            let mut pins = octopus_pins();
+            for (i, p) in pins.iter_mut().enumerate() {
+                p.active_low = seed & (1 << (i % 5)) != 0;
+            }
+            let mut sim = Sim::new();
+            sim.mirrors = vec![(2, 13, 14), (0, 13, 1)];
+            let timed = Timed::<4> {
+                sim: core::cell::RefCell::new(sim),
+            };
+            run(seed, pins, timed, |t| &t.sim);
+            // A start just before the counter's 16-bit wrap.
+            let short = Short::<4>::new(0xFFF8 * 125, None);
+            run(seed, pins, short, |s| &s.timed.sim);
+            for (i, p) in pins.iter_mut().enumerate() {
+                (p.port, p.pin) = (0, 2 * i as u8 + 1);
+            }
+            let one = Timed::<1> {
+                sim: core::cell::RefCell::new(Sim::new()),
+            };
+            run(seed, pins, one, |t| &t.sim);
+        }
+    }
+
+    /// The same on the RP2040's bank, with its cycle-loop wait (at least 23
+    /// ns per iteration at 125 MHz: 11 iterations are 32 cycles, 256 ns).
+    #[test]
+    fn sio_both_edges_step_once_per_edge() {
+        let pins = sio_pins();
+        for seed in 1..=20u32 {
+            let mut rng = Rng(seed);
+            let mut io = Both(SioSim::new(1_000_000, Some(23)));
+            io.0.out = rng.next() & 0x3FFF_FFFF;
+            let t = StepTiming::for_cycle_loop(125_000_000);
+            let (mut want, mut fwd) = ([0i32; 4], [None; 4]);
+            for _ in 0..40 {
+                let pending: [i32; 4] = rng.pending();
+                let before = io.0.out;
+                let mut p = pending;
+                emit_sio(&mut io, &pins, &mut p, &mut fwd, t);
+                let mut flips = 0;
+                for ((w, n), pin) in want.iter_mut().zip(pending).zip(&pins) {
+                    *w += n;
+                    flips |= ((n & 1) as u32) << pin.pin;
+                }
+                assert_eq!(io.0.out, before ^ flips);
+            }
+            let edges: Vec<_> = io.0.edges.iter().map(|e| (e.0, 0, e.1, e.2)).collect();
+            assert_eq!(dedge_positions(&edges, &io.0.dirs, &pins, 250), want);
+        }
+    }
+
+    /// The both-edges limits (ESTIMATES): per chip, STEP ports and motors.
+    /// Never below the rising-edge limit.
+    #[test]
+    fn both_edges_limits_are_pinned() {
+        let of = |chip, ports, motors| {
+            let both = super::max_steps_per_tick(chip, ports, motors, StepEdges::Both).unwrap();
+            assert!(both >= max_steps_per_tick(chip, ports, motors).unwrap());
+            both
+        };
+        assert_eq!(
+            [1, 2, 3, 4].map(|m| of(BurstChip::G0, 1, m)),
+            [40, 40, 36, 16]
+        );
+        assert_eq!(
+            [1, 2, 3, 4].map(|m| of(BurstChip::F1, 1, m)),
+            [40, 37, 25, 11]
+        );
+        assert_eq!([3, 6].map(|m| of(BurstChip::F1, 4, m)), [16, 2]);
+        assert_eq!(
+            [1, 2, 3, 4].map(|p| of(BurstChip::H7, p, 8)),
+            [40, 38, 35, 32]
+        );
+        assert_eq!(
+            [1, 2, 3, 4].map(|p| of(BurstChip::F4, p, 8)),
+            [40, 40, 40, 40]
+        );
+        let g0x2 = [2, 3, 4].map(|m| of(BurstChip::G0, 2, m));
+        assert_eq!(g0x2, [22, 15, 6]);
+        // The SV08 main board with its Z motors joined (split: 2).
+        let sv08 = F1_BURST_COST.with_edges(StepEdges::Both).at_ports(4);
+        assert_eq!(sv08.grouped_advertised(3, 6), 12);
+        for m in 1..=4 {
+            assert_eq!(super::rp2040_max_steps_per_tick(m, StepEdges::Both), 40);
+        }
     }
 }
