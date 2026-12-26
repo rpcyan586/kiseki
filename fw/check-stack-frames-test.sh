@@ -294,4 +294,25 @@ EOF
 STACK_START=20020000 READOBJ_CASE="$tmp/readobj-split" case_ 'a stack from the SRAM start whose top is not the slot is refused' 2 'starting the SRAM' <<'EOF'
 EOF
 
+# The STM32F042: the vectors' copy starts the SRAM, the stack lies above
+# it, and the budgets are smaller.
+printf '#!/bin/sh\nprintf "  Name: .kiseki_vectors (42)\\n    Type: SHT_NOBITS (0x8)\\n    Address: 0x20000000\\n    Offset: 0x0\\n    Size: 192\\n  Section {\\n    Name: .data (7)\\n    Address: 0x20005000\\n    Size: 4\\n"\n' >"$tmp/readobj-vectors"
+chmod +x "$tmp/readobj-vectors"
+STACK_END=200000c0 READOBJ_CASE="$tmp/readobj-vectors" case_ 'a stack above the vectors: at the budget' 0 '640  push first' <<'EOF'
+08000100 <a::big>:
+ 8000100:      	push	{r4, r5, r6, r7, lr}
+ 8000102:      	ldr	r6, [pc, #0x8]          @ 0x800010c <a::big+0xc>
+ 8000104:      	add	sp, r6
+ 800010c: 94 fd ff ff  	.word	0xfffffd94
+EOF
+STACK_END=200000c0 READOBJ_CASE="$tmp/readobj-vectors" case_ 'a stack above the vectors: over the budget' 1 'over the budget 640' <<'EOF'
+08000100 <a::big>:
+ 8000100:      	push	{r4, r5, r6, r7, lr}
+ 8000102:      	ldr	r6, [pc, #0x8]          @ 0x800010c <a::big+0xc>
+ 8000104:      	add	sp, r6
+ 800010c: 90 fd ff ff  	.word	0xfffffd90
+EOF
+STACK_END=200000c0 case_ 'a stack at that address without the vectors is refused' 2 'starting the SRAM' <<'EOF'
+EOF
+
 exit $failed

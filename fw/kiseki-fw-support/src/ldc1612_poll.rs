@@ -179,6 +179,7 @@ impl EddyPoll {
     }
 
     /// One pass of the loop: nothing before the next poll is due.
+    #[inline(never)]
     pub fn step<B: PollBus, L: PollLink>(&mut self, b: &mut B, link: &mut L, built: &BuiltBus) {
         if tick_diff(b.now(), self.next) < 0 {
             return;

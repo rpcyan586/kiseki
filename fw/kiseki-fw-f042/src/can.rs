@@ -11,10 +11,11 @@
 use crate::chip::{TICKS_PER_US, now, within};
 use crate::outbox::TxQueue;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use kiseki_fw_core::can_port::{CanPort, Queued, TX_TIMEOUT_US};
+use kiseki_fw_core::can_node::identity_reply;
+use kiseki_fw_core::can_port::{CanPort, PortRx, Queued, TX_TIMEOUT_US};
 use kiseki_fw_support::can_timing::{BitTiming, nominal_bxcan};
 use kiseki_link::can::CanFrame;
-use kiseki_proto::LinkStats;
+use kiseki_proto::{Identity, LinkStats, MIN_LINK_MESSAGE};
 use pac::can::regs;
 use pac::interrupt;
 use stm32_metapac as pac;
@@ -122,9 +123,29 @@ pub struct Link {
 }
 
 impl Link {
+    /// The link's state; nothing is sent or taken before [`Link::start`].
+    /// `key` and `nonce`: [`CanPort::new`].
+    pub fn new(key: u64, nonce: u32) -> Self {
+        Self {
+            port: CanPort::new(key, nonce),
+            sending: None,
+            aborted: false,
+            bus_off: false,
+            lost: 0,
+        }
+    }
+
+    /// Who the node is, for discovery.
+    #[inline(never)]
+    pub fn set_identity(&mut self, id: &Identity) {
+        let mut b = [0; MIN_LINK_MESSAGE];
+        let n = identity_reply(id, &mut b);
+        self.port.set_identity(b.get(..n).unwrap_or(&[]));
+    }
+
     /// The transceiver on, the controller on the bus, listening for the
     /// discovery id.
-    pub fn new(port: CanPort) -> Self {
+    pub fn start(&mut self) {
         crate::chip::output(pac::GPIOA, 1, true);
         // PA11 and PA12 on the package's PA9 and PA10 pins.
         pac::SYSCFG.cfgr1().modify(|w| w.set_pa11_pa12_rmp(true));
@@ -148,21 +169,13 @@ impl Link {
             w.set_fmpie(0, true);
             w.set_fmpie(1, true);
         });
-        let link = Self {
-            port,
-            sending: None,
-            aborted: false,
-            bus_off: false,
-            lost: 0,
-        };
-        link.filters();
+        self.filters();
         c.mcr().modify(|w| w.set_inrq(false));
         // SAFETY: the handler shares only atomics with the loop.
         #[allow(unsafe_code)]
         unsafe {
             cortex_m::peripheral::NVIC::unmask(pac::Interrupt::CEC_CAN);
         }
-        link
     }
 
     /// One identifier-list bank per id: discovery to FIFO 1, the node's to
@@ -188,16 +201,24 @@ impl Link {
         c.fmr().modify(|w| w.set_finit(false));
     }
 
+    /// Out of line: a reset of the reassembly needs a frame the size of its
+    /// buffer, which must not lie under the request handler.
+    #[inline(never)]
+    fn on_frame(&mut self, f: &CanFrame, host_active: bool) -> PortRx {
+        let r = self.port.on_frame(f, host_active);
+        if r.filters_changed {
+            self.filters();
+        }
+        r
+    }
+
     /// Take at most one frame; a message it completes goes to `handle` with
     /// its arrival tick. `true`: the session ended.
     pub fn receive(&mut self, host_active: bool, mut handle: impl FnMut(&[u8], u32)) -> bool {
         let Some((f, tick)) = receive() else {
             return false;
         };
-        let r = self.port.on_frame(&f, host_active);
-        if r.filters_changed {
-            self.filters();
-        }
+        let r = self.on_frame(&f, host_active);
         if let Some(m) = r.message.and_then(|n| self.port.message().get(..n)) {
             handle(m, tick);
         }
@@ -206,6 +227,7 @@ impl Link {
 
     /// Move the transmit side: the mailbox, then the next frame, then the
     /// next datagram.
+    #[inline(never)]
     pub fn transmit(&mut self, q: &mut TxQueue) {
         let c = pac::CAN;
         let lost = LOST.load(Ordering::Relaxed);

@@ -23,6 +23,7 @@ mod mem;
 mod outbox;
 
 use chip::{TICK_HZ, TICKS_PER_US, now};
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU32, Ordering};
 use kiseki_fw_core::sensor_only::{SensorDevice, SensorHal, SensorIdentity};
 use kiseki_fw_core::{BOOTLOADER_REBOOT_DELAY_MS, Config};
@@ -108,6 +109,23 @@ impl PollLink for Eddy<'_> {
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
+    // The state lives in statics: held by value it would be most of the
+    // stack. `start` writes the first two, once.
+    static mut DEVICE: MaybeUninit<SensorDevice> = MaybeUninit::uninit();
+    static mut LINK: MaybeUninit<Link> = MaybeUninit::uninit();
+    static mut QUEUE: TxQueue = TxQueue::new();
+
+    let (dev, link) = start(DEVICE, LINK);
+    run(dev, link, QUEUE)
+}
+
+/// Bring the chip up and build the state in place. Its own function, so
+/// that its frame is gone when the loop runs.
+#[inline(never)]
+fn start(
+    dev: &'static mut MaybeUninit<SensorDevice>,
+    link: &'static mut MaybeUninit<Link>,
+) -> (&'static mut SensorDevice, &'static mut Link) {
     chip::watchdog_start();
     chip::vectors_to_ram();
     let reset_cause = chip::reset_cause();
@@ -142,7 +160,7 @@ fn main() -> ! {
         watchdog: true,
         bench: false,
     };
-    let mut dev = SensorDevice::new(cfg, id, now());
+    let dev = dev.write(SensorDevice::new(cfg, id, now()));
     if let Err(f) = clock {
         dev.lock_out(Fault {
             source: FaultSource::System,
@@ -152,14 +170,16 @@ fn main() -> ! {
             detail: f.detail(),
         });
     }
-    let mut out = TxQueue::new();
+    let link = new_link(link, &uid, &id);
+    link.start();
+    (dev, link)
+}
+
+/// The loop.
+fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
     let mut hal = Hal {
         counters: LinkStats::default(),
     };
-    #[cfg(link_can)]
-    let mut link = Link::new(can_port(&uid, &id));
-    #[cfg(link_usb)]
-    let mut link = Link::new(device_id);
     let mut bus = i2c::I2c;
     let mut eddy = EddyPoll::new(now());
     let mut reboot_at = None;
@@ -173,24 +193,15 @@ fn main() -> ! {
         if out.free() > 0 {
             hal.counters = link.counters();
             let active = dev.host_active();
-            let ended = link.receive(active, |m, tick| {
-                dev.handle(m, tick, &hal, &mut out);
-            });
+            let ended = link.receive(active, |m, tick| dev.handle(m, tick, &hal, out));
             if ended {
                 dev.host_link_lost();
                 out.clear();
             }
         }
-        eddy.step(
-            &mut bus,
-            &mut Eddy {
-                dev: &mut dev,
-                out: &mut out,
-            },
-            &BUILT_BUS,
-        );
-        dev.poll(now(), &mut out);
-        link.transmit(&mut out);
+        eddy.step(&mut bus, &mut Eddy { dev, out }, &BUILT_BUS);
+        dev.poll(now(), out);
+        link.transmit(out);
         if dev.bootloader_pending() {
             let t = *reboot_at.get_or_insert(now());
             if now().wrapping_sub(t) > u32::from(BOOTLOADER_REBOOT_DELAY_MS) * 1000 * TICKS_PER_US {
@@ -200,29 +211,41 @@ fn main() -> ! {
     }
 }
 
-/// The CAN node, answering discovery with this image's identity.
+/// The CAN node in its place, answering discovery with this image's
+/// identity.
 #[cfg(link_can)]
-fn can_port(uid: &[u8; 12], id: &SensorIdentity) -> kiseki_fw_core::can_port::CanPort {
+#[inline(never)]
+fn new_link(
+    place: &'static mut MaybeUninit<Link>,
+    uid: &[u8; 12],
+    id: &SensorIdentity,
+) -> &'static mut Link {
     // The crystal's and the watchdog oscillator's start-up times against
     // the internal oscillator: what tells two boards with one unique id
     // apart.
     let mut noise = kiseki_fw_support::entropy::Entropy::new();
     noise.add(now());
     noise.add_bytes(uid);
-    let mut port = kiseki_fw_core::can_port::CanPort::new(
-        identity::discovery_key(uid, &id.device_id),
-        noise.finish(),
-    );
-    let identity = Identity {
+    let key = identity::discovery_key(uid, &id.device_id);
+    let link = place.write(Link::new(key, noise.finish()));
+    link.set_identity(&Identity {
         protocol_version: PROTOCOL_VERSION,
         schema_hash: SCHEMA_HASH,
         build_hash: 0x1122_3344_5566_7788,
         device_id: id.device_id,
         firmware: id.firmware,
         image_id: id.image_id,
-    };
-    let mut b = [0; MIN_LINK_MESSAGE];
-    let n = kiseki_fw_core::can_node::identity_reply(&identity, &mut b);
-    port.set_identity(b.get(..n).unwrap_or(&[]));
-    port
+    });
+    link
+}
+
+/// The USB link in its place.
+#[cfg(link_usb)]
+#[inline(never)]
+fn new_link(
+    place: &'static mut MaybeUninit<Link>,
+    _uid: &[u8; 12],
+    id: &SensorIdentity,
+) -> &'static mut Link {
+    place.write(Link::new(id.device_id))
 }

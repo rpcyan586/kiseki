@@ -234,6 +234,7 @@ impl SensorDevice {
     // ------------------------------------------------------------ requests
 
     /// Handle one datagram that arrived at tick `at`.
+    #[inline(never)]
     pub fn handle(&mut self, msg: &[u8], at: Tick, hal: &dyn SensorHal, out: &mut dyn Outbox) {
         let Ok((h, b)) = split(msg) else {
             self.bad = self.bad.saturating_add(1);
@@ -754,6 +755,7 @@ impl SensorDevice {
     /// Everything the clock drives; called every pass of the loop, at least
     /// once a millisecond, after the readings of the pass were given to
     /// [`SensorDevice::sample`].
+    #[inline(never)]
     pub fn poll(&mut self, now: Tick, out: &mut dyn Outbox) {
         for i in 0..MAX_GROUPS {
             self.run_trigger(i, now);

@@ -75,6 +75,13 @@
 # chain (K-97). A disassembly without code, or without the `Reset` and
 # `HardFault` symbols, is refused (exit 2) rather than passed.
 #
+# The STM32F042 (kiseki-fw-f042) keeps its vectors' copy (192 bytes,
+# `.kiseki_vectors`) between the start of the SRAM and the stack, and only
+# 1024 bytes are reserved below its SRAM (0x1FFF_FC00..0x1FFF_FFFF; the
+# option bytes' block is below them: RM0091 Rev 10, Table 2, p. 51). A
+# write into the copy does not fault, so it is no help to the rule above:
+# the budgets are 640 and 320 there, 640 + 320 + 36 = 996 <= 1024.
+#
 # Exempt by construction: the large-frame function of the
 # `stack-overflow-large-test` feature (`status.rs`), whose ~3 KiB frame is
 # the hardware test of this very limit (hwtest 363 step 6). It exists only
@@ -116,6 +123,8 @@ trap 'rm -rf "$tmp"' EXIT
 # (`_stack_end`) is the start of the SRAM, and either the stack is the
 # `.kiseki_stack` section, or (the split layout behind Katapult) the
 # stack's top (`_stack_start`) is the Katapult slot, `.kiseki_bootreq`.
+# On the STM32F042 the stack starts right above `.kiseki_vectors`, which
+# starts the SRAM and is 192 bytes long.
 # Another image with a request slot (an H7 behind Katapult, its stack in
 # the DTCM) is refused.
 sym() {
@@ -126,7 +135,15 @@ stack_start=$(sym _stack_start)
 bootreq=$(awk '/Name: \.kiseki_bootreq / { f = 1; next }
     f && /Name:/ { f = 0 }
     f && $1 == "Address:" { s = tolower($2); sub(/^0x0*/, "", s); print s; exit }' "$tmp/sections")
-if [ "$stack_end" != 20000000 ]; then
+vectors=$(awk '/Name: \.kiseki_vectors / { f = 1; next }
+    f && /Name:/ { f = 0 }
+    f && $1 == "Address:" { s = tolower($2); sub(/^0x0*/, "", s); a = s }
+    f && $1 == "Size:" { print a "+" $2; exit }' "$tmp/sections")
+if [ "$stack_end" = 200000c0 ] && [ "$vectors" = 20000000+192 ]; then
+    layout=vectors
+    FRAME_MAX=640
+    LEAF_MAX=320
+elif [ "$stack_end" != 20000000 ]; then
     layout=
 elif grep 'Name: \.kiseki_stack ' "$tmp/sections" >/dev/null; then
     layout=stack
@@ -136,7 +153,7 @@ else
     layout=
 fi
 if [ -z "$layout" ]; then
-    echo "check-stack-frames: $ELF has neither .kiseki_stack nor a stack below the Katapult slot starting the SRAM (not an image with the stack below the statics)" >&2
+    echo "check-stack-frames: $ELF has neither .kiseki_stack nor a stack below the Katapult slot starting the SRAM, nor a stack above .kiseki_vectors (not an image with the stack below the statics)" >&2
     exit 2
 fi
 "$OBJDUMP" -d -C --no-show-raw-insn "$ELF" >"$tmp/dis"

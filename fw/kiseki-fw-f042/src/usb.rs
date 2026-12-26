@@ -153,8 +153,23 @@ pub struct Link {
 }
 
 impl Link {
-    /// The CAN transceiver off, the USB block on, the pull-up on.
+    /// The link's state; the bus sees nothing before [`Link::start`].
     pub fn new(serial: DeviceId) -> Self {
+        Self {
+            control: Control::new(serial),
+            decoder: Decoder::new(MESSAGE),
+            packet: [0; PACKET],
+            len: 0,
+            pos: 0,
+            tick: 0,
+            frame: TxFrame::new(),
+            sending: false,
+            bad: 0,
+        }
+    }
+
+    /// The CAN transceiver off, the USB block on, the pull-up on.
+    pub fn start(&mut self) {
         crate::chip::output(pac::GPIOA, 1, false);
         // PA11 and PA12 on the package's PA9 and PA10 pins.
         pac::SYSCFG.cfgr1().modify(|w| w.set_pa11_pa12_rmp(true));
@@ -171,17 +186,6 @@ impl Link {
         #[allow(unsafe_code)]
         unsafe {
             cortex_m::peripheral::NVIC::unmask(pac::Interrupt::USB);
-        }
-        Self {
-            control: Control::new(serial),
-            decoder: Decoder::new(MESSAGE),
-            packet: [0; PACKET],
-            len: 0,
-            pos: 0,
-            tick: 0,
-            frame: TxFrame::new(),
-            sending: false,
-            bad: 0,
         }
     }
 
@@ -215,6 +219,7 @@ impl Link {
         set(0, RX_STATE, RX_VALID);
     }
 
+    #[inline(never)]
     fn control_pipe(&mut self) {
         let e = epr(0);
         if e & CTR_TX != 0 {
@@ -244,7 +249,7 @@ impl Link {
 
     /// Start (or restart after a cleared halt) the endpoints in `both`:
     /// first packet DATA0.
-    fn start(&mut self) {
+    fn start_endpoints(&mut self) {
         set(
             DATA,
             TX_STATE | RX_STATE | TX_TOGGLE | RX_TOGGLE,
@@ -287,7 +292,7 @@ impl Link {
             self.len = 0;
         }
         if ev.start {
-            self.start();
+            self.start_endpoints();
         }
         if let Some(e) = ev.clear_halt {
             // Nothing is ever halted: only the data toggle starts again.
@@ -332,6 +337,7 @@ impl Link {
     }
 
     /// Hand the next packet to the hardware.
+    #[inline(never)]
     pub fn transmit(&mut self, q: &mut TxQueue) {
         if epr(DATA) & CTR_TX != 0 {
             clear(DATA, CTR_TX);
