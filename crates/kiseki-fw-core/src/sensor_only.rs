@@ -21,6 +21,7 @@ use crate::eddy_probe::{self, EddyProbeState, PendingEddyProbe};
 use crate::motion::{EddyProbeCheck, MAX_PARAM_TICKS, eddy_probe_check, eddy_probe_past};
 use crate::shared::EddyProbeSnap;
 use crate::*;
+use postcard::ser_flavors::{Flavor, Slice};
 
 /// What the device needs of the board.
 pub trait SensorHal {
@@ -97,10 +98,61 @@ pub struct SensorDevice {
     ms: u32,
 }
 
-type Encode<'a> = &'a dyn Fn(&mut [u8]) -> Option<usize>;
+/// The keys whose [`Liveness`] is `Counts`, one bit each: the table behind
+/// [`host_liveness`] holds every endpoint's path.
+const COUNTS: [u32; 8] = {
+    const fn word(i: u32) -> u32 {
+        let mut bits = 0;
+        let mut b = 0;
+        while b < 32 {
+            let k = WireKey(i.wrapping_mul(32).wrapping_add(b) as u8);
+            if matches!(host_liveness(k), Some(Liveness::Counts)) {
+                bits |= 1 << b;
+            }
+            b = b.wrapping_add(1);
+        }
+        bits
+    }
+    [
+        word(0),
+        word(1),
+        word(2),
+        word(3),
+        word(4),
+        word(5),
+        word(6),
+        word(7),
+    ]
+};
 
-fn body<T: Serialize>(b: &T, out: &mut [u8]) -> Option<usize> {
-    postcard::to_slice(b, out).ok().map(|s| s.len())
+fn counts(k: WireKey) -> bool {
+    let word = COUNTS.get(usize::from(k.0 / 32)).copied().unwrap_or(0);
+    word >> (k.0 % 32) & 1 != 0
+}
+
+type Encoder<'a> = postcard::Serializer<Slice<'a>>;
+
+/// A message body behind one non-generic call.
+trait Body {
+    /// `false`: no room.
+    fn put(&self, e: &mut Encoder<'_>) -> bool;
+}
+
+impl<T: Serialize> Body for T {
+    fn put(&self, e: &mut Encoder<'_>) -> bool {
+        self.serialize(e).is_ok()
+    }
+}
+
+/// How a request ended.
+enum Handled {
+    /// Carried out or refused; `true`: it restarts the host watch if its
+    /// key does that on a write only.
+    Done(bool),
+    /// The key is not one of this device's.
+    Unknown,
+    /// The body does not decode.
+    Malformed,
 }
 
 impl SensorDevice {
@@ -129,10 +181,23 @@ impl SensorDevice {
         }
     }
 
+    /// Who the device is (also for `CanPort::set_identity`).
+    #[inline(never)]
+    pub fn identity(&self) -> Identity {
+        Identity {
+            protocol_version: PROTOCOL_VERSION,
+            schema_hash: SCHEMA_HASH,
+            build_hash: self.cfg.board_hash,
+            device_id: self.id.device_id,
+            firmware: self.id.firmware,
+            image_id: self.id.image_id,
+        }
+    }
+
     // -------------------------------------------------------------- output
 
     #[inline(never)]
-    fn put(&mut self, out: &mut dyn Outbox, hdr: &Header, topic: bool, f: Encode<'_>) -> bool {
+    fn put(&mut self, out: &mut dyn Outbox, hdr: Header, topic: bool, b: &dyn Body) -> bool {
         let g = if topic {
             out.grant_topic()
         } else {
@@ -140,7 +205,13 @@ impl SensorDevice {
         };
         let n = g.ok().and_then(|buf| {
             let h = hdr.write_to_slice(buf)?;
-            Some(h.saturating_add(f(buf.get_mut(h..)?)?))
+            let mut e = Encoder {
+                output: Slice::new(buf.get_mut(h..)?),
+            };
+            if !b.put(&mut e) {
+                return None;
+            }
+            Some(h.saturating_add(e.output.finalize().ok()?.len()))
         });
         match n {
             Some(n) => out.commit(n),
@@ -149,23 +220,14 @@ impl SensorDevice {
         n.is_some()
     }
 
-    fn reply<T: Serialize>(&mut self, out: &mut dyn Outbox, req: &Header, key: WireKey, b: &T) {
-        let seq_no = req.seq_no;
-        self.put(out, &Header { key, seq_no }, false, &|o| body(b, o));
-    }
-
-    fn publish<T: Serialize>(&mut self, out: &mut dyn Outbox, key: WireKey, b: &T) -> bool {
+    #[inline(never)]
+    fn publish(&mut self, out: &mut dyn Outbox, key: WireKey, b: &dyn Body) -> bool {
         let seq_no = VarSeq::Seq1(self.seq);
-        let ok = self.put(out, &Header { key, seq_no }, true, &|o| body(b, o));
+        let ok = self.put(out, Header { key, seq_no }, true, b);
         if ok {
             self.seq = self.seq.wrapping_add(1);
         }
         ok
-    }
-
-    fn wire_error(&mut self, out: &mut dyn Outbox, req: &Header, e: WireError) {
-        self.bad = self.bad.saturating_add(1);
-        self.reply(out, req, ERROR_KEY, &e);
     }
 
     // -------------------------------------------------------------- faults
@@ -204,7 +266,7 @@ impl SensorDevice {
             if !self.publish(out, FaultTopic::TOPIC_ID, &f) {
                 break;
             }
-            self.pending.rotate_left(1);
+            self.pending.copy_within(1.., 0);
             if let Some(last) = self.pending.last_mut() {
                 *last = None;
             }
@@ -243,65 +305,75 @@ impl SensorDevice {
         if self.bootloader {
             return;
         }
+        let writes = match self.request(&h, b, at, hal, out) {
+            Handled::Done(w) => w,
+            e => {
+                self.bad = self.bad.saturating_add(1);
+                let err = if matches!(e, Handled::Unknown) {
+                    WireError::UnknownKey
+                } else {
+                    self.host_seen = true;
+                    WireError::DeserFailed
+                };
+                // A topic has no answer.
+                if h.key != GroupStopTopic::TOPIC_ID && h.key != GroupAliveTopic::TOPIC_ID {
+                    let seq_no = h.seq_no;
+                    let key = ERROR_KEY;
+                    self.put(out, Header { key, seq_no }, false, &err);
+                }
+                return;
+            }
+        };
+        self.host_seen = true;
+        if writes || counts(h.key) {
+            self.silent_ms = 0;
+            self.silent_at = hal.now();
+            self.expired = false;
+        }
+    }
+
+    fn request(
+        &mut self,
+        h: &Header,
+        b: &[u8],
+        at: Tick,
+        hal: &dyn SensorHal,
+        out: &mut dyn Outbox,
+    ) -> Handled {
         let k = h.key;
         let mut writes = false;
-        // `host_liveness` of the key, looked up at compile time: its table
-        // holds every endpoint's path.
-        let live;
         macro_rules! req {
             ($t:ty, |$r:ident| $e:expr) => {
                 match decode::<$t>(b) {
                     Ok($r) => $e,
-                    Err(_) => {
-                        self.host_seen = true;
-                        return self.wire_error(out, &h, WireError::DeserFailed);
-                    }
+                    Err(_) => return Handled::Malformed,
                 }
             };
         }
-        macro_rules! topic {
-            ($t:ty, |$r:ident| $e:expr) => {
-                match decode::<$t>(b) {
-                    Ok($r) => $e,
-                    Err(_) => {
-                        self.host_seen = true;
-                        self.bad = self.bad.saturating_add(1);
-                        return;
-                    }
-                }
-            };
+        // Every answer has the request's key and sequence number.
+        macro_rules! reply {
+            ($ep:ty, $b:expr) => {{
+                const { assert!(<$ep>::RESP_ID.0 == <$ep>::REQ_ID.0) };
+                self.put(out, *h, false, $b);
+            }};
         }
         if k == Identify::REQ_ID {
-            live = const { host_liveness(Identify::REQ_ID) };
-            let id = Identity {
-                protocol_version: PROTOCOL_VERSION,
-                schema_hash: SCHEMA_HASH,
-                build_hash: self.cfg.board_hash,
-                device_id: self.id.device_id,
-                firmware: self.id.firmware,
-                image_id: self.id.image_id,
-            };
-            self.reply(out, &h, Identify::RESP_ID, &id);
+            let id = self.identity();
+            reply!(Identify, &id);
         } else if k == Describe::REQ_ID {
-            live = const { host_liveness(Describe::REQ_ID) };
             let info = self.describe();
-            self.reply(out, &h, Describe::RESP_ID, &info);
+            reply!(Describe, &info);
         } else if k == ChipIdEp::REQ_ID {
-            live = const { host_liveness(ChipIdEp::REQ_ID) };
             let uid_hash = identity::uid_hash(&self.id.uid);
-            self.reply(out, &h, ChipIdEp::RESP_ID, &ChipId { uid_hash });
+            reply!(ChipIdEp, &ChipId { uid_hash });
         } else if k == GetClock::REQ_ID {
-            live = const { host_liveness(GetClock::REQ_ID) };
-            self.reply(out, &h, GetClock::RESP_ID, &ClockSample { tick: at });
+            reply!(GetClock, &ClockSample { tick: at });
         } else if k == HostAliveEp::REQ_ID {
-            live = const { host_liveness(HostAliveEp::REQ_ID) };
-            self.reply(out, &h, HostAliveEp::RESP_ID, &ClockSample { tick: at });
+            reply!(HostAliveEp, &ClockSample { tick: at });
         } else if k == HaltEp::REQ_ID {
-            live = const { host_liveness(HaltEp::REQ_ID) };
             self.slots = [None; MAX_GROUPS];
-            self.reply(out, &h, HaltEp::RESP_ID, &HaltAck { tick: hal.now() });
+            reply!(HaltEp, &HaltAck { tick: hal.now() });
         } else if k == ClearFaultEp::REQ_ID {
-            live = const { host_liveness(ClearFaultEp::REQ_ID) };
             let cleared = if self.locked_out {
                 // Said again, ahead of the answer, for a host that missed it.
                 if let Some(f) = self.fault {
@@ -313,120 +385,100 @@ impl SensorDevice {
             };
             self.flush_faults(out);
             let tick = hal.now();
-            self.reply(
-                out,
-                &h,
-                ClearFaultEp::RESP_ID,
+            reply!(
+                ClearFaultEp,
                 &ClearFaultAck {
                     tick,
                     cleared,
-                    watched: 0,
-                },
+                    watched: 0
+                }
             );
         } else if k == GroupStopTopic::TOPIC_ID {
-            live = const { host_liveness(GroupStopTopic::TOPIC_ID) };
             // No motors: nothing to stop.
-            topic!(GroupRef, |_r| {});
+            req!(GroupRef, |_r| {});
         } else if k == GroupAliveTopic::TOPIC_ID {
-            live = const { host_liveness(GroupAliveTopic::TOPIC_ID) };
-            topic!(GroupRef, |r| {
+            req!(GroupRef, |r| {
                 if !self.slots.iter().flatten().any(|g| g.id == r) {
                     self.alive_unmatched = self.alive_unmatched.saturating_add(1);
                 }
             });
         } else if k == GroupJoinEp::REQ_ID {
-            live = const { host_liveness(GroupJoinEp::REQ_ID) };
             let res: JoinResult = req!(GroupJoin, |_r| Err(if self.fault.is_some() {
                 GroupError::Faulted
             } else {
                 GroupError::NoSuchMotor
             }));
-            self.reply(out, &h, GroupJoinEp::RESP_ID, &res);
+            reply!(GroupJoinEp, &res);
         } else if k == TriggerArmEp::REQ_ID {
-            live = const { host_liveness(TriggerArmEp::REQ_ID) };
             let res = req!(TriggerArm, |r| self.arm(r, hal.now()));
-            self.reply(out, &h, TriggerArmEp::RESP_ID, &res);
+            reply!(TriggerArmEp, &res);
         } else if k == GroupDisarmEp::REQ_ID {
-            live = const { host_liveness(GroupDisarmEp::REQ_ID) };
             let ack = req!(GroupRef, |r| self.disarm(r));
-            self.reply(out, &h, GroupDisarmEp::RESP_ID, &ack);
+            reply!(GroupDisarmEp, &ack);
         } else if k == GroupListEp::REQ_ID {
-            live = const { host_liveness(GroupListEp::REQ_ID) };
             let mut l = GroupList {
                 armings: [None; MAX_WIRE_GROUPS],
             };
             for (dst, g) in l.armings.iter_mut().zip(self.slots.iter()) {
                 *dst = g.map(|g| g.id);
             }
-            self.reply(out, &h, GroupListEp::RESP_ID, &l);
+            reply!(GroupListEp, &l);
         } else if k == InputReadEp::REQ_ID {
-            live = const { host_liveness(InputReadEp::REQ_ID) };
             let none = InputLevels {
                 count: 0,
                 levels: 0,
                 configured: 0,
                 watched: 0,
             };
-            self.reply(out, &h, InputReadEp::RESP_ID, &none);
+            reply!(InputReadEp, &none);
         } else if k == HostTimeoutEp::REQ_ID {
-            live = const { host_liveness(HostTimeoutEp::REQ_ID) };
+            // The one request here that counts only when it writes.
+            const {
+                let l = host_liveness(HostTimeoutEp::REQ_ID);
+                assert!(matches!(l, Some(Liveness::OnWrite)));
+            }
             let res = req!(HostTimeoutReq, |r| {
                 writes = r.is_some();
                 self.set_host_timeout(r)
             });
-            self.reply(out, &h, HostTimeoutEp::RESP_ID, &res);
+            reply!(HostTimeoutEp, &res);
         } else if k == BootloaderEnterEp::REQ_ID {
-            live = const { host_liveness(BootloaderEnterEp::REQ_ID) };
             let res = req!(BootloaderEnter, |r| self.enter_bootloader(r));
-            self.reply(out, &h, BootloaderEnterEp::RESP_ID, &res);
+            reply!(BootloaderEnterEp, &res);
         } else if k == EddyProbeConfigEp::REQ_ID {
-            live = const { host_liveness(EddyProbeConfigEp::REQ_ID) };
             // An accepted job answers when it is done.
-            let r = req!(EddyProbeConfig, |r| self.configure(h, r));
+            let r = req!(EddyProbeConfig, |r| self.configure(*h, r));
             if let Err(e) = r {
                 let res: EddyProbeConfigResult = Err(e);
-                self.reply(out, &h, EddyProbeConfigEp::RESP_ID, &res);
+                reply!(EddyProbeConfigEp, &res);
             }
         } else if k == EddyProbeStreamEp::REQ_ID {
-            live = const { host_liveness(EddyProbeStreamEp::REQ_ID) };
             let res = req!(EddyProbeStream, |r| self.stream(r));
-            self.reply(out, &h, EddyProbeStreamEp::RESP_ID, &res);
+            reply!(EddyProbeStreamEp, &res);
         } else if k == EddyProbeStatsEp::REQ_ID {
-            live = const { host_liveness(EddyProbeStatsEp::REQ_ID) };
             let res: EddyProbeStatsResult = req!(u8, |p| if p == 0 {
                 Ok(self.eddy.eddy_poll.take())
             } else {
                 Err(EddyProbeError::NoSuchEddyProbe)
             });
-            self.reply(out, &h, EddyProbeStatsEp::RESP_ID, &res);
+            reply!(EddyProbeStatsEp, &res);
         } else if k == SystemInfoEp::REQ_ID {
-            live = const { host_liveness(SystemInfoEp::REQ_ID) };
             let info = SystemInfo {
                 bootloader: self.cfg.bootloader,
                 reset_cause: self.cfg.reset_cause,
                 watchdog: self.cfg.watchdog,
                 bench: false,
             };
-            self.reply(out, &h, SystemInfoEp::RESP_ID, &info);
+            reply!(SystemInfoEp, &info);
         } else if k == LinkStatsEp::REQ_ID {
-            live = const { host_liveness(LinkStatsEp::REQ_ID) };
             let mut s = hal.link_counters();
             s.rx_bad = self.bad;
             s.alive_unmatched = self.alive_unmatched;
-            self.reply(out, &h, LinkStatsEp::RESP_ID, &s);
+            reply!(LinkStatsEp, &s);
         } else {
-            return self.wire_error(out, &h, WireError::UnknownKey);
+            return Handled::Unknown;
         }
-        self.host_seen = true;
-        if match live {
-            Some(Liveness::Counts) => true,
-            Some(Liveness::OnWrite) => writes,
-            Some(Liveness::Never) | None => false,
-        } {
-            self.silent_ms = 0;
-            self.silent_at = hal.now();
-            self.expired = false;
-        }
+        Handled::Done(writes)
     }
 
     fn describe(&self) -> DeviceInfo {
@@ -535,7 +587,7 @@ impl SensorDevice {
             key: EddyProbeConfigEp::RESP_ID,
             seq_no: j.seq,
         };
-        self.reply(out, &h, EddyProbeConfigEp::RESP_ID, &r);
+        self.put(out, h, false, &r);
     }
 
     /// The configuration in force (`None`: do not sample).

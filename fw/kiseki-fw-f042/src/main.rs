@@ -170,7 +170,9 @@ fn start(
             detail: f.detail(),
         });
     }
-    let link = new_link(link, &uid, &id);
+    let link = new_link(link, &uid, dev);
+    #[cfg(link_can)]
+    link.set_identity(&dev.identity());
     link.start();
     (dev, link)
 }
@@ -211,41 +213,13 @@ fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
     }
 }
 
-/// The CAN node in its place, answering discovery with this image's
-/// identity.
-#[cfg(link_can)]
+/// The link in its place. Its own function: the state is built on the stack
+/// and copied.
 #[inline(never)]
 fn new_link(
     place: &'static mut MaybeUninit<Link>,
     uid: &[u8; 12],
-    id: &SensorIdentity,
+    dev: &SensorDevice,
 ) -> &'static mut Link {
-    // The crystal's and the watchdog oscillator's start-up times against
-    // the internal oscillator: what tells two boards with one unique id
-    // apart.
-    let mut noise = kiseki_fw_support::entropy::Entropy::new();
-    noise.add(now());
-    noise.add_bytes(uid);
-    let key = identity::discovery_key(uid, &id.device_id);
-    let link = place.write(Link::new(key, noise.finish()));
-    link.set_identity(&Identity {
-        protocol_version: PROTOCOL_VERSION,
-        schema_hash: SCHEMA_HASH,
-        build_hash: 0x1122_3344_5566_7788,
-        device_id: id.device_id,
-        firmware: id.firmware,
-        image_id: id.image_id,
-    });
-    link
-}
-
-/// The USB link in its place.
-#[cfg(link_usb)]
-#[inline(never)]
-fn new_link(
-    place: &'static mut MaybeUninit<Link>,
-    _uid: &[u8; 12],
-    id: &SensorIdentity,
-) -> &'static mut Link {
-    place.write(Link::new(id.device_id))
+    place.write(Link::new(uid, &dev.identity().device_id))
 }

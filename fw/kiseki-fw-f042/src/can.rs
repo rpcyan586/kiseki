@@ -14,8 +14,9 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use kiseki_fw_core::can_node::identity_reply;
 use kiseki_fw_core::can_port::{CanPort, PortRx, Queued, TX_TIMEOUT_US};
 use kiseki_fw_support::can_timing::{BitTiming, nominal_bxcan};
+use kiseki_fw_support::entropy::Entropy;
 use kiseki_link::can::CanFrame;
-use kiseki_proto::{Identity, LinkStats, MIN_LINK_MESSAGE};
+use kiseki_proto::{DeviceId, Identity, LinkStats, MIN_LINK_MESSAGE, identity};
 use pac::can::regs;
 use pac::interrupt;
 use stm32_metapac as pac;
@@ -112,6 +113,17 @@ fn receive() -> Option<(CanFrame, u32)> {
     Some((f, tick))
 }
 
+/// What [`CanPort::new`] takes. The nonce: the crystal's and the watchdog
+/// oscillator's start-up times against the internal oscillator tell two
+/// boards with one unique id apart.
+#[inline(never)]
+fn key_and_nonce(uid: &[u8; 12], id: &DeviceId) -> (u64, u32) {
+    let mut noise = Entropy::new();
+    noise.add(now());
+    noise.add_bytes(uid);
+    (identity::discovery_key(uid, id), noise.finish())
+}
+
 /// The link.
 pub struct Link {
     port: CanPort,
@@ -124,8 +136,8 @@ pub struct Link {
 
 impl Link {
     /// The link's state; nothing is sent or taken before [`Link::start`].
-    /// `key` and `nonce`: [`CanPort::new`].
-    pub fn new(key: u64, nonce: u32) -> Self {
+    pub fn new(uid: &[u8; 12], id: &DeviceId) -> Self {
+        let (key, nonce) = key_and_nonce(uid, id);
         Self {
             port: CanPort::new(key, nonce),
             sending: None,

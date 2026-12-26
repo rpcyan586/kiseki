@@ -19,4 +19,6 @@ fn main() {
     println!("cargo:rustc-link-search={}", env!("CARGO_MANIFEST_DIR"));
     println!("cargo:rustc-link-arg=-Tlink.x");
     println!("cargo:rustc-link-arg=--nmagic");
+    // Identical functions once (the encoders have several).
+    println!("cargo:rustc-link-arg=--icf=all");
 }

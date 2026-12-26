@@ -69,7 +69,7 @@ fn USB() {
 }
 
 fn epr(n: usize) -> u32 {
-    pac::USB.epr(n & 7).read().0 as u32
+    pac::USB.epr(n & 7).read().0
 }
 
 fn epr_write(n: usize, v: u32) {
@@ -154,9 +154,9 @@ pub struct Link {
 
 impl Link {
     /// The link's state; the bus sees nothing before [`Link::start`].
-    pub fn new(serial: DeviceId) -> Self {
+    pub fn new(_uid: &[u8; 12], serial: &DeviceId) -> Self {
         Self {
-            control: Control::new(serial),
+            control: Control::new(*serial),
             decoder: Decoder::new(MESSAGE),
             packet: [0; PACKET],
             len: 0,
