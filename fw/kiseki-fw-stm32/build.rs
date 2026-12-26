@@ -1227,13 +1227,13 @@ fn main() {
         Family::H7 => kiseki_fw_support::step::BurstChip::H7,
         Family::F4 => kiseki_fw_support::step::BurstChip::F4,
     };
-    // Which STEP edges step the motor (`step-edges`; burst only, the config
-    // refuses the others first).
+    // Which STEP edges step the motor (`step-edges`; not precise-ring, the
+    // config refuses it first).
     use kiseki_fw_support::step::StepEdges;
     let edges = StepEdges::parse(opt(OptionKey::StepEdges).as_deref()).unwrap_or_else(|e| fail(e));
     let both_edges = edges == StepEdges::Both;
-    if both_edges && (precise_dma || precise_ring) {
-        fail("step-edges \"both\" is built for step-output \"burst\" only");
+    if both_edges && precise_ring {
+        fail("step-edges \"both\" is built for step-output \"burst\" and \"precise-dma\" only");
     }
     let fault = kiseki_fw_support::tables::fault_levels(&res, both_edges);
     let release = kiseki_fw_support::tables::release_levels(&res);
@@ -1264,13 +1264,14 @@ fn main() {
     // carry within its share of the core with every available motor at
     // the limit, and the whole motion tick within its budget.
     let (max_steps, why) = if precise_dma {
-        // The pulse rule's 25 per 50 us tick, lowered if the fill's cost
-        // model does not fit (user decision 7, 2026-12-11) and to the
-        // reversal rule: 21 when a driven motor has DIR on another port
-        // than STEP, else 24 (user decision 2026-12-12;
+        // The pulse rule's 25 per 50 us tick (50 with both edges), lowered
+        // if the fill's cost model does not fit (user decision 7,
+        // 2026-12-11) and to the reversal rule: 21 when a driven motor has
+        // DIR on another port than STEP, else 24, or with both edges 42 and
+        // 48 (user decision 2026-12-12;
         // kiseki_fw_support::step_ring::h7_dma).
         let cross = kiseki_fw_support::tables::precise_dma_cross_port(&res);
-        let l = kiseki_fw_support::step_ring::h7_dma(driven, cross);
+        let l = kiseki_fw_support::step_ring::h7_dma(driven, cross, edges);
         if l.steps_per_tick == 0 {
             fail(format!(
                 "board {}: precise-dma: a motion tick with {driven} motors at one step per tick does not fit (kiseki_fw_support::step_ring::h7_dma)",
@@ -1417,7 +1418,9 @@ fn main() {
             let cap = if precise_ring {
                 step::RING_STEP_CAP
             } else if precise_dma {
-                step::DMA_STEP_CAP
+                // The pulse rule: more steps have no slots.
+                use kiseki_fw_support::step_ring::{H7_TICK_SLOTS, min_period};
+                step::DMA_STEP_CAP.min(H7_TICK_SLOTS / min_period(edges))
             } else {
                 step::BURST_STEP_CAP
             };

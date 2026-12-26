@@ -2125,8 +2125,8 @@ the sensor. The firmware drives nothing else on those pins.
 **Steps-per-tick limit by hand** (bench images only, every step output,
 the RP2040's burst output too;
 named `burst-limit` before K-697, which is now refused with this name):
-`--set steps-per-tick-limit=N` (1 to the step output's cap: 40 on burst, 25 on
-the others) advertises N steps per motor per tick instead of the build's own, with a build
+`--set steps-per-tick-limit=N` (1 to the step output's cap: 40 on burst, 50 on
+precise-dma with `step-edges "both"`, 25 on the others) advertises N steps per motor per tick instead of the build's own, with a build
 warning; refused without `--features bench-stream`. The image's build hash includes N
 (`kiseki_board::build_options::steps_per_tick_limit_hash`), so a printer config's bring-up refuses it
 (board hash mismatch) and never plans to the hand-set limit. With N = 25,
@@ -2800,7 +2800,9 @@ F1.
   prints it. Feature `gate-stall-test` stalls the motion tick 300 us
   once idle and once in a move (hardware test 375).
 * **Images.** `fw/test-configs/zero-main-precise-dma.kdl` (normal set: with
-  the drivers' SPI bus and the CAN bridge), `full/zero-main-precise-dma-mirror.kdl`
+  the drivers' SPI bus and the CAN bridge), `zero-main-precise-dma-both-edges.kdl`
+  (normal set: the same with a step on both STEP edges and the mirrors),
+  `full/octopus-precise-dma-both-edges.kdl` (with motor groups), `full/zero-main-precise-dma-mirror.kdl`
   (bench, mirrors), `full/octopus-precise-dma.kdl`. Sovol Zero image:
   156 924 bytes of flash (896 KiB window), 38 108 bytes of `.bss`; the
   same image with burst output is 150 064 and 31 520.

@@ -1621,7 +1621,8 @@ fn step_edges_option_and_refusals() {
     );
     let r = r.unwrap_err();
     assert!(
-        r.contains("is built for `step-output \"burst\"` only") && r.contains("p.kdl:4"),
+        r.contains("is built for `step-output \"burst\"` and `\"precise-dma\"` only")
+            && r.contains("p.kdl:4"),
         "{r}"
     );
     let r = derive("edges-idle", "step-edges \"both\"", "").unwrap_err();

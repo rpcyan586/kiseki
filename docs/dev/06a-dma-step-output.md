@@ -195,7 +195,7 @@ tick calls `DmaOut` in this order:
    | earliest write | 2 slots (`AHEAD`) after the DMA's slot when the word is stored |
    | horizon | `now + 512 − 200 − 2` slots (`Renderer::horizon`); a step beyond it is not placed and counts as lost |
    | STEP high | exactly 1 slot: set in slot `s`, reset in `s + 1` |
-   | least period of one motor's steps | 2 slots (`MIN_PERIOD`) |
+   | least period of one motor's steps | 2 slots (`min_period`) |
    | DIR change | written before the motor's next step when the direction changes, at least 2 slots after its last STEP set; the next STEP set at least 1 slot after the DIR change |
    | DIR on another port than STEP | the hold and the setup each 3 slots (`SKEW`) longer |
 
@@ -211,6 +211,54 @@ tick calls `DmaOut` in this order:
    this tick latch `StepRingOverflow`.
 
 4. **`retrigger`**, the last thing in the tick: TIM8's counter back to 0.
+
+## A step on both STEP edges
+
+In an image built with `step-edges "both"` every edge of STEP is a step
+([motion.md](../motion.md) "A step on both STEP edges" explains the option
+and how the drivers are set to match). A step is then one word in one slot,
+`step_on` or `step_off`, whichever changes the pin:
+
+| rule | rising edge | both edges |
+|---|---|---|
+| words per step | a set word and a reset word | one word |
+| least period of one motor's steps | 2 slots | 1 slot |
+| DIR change after the last step | at least 2 slots | at least 1 slot |
+| next step after a DIR change | at least 1 slot | at least 1 slot |
+| both, DIR on another port than STEP | `SKEW` slots longer | `SKEW` slots longer |
+
+The rings are written up to a few ticks ahead of the pins, so the pin's
+present level does not tell which word comes next. The renderer keeps the
+level each STEP pin will have once everything placed has played, one bit
+per motor (`Renderer::up`), and turns it over with every step it places. A
+step that a rule moves later still takes its turn, and a step beyond the
+horizon is not placed and does not count.
+
+A stop that drops placed steps makes that plan wrong. Every such stop ends
+the playback, and the only way back is `DmaOut::arm`. It is therefore the
+one place that sets the levels: with the old streams stopped and the rings
+zeroed, `step_levels` reads each port's output register and `rebase` hands
+the renderer what the pins hold. No level is carried from before a stop.
+
+No stop writes STEP, because an edge would be a step. `STEP_OFF` is zero in
+such an image, `halt` is `stop` alone, and the safe levels leave STEP out
+(`board::FAULT_LEVELS`). ENABLE is released as in every image.
+
+The members of a joined motor group may stand at different levels, for they
+moved apart before the join. `render_group` places one schedule and builds
+its words from each member's own level, so one word can raise one member's
+STEP and lower another's.
+
+Steps are placed as exactly as with one step per pulse: each in the slot
+that holds its ideal instant, so up to 1 µs early and never late unless a
+rule moves it. At more than 25 steps per tick the ideal interval is less
+than two slots, and the gaps alternate between one and two. The error in
+time is the same as at lower speeds, but it is a larger part of the
+interval.
+
+The mode is a type parameter of the renderer (`step_ring::Edges`). The
+firmware fixes it at compile time, so neither mode's image holds the
+other's code. The simulator chooses it when it starts.
 
 ## Motor groups
 
@@ -283,6 +331,7 @@ out of step) and every arm goes through `halt`:
    0, at most 1000 reads, so the transfer in progress has finished and
    NDTR is final (RM0433 Rev 9 p. 654).
 2. `halt` waits until one slot has passed.
+   With a step on both edges `halt` ends here.
 3. It writes each ring's `STEP_OFF` word (every STEP pin on that port
    inactive) to the port's BSRR by CPU. A stop between a step's set word
    and its reset word would otherwise leave STEP active, and the first
@@ -304,8 +353,8 @@ What happens to those steps depends on the stop:
   does not touch the playback. The placed steps play out.
 
 The safe-level paths (panic, hard fault, an overrun guard trip, a
-refused tick, bootloader entry) call `stop` alone and then drive STEP low
-at once, without the one-slot wait. A pulse they cut short does not
+refused tick, bootloader entry) call `stop` alone and then, in a
+rising-edge image, drive STEP low at once, without the one-slot wait. A pulse they cut short does not
 matter: the board is then faulted and must be homed again.
 
 **One writer of DIR.** The burst path, which writes DIR by CPU, is not
@@ -318,25 +367,43 @@ Three rules bound the steps a motor may take in one tick. The build
 takes the lowest:
 
 * **The pulse rule.** 50 slots per tick and a least period of 2 slots
-  give 25 steps per tick per motor, 500 000 steps per second.
+  give 25 steps per tick per motor, 500 000 steps per second. With a step
+  on both edges the least period is 1 slot, which gives 50.
 * **The reversal rule** (`step_ring::reversal_limit`). A tick at the
   limit must also hold one reversal, which costs the DIR hold and setup.
   That gives 21 when any driven motor has its DIR on another port than
   its STEP, and 24 otherwise. The Sovol Zero, the Octopus H723 with every
   motor and the Manta M8P V2.0 all have such a motor, so their limit is
-  21.
+  21. With a step on both edges the rule gives 42 and 48. It keeps one of
+  the 50 slots free there, because a stream that reverses every tick and
+  fills all of them would never catch up after a late tick. On rising edges
+  a slot is left over anyway.
 * **The CPU cost** (`step_ring::H7_DMA_COST`): 45 cycles per step, 500
   per sample, 300 per moving motor and 1000 for the rest of the tick,
   fitted to measurements on the Sovol Zero's H750. Under the rule that
   the tick stays within 3/4 of its period, the model allows 25 for one to
   seven motors and 21 for eight. The eight-motor figure is an
-  extrapolation beyond what was measured.
+  extrapolation beyond what was measured. The same 45 cycles are charged
+  with a step on both edges, where the loop is shorter: 28 instructions
+  per step against 38, and half the ring accesses. The model then allows 50
+  for one to four motors and 44, 34, 26 and 21 for five to eight.
+
+| driven motors | rising: DIR on another port / same port | both edges: DIR on another port / same port |
+|---|---|---|
+| 1 to 4 | 21 / 24 | 42 / 48 |
+| 5 | 21 / 24 | 42 / 44 |
+| 6 | 21 / 24 | 34 / 34 |
+| 7 | 21 / 24 | 26 / 26 |
+| 8 | 21 / 21 | 21 / 21 |
+
+The limits with both edges are estimates: that mode has not run on
+hardware.
 
 `step_ring::h7_dma` computes the result. The build advertises it as
 `board::MAX_STEPS_PER_TICK`, and a const assert in `precise_dma.rs`
-checks it. Bench images may set any limit up to 25 with
+checks it. Bench images may set any limit up to the pulse rule's with
 `steps-per-tick-limit`; above the reversal rule, a stream that reverses
-every tick then ends in `StepRingOverflow`.
+every tick can then end in `StepRingOverflow`.
 
 ## Tests
 

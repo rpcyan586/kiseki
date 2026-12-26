@@ -176,8 +176,8 @@ pub fn firmware_step_limit(
                 .iter()
                 .any(|s| port(s.step.pin.as_str()) != port(s.dir.pin.as_str()));
             let n = (driven.len() as u32).max(1);
-            return u8::try_from(kiseki_fw_support::step_ring::h7_dma(n, cross).steps_per_tick)
-                .ok();
+            let l = kiseki_fw_support::step_ring::h7_dma(n, cross, edges);
+            return u8::try_from(l.steps_per_tick).ok();
         }
     }
     let mut ports: Vec<char> = Vec::new();
@@ -337,7 +337,7 @@ pub fn firmware_grouping_limits(
             return None;
         }
         return Some(kiseki_fw_support::dma_group::dma_grouping_limits(
-            &step_ring, driven, &groups, cross,
+            &step_ring, driven, &groups, cross, edges,
         ));
     }
     let SimStepOutput::PreciseRing(_) = output else {
@@ -979,8 +979,8 @@ pub struct SimConfig {
     pub resources: SimResources,
     /// Step limit per motor per motion tick (reported and enforced).
     pub max_steps_per_tick: u8,
-    /// Burst only: the image was built with `step-edges "both"` (reported as
-    /// `Capabilities::step_both_edges`). The simulated drivers step by their
+    /// Burst and precise-dma only: the image was built with `step-edges
+    /// "both"` (reported as `Capabilities::step_both_edges`). The simulated drivers step by their
     /// own CHOPCONF.dedge whatever this is ([`SimOutputs::steps`]).
     pub step_edges: StepEdges,
     /// Segment queue depth per motor the device has and advertises:
@@ -1592,13 +1592,18 @@ pub struct SimHal {
 }
 
 impl SimHal {
-    /// The microsteps `motor`'s driver makes of `steps` burst steps: every
-    /// STEP edge with CHOPCONF.dedge set, else the rising ones.
-    fn driver_steps(&mut self, motor: usize, steps: i32) -> i64 {
-        let dedge = self.driver(motor as u8).is_some_and(|d| {
+    /// `motor`'s driver steps on every STEP edge (its CHOPCONF.dedge).
+    fn dedge(&self, motor: usize) -> bool {
+        self.driver(motor as u8).is_some_and(|d| {
             let tmc = self.tmc.lock();
             tmc.is_ok_and(|t| t.dedge(motor, d.kind))
-        });
+        })
+    }
+
+    /// The microsteps `motor`'s driver makes of `steps` steps the image
+    /// put on the pins: every STEP edge with `dedge`
+    /// ([`SimHal::dedge`]), else the rising ones.
+    fn driver_steps(&mut self, motor: usize, steps: i32, dedge: bool) -> i64 {
         let n = i64::from(steps.unsigned_abs());
         let (rising, edges) = if self.both_edges {
             let Some(high) = self.step_high.get_mut(motor) else {
@@ -1631,7 +1636,10 @@ impl SimHal {
     /// unavailable slot gets nothing (the firmware's `emit_pending` clears
     /// it).
     fn play_burst(&mut self, p: &[i32; MAX_SIM_MOTORS]) {
-        let p: [i64; MAX_SIM_MOTORS] = core::array::from_fn(|m| self.driver_steps(m, p[m]));
+        let p: [i64; MAX_SIM_MOTORS] = core::array::from_fn(|m| {
+            let dedge = self.dedge(m);
+            self.driver_steps(m, p[m], dedge)
+        });
         if let Ok(mut o) = self.outputs.lock() {
             for (m, &c) in p.iter().enumerate() {
                 if c == 0 || (m < 8 && self.resources.unavailable_motors & (1 << m) != 0) {
@@ -1675,14 +1683,21 @@ impl SimHal {
     fn dma_record(&mut self, played: Vec<(Tick, u8, i8)>) {
         let Some(d) = self.dma.as_ref() else { return };
         let stats = d.stats();
-        for &(_, motor, dir) in &played {
-            self.at_driver(usize::from(motor), i64::from(dir));
+        let mut taken = [0i64; MAX_SIM_MOTORS];
+        if !played.is_empty() {
+            let dedge: [bool; MAX_SIM_MOTORS] = core::array::from_fn(|m| self.dedge(m));
+            for &(_, motor, dir) in &played {
+                let m = usize::from(motor);
+                let n = self.driver_steps(m, i32::from(dir), dedge[m]);
+                taken[m] += n;
+                if n != 0 {
+                    self.at_driver(m, n);
+                }
+            }
         }
         if let Ok(mut o) = self.outputs.lock() {
-            for &(_, motor, dir) in &played {
-                if let Some(s) = o.steps.get_mut(usize::from(motor)) {
-                    *s += i64::from(dir);
-                }
+            for (s, n) in o.steps.iter_mut().zip(taken) {
+                *s += n;
             }
             o.timed_log.extend(played);
             o.dma_stats = Some(stats);
@@ -2153,7 +2168,8 @@ impl StepOutput for SimHal {
         } else {
             0
         };
-        let taken = self.driver_steps(usize::from(motor), steps);
+        let dedge = self.dedge(usize::from(motor));
+        let taken = self.driver_steps(usize::from(motor), steps, dedge);
         if let Ok(mut o) = self.outputs.lock() {
             if let Some(s) = o.steps.get_mut(usize::from(motor)) {
                 *s += taken;
@@ -2885,6 +2901,7 @@ fn new_dma(spec: SimDmaSpec, cfg: &SimConfig, hooks: &Hooks) -> precise_dma::Dma
         &cfg.resources.step_pins,
         cfg.resources.motors.len(),
         cfg.motion_tick_ticks,
+        cfg.step_edges,
         hooks.clock.now(),
     ) {
         Some(d) => d,

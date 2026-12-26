@@ -179,6 +179,7 @@ evaluator's count. The motor then raises the fault `Late`.
 | `precise-ring` | Sovol SV08 main board (STM32F103VE, six motors, four STEP ports; estimate) | 5 kHz | 2 | 10 000 |
 | `precise-dma` | Sovol Zero main board | 20 kHz | 21 | 420 000 |
 | `precise-dma` | a board with every motor's DIR on its STEP's port | 20 kHz | 24 | 480 000 |
+| `precise-dma`, `step-edges "both"` | Sovol Zero main board | 20 kHz | 42 (estimate) | 840 000 |
 
 A `burst` limit above 25 is an estimate: the bench sweeps behind the models
 went to 25 steps per tick, and the models extend their lines above it.
@@ -186,7 +187,8 @@ went to 25 steps per tick, and the models extend their lines above it.
 No limit passes the cap of its step output, one constant each in
 `kiseki_fw_support::step`: `BURST_STEP_CAP` (40) and `PIO_STEP_CAP` (25),
 the limit itself where the model has room above it. The `precise-dma` and
-`precise-ring` limits come from their own rules; `DMA_STEP_CAP` and
+`precise-ring` limits come from their own rules; `DMA_STEP_CAP` (50, and
+at most one step per two slots on rising edges) and
 `RING_STEP_CAP` (25) only bound a bench image's `steps-per-tick-limit`.
 
 The models and their limits:
@@ -292,7 +294,8 @@ groups on burst", "Motor groups on precise-ring"), in
 On the STM32H7, `precise-dma` writes each step into per-port rings of
 BSRR words, which timer-paced DMA plays at one word per microsecond
 behind a hardware dead-man gate. Nothing runs in an interrupt at step
-time. [Chapter 6a](06a-dma-step-output.md) explains it.
+time. With `step-edges "both"` a step is one word instead of two.
+[Chapter 6a](06a-dma-step-output.md) explains it.
 
 ### Stops in `precise-ring`
 

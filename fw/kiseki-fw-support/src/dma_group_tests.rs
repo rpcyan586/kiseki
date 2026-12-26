@@ -7,6 +7,7 @@
 //! refusals and the limit tables.
 
 use super::*;
+use crate::step::StepEdges::{self, Both, Rising};
 use crate::step_interval::{Chord, Filler};
 use crate::step_ring::{
     Decoder, EMPTY_RING, H7_SLOT_TICKS, H7_TICK_SLOTS, RING, h7_dma, step_off_words,
@@ -54,8 +55,8 @@ fn words<const P: usize>(rings: &[Ring; P], s: u32) -> [Option<u32>; P] {
     core::array::from_fn(|k| Some(rings[k][(s as usize) % RING].load(Ordering::Relaxed)))
 }
 
-fn limits(pins: &[MotorPins; 8], groups: &[u8; 4]) -> [u8; GROUPINGS] {
-    dma_grouping_limits(&step_rings(pins), 0xFF, groups, true)
+fn limits(pins: &[MotorPins; 8], groups: &[u8; 4], edges: StepEdges) -> [u8; GROUPINGS] {
+    dma_grouping_limits(&step_rings(pins), 0xFF, groups, true, edges)
 }
 
 /// A random segment for a motor.
@@ -84,18 +85,33 @@ fn segment(s: &mut u64) -> (Evaluator, u32) {
 /// lock-outs: every step on the pins in the slot rules (no violation,
 /// whatever the switches), a joined member's every step in the slot of
 /// the leader's step with the leader's direction (opposite when
-/// inverted), and the unplayed count per motor exact at every stop.
-fn joined_property(seed: u64) {
+/// inverted), and the unplayed count per motor exact at every stop. With
+/// both edges the motors start at random STEP levels, so members of a
+/// group stand at different ones (`apart` counts the joins of such).
+fn joined_property(seed: u64, edges: StepEdges) {
     let pins = octopus_pins();
     let mut s = seed;
     let t_s = rng(&mut s) as u32;
-    let mut g: DmaGroups<8, 5> = DmaGroups::new(pins, GROUPS, limits(&pins, &GROUPS));
-    let mut r: Renderer<8, 5, ST> = Renderer::new(pins, TS).unwrap();
+    let mut g: DmaGroups<8, 5> = DmaGroups::new(pins, GROUPS, limits(&pins, &GROUPS, edges));
+    let mut r: Renderer<8, 5, ST, StepEdges> = Renderer::with_edges(pins, TS, edges).unwrap();
     let ring = rings::<5>();
-    r.arm(&ring, t_s);
-    let mut dec: Decoder<8, 5> = Decoder::new(pins);
+    let mut dec: Decoder<8, 5> = Decoder::with_edges(pins, edges);
+    let mut apart = 0u32;
+    if edges == Both {
+        let up = rng(&mut s) as u8;
+        let mut w = [0u32; 5];
+        for (m, p) in pins.iter().enumerate() {
+            if up & (1 << m) != 0 {
+                w[usize::from(p.step_ring)] |= p.step_on;
+            }
+        }
+        dec.write(&w);
+        assert_eq!(dec.levels(), up);
+    }
+    r.arm(&ring, t_s, dec.levels());
     let mut filler: Filler<8> = Filler::new(T).unwrap();
     let mut played = 0u32;
+    let mut slot0 = 0u32;
     let mut placed = [0i64; 8];
     let mut net = [0i64; 8];
     let mut ev: Vec<Evaluator> = (0..8).map(|_| Evaluator::new(0)).collect();
@@ -116,7 +132,7 @@ fn joined_property(seed: u64) {
         while (end.wrapping_sub(played) as i32) > 0 {
             let sl = played;
             let mut at = [0i8; 8];
-            dec.play(sl, &words(&ring, sl), |m, d| at[m] = d);
+            dec.play(slot0.wrapping_add(sl), &words(&ring, sl), |m, d| at[m] = d);
             for m in 0..8 {
                 net[m] += i64::from(at[m]);
             }
@@ -169,11 +185,14 @@ fn joined_property(seed: u64) {
                 );
             }
             r.drop_all(&ring, &pos);
-            dec.write(&step_off_words(&pins));
+            if edges == Rising {
+                dec.write(&step_off_words(&pins));
+            }
             let rearm = t.wrapping_add(T);
-            r.arm(&ring, rearm);
+            r.arm(&ring, rearm, dec.levels());
+            // Before the new slot line's slot 0.
+            slot0 = slot0.wrapping_add(played).wrapping_add(10);
             played = 0;
-            dec = Decoder::new(pins);
             placed = [0; 8];
             net = [0; 8];
             now = rearm;
@@ -199,6 +218,8 @@ fn joined_property(seed: u64) {
                     Some((rng(&mut s) as u8) & followers)
                 };
                 assert!(g.switch(gi, join).is_ok(), "seed {seed}");
+                let up = dec.levels() & mask;
+                apart += u32::from(join.is_some() && up != 0 && up != mask);
                 switches += 1;
                 // What was placed before the switch plays out within the
                 // lead and the tick: members and leader may differ there.
@@ -250,6 +271,7 @@ fn joined_property(seed: u64) {
         "seed {seed}: {stops} stops, {switches} switches"
     );
     assert!(joined_steps > 0, "seed {seed}");
+    assert!(edges == Rising || apart > 0, "seed {seed}");
     assert_eq!(dec.violations, 0, "seed {seed}");
     assert_eq!(r.stats.lost, 0, "seed {seed}");
 }
@@ -257,7 +279,8 @@ fn joined_property(seed: u64) {
 #[test]
 fn members_step_with_the_leader_on_every_pin() {
     for seed in 1..=24u64 {
-        joined_property(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        joined_property(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, Rising);
+        joined_property(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, Both);
     }
 }
 
@@ -272,8 +295,8 @@ fn group_of_one_equals_the_plain_render() {
         let (ra, rb) = (rings::<5>(), rings::<5>());
         let mut a: Renderer<8, 5, ST> = Renderer::new(pins, TS).unwrap();
         let mut b = a;
-        a.arm(&ra, t_s);
-        b.arm(&rb, t_s);
+        a.arm(&ra, t_s, 0);
+        b.arm(&rb, t_s, 0);
         let mut filler: Filler<8> = Filler::new(T).unwrap();
         let mut ev = Evaluator::new(0);
         let mut now = t_s;
@@ -316,7 +339,7 @@ fn group_of_one_equals_the_plain_render() {
 #[test]
 fn switch_refusals_and_repeats() {
     let pins = octopus_pins();
-    let l = limits(&pins, &GROUPS);
+    let l = limits(&pins, &GROUPS, Rising);
     let mut g: DmaGroups<8, 5> = DmaGroups::new(pins, GROUPS, l);
     assert_eq!(g.switch(2, Some(0)), Err(MotorGroupError::NoSuchGroup));
     assert_eq!(g.switch(9, None), Err(MotorGroupError::NoSuchGroup));
@@ -347,11 +370,11 @@ fn switch_refusals_and_repeats() {
 #[test]
 fn follower_sample_is_lost() {
     let pins = octopus_pins();
-    let mut g: DmaGroups<8, 5> = DmaGroups::new(pins, GROUPS, limits(&pins, &GROUPS));
+    let mut g: DmaGroups<8, 5> = DmaGroups::new(pins, GROUPS, limits(&pins, &GROUPS, Rising));
     g.switch(0, Some(0)).unwrap();
     let ring = rings::<5>();
     let mut r: Renderer<8, 5, ST> = Renderer::new(pins, TS).unwrap();
-    r.arm(&ring, 0);
+    r.arm(&ring, 0, 0);
     let mut filler: Filler<8> = Filler::new(T).unwrap();
     let e = filler
         .entry(2, 3, Chord::from_q55(0, 3 * Q55), 2 * T)
@@ -367,10 +390,14 @@ fn follower_sample_is_lost() {
 #[test]
 fn limit_tables_pinned() {
     let pins = octopus_pins();
-    let l = limits(&pins, &GROUPS);
+    let l = limits(&pins, &GROUPS, Rising);
     // Split: the plain image's limit (eight motors, DIR across ports).
-    assert_eq!(u32::from(l[0]), h7_dma(8, true).steps_per_tick);
+    assert_eq!(u32::from(l[0]), h7_dma(8, true, Rising).steps_per_tick);
     assert_eq!(l, [21; 16]);
+    // Both edges: the cost model binds while split, each join raises it.
+    let l = limits(&pins, &GROUPS, Both);
+    assert_eq!(u32::from(l[0]), h7_dma(8, true, Both).steps_per_tick);
+    assert_eq!(l[..4], [21, 28, 23, 31]);
     // A model below the reversal rule: every grouping from the fill's
     // model, a join never lower.
     let mut s = 99u64;
@@ -385,12 +412,17 @@ fn limit_tables_pinned() {
             }
         }
         let rings = core::array::from_fn(|_| (rng(&mut s) % 5) as u8);
+        let edges = if rng(&mut s).is_multiple_of(2) {
+            Both
+        } else {
+            Rising
+        };
         for j in 0..16u8 {
-            let a = dma_grouping_limit(&rings, 0xFF, &groups, j, true);
+            let a = dma_grouping_limit(&rings, 0xFF, &groups, j, true, edges);
             assert!(a >= 1);
             for b in 0..4 {
                 if j & (1 << b) == 0 {
-                    let c = dma_grouping_limit(&rings, 0xFF, &groups, j | (1 << b), true);
+                    let c = dma_grouping_limit(&rings, 0xFF, &groups, j | (1 << b), true, edges);
                     assert!(c >= a, "{groups:?} {j:#b} + {b}: {c} < {a}");
                 }
             }
@@ -398,8 +430,8 @@ fn limit_tables_pinned() {
     }
     // The fill's model at its edge: 30 placements with 8 schedules does
     // not fit 21, the joined grouping with fewer schedules does.
-    assert!(h7_dma_grouped(8, 30, 0, true) < 21);
-    assert_eq!(h7_dma_grouped(4, 8, 2, true), 21);
+    assert!(h7_dma_grouped(8, 30, 0, true, Rising) < 21);
+    assert_eq!(h7_dma_grouped(4, 8, 2, true, Rising), 21);
 }
 
 /// A joined group with one member's DIR on another ring than its STEP
@@ -417,13 +449,19 @@ fn group_ring_behind_by_the_skew_keeps_dir_and_step_in_order() {
         MotorPins::new(2, 3, false, 2, 2, false),
     ];
     let g = GroupPins::<3>::new(&pins, 0b11, 0b10).unwrap();
-    for lag_ring in 0..3usize {
+    for (lag_ring, edges) in (0..6usize).map(|i| (i % 3, if i < 3 { Rising } else { Both })) {
         for lag in 0..=SKEW {
             let rg = rings::<3>();
-            let mut r: Renderer<2, 3, ST> = Renderer::new(pins, TS).unwrap();
-            r.arm(&rg, 0);
+            let mut r: Renderer<2, 3, ST, StepEdges> =
+                Renderer::with_edges(pins, TS, edges).unwrap();
+            // The members at different levels.
+            let up = if edges == Both { 0b10 } else { 0 };
+            r.arm(&rg, 0, up);
             let mut filler: Filler<2> = Filler::new(T).unwrap();
-            let mut dec = Decoder::<2, 3>::new(pins);
+            let mut dec = Decoder::<2, 3>::with_edges(pins, edges);
+            if edges == Both {
+                dec.write(&[0, 0, pins[1].step_on]);
+            }
             let mut log = Vec::new();
             let mut cmd: Vec<i8> = Vec::new();
             let mut played = 0u32;

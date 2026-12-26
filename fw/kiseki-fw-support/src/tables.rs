@@ -7056,7 +7056,8 @@ mod tests {
     /// STEP's port.
     #[test]
     fn precise_dma_limit_per_board() {
-        let limit = |board: &str, park: &[&str]| {
+        use crate::step::StepEdges;
+        let on = |board: &str, park: &[&str], edges: StepEdges| {
             let b = board_file(board);
             let d = b.resolve(&DeviceChoices::default()).unwrap();
             let mut r = resources(&d, &[], None).unwrap();
@@ -7065,9 +7066,11 @@ mod tests {
             let cross = precise_dma_cross_port(&r);
             (
                 cross,
-                crate::step_ring::h7_dma(driven, cross).steps_per_tick,
+                crate::step_ring::h7_dma(driven, cross, edges).steps_per_tick,
             )
         };
+        let both = |board: &str, park: &[&str]| on(board, park, StepEdges::Both);
+        let limit = |board: &str, park: &[&str]| on(board, park, StepEdges::Rising);
         // The Sovol Zero main: X STEP PE1, DIR PD7.
         assert_eq!(limit("sovol-zero-main", &[]), (true, 21));
         // Without X: Y and Z have DIR on their STEP's port.
@@ -7075,6 +7078,11 @@ mod tests {
         // Manta M8P V2.0: M6 (STEP PG9, DIR PD7) is cross-port.
         assert_eq!(limit("btt-manta-m8p-v2.0", &[]), (true, 21));
         assert_eq!(limit("btt-manta-m8p-v2.0", &["M6"]), (false, 24));
+        // Both edges: the reversal rule for the Zero, the cost model for
+        // boards that drive six motors or more.
+        assert_eq!(both("sovol-zero-main", &[]), (true, 42));
+        assert_eq!(both("sovol-zero-main", &["X"]), (false, 48));
+        assert_eq!(both("btt-octopus-v1.1-h723", &[]), (true, 21));
         // Octopus V1.1 H723: MOTOR2, 3, 5 and 7 are cross-port.
         assert_eq!(limit("btt-octopus-v1.1-h723", &[]), (true, 21));
         assert_eq!(

@@ -229,14 +229,17 @@ expect_refusal 'used on board sovol-zero-main by input `TWINE_DET`' \
     --config-node 'stepper-mirror { stepper "X" step="main:TWINE_DET"; }'
 expect_out 'step-mirror "PD6,PB8/PB9,PB5"' "$KS_FW" plan --test-config fw/test-configs/skr-mirror.kdl
 
-# A step on both STEP edges (`step-edges "both"`): burst only, and every
-# driven motor on a driver register bus (the Octopus has empty sockets).
+# A step on both STEP edges (`step-edges "both"`): burst and precise-dma
+# only, and every driven motor on a driver register bus (the Octopus has empty sockets).
 expect_out 'step-edges "both"' \
     "$KS_FW" plan --test-config fw/test-configs/sv08-main-both-edges.kdl
-for c in skr-both-edges skr-pico-both-edges octopus-f446-both-edges zero-main-both-edges; do
+expect_out 'step-edges "both"' \
+    "$KS_FW" plan --test-config fw/test-configs/zero-main-precise-dma-both-edges.kdl
+for c in skr-both-edges skr-pico-both-edges octopus-f446-both-edges zero-main-both-edges \
+    octopus-precise-dma-both-edges; do
     expect_out 'step-edges "both"' "$KS_FW" plan --test-config "fw/test-configs/full/$c.kdl"
 done
-expect_refusal 'is built for `step-output "burst"` only' \
+expect_refusal 'is built for `step-output "burst"` and `"precise-dma"` only' \
     "$KS_FW" plan --board btt-skr-mini-e3-v3.0 \
     --config-node 'firmware { step-edges "both"; step-output "precise-ring"; }'
 expect_refusal 'has no TMC2209 or TMC5160 on a register bus' \

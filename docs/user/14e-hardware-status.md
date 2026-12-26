@@ -70,7 +70,7 @@ file yet.
 | `SET_TMC_FIELD` (driver bridges off while steps run) | tested |
 | Driver registers read or written by a program (`driver.reg.read`, `driver.reg.write`) | not tested |
 | `burst` step output | tested |
-| `burst` with a step on both edges (`step-edges "both"`) | not tested: it has not run on hardware |
+| `burst` and `precise-dma` with a step on both edges (`step-edges "both"`) | not tested: it has not run on hardware |
 | `precise-dma` step output | tested |
 | `precise-ring` step output | experimental |
 | motor groups (multiple motors with one step schedule) | tested |

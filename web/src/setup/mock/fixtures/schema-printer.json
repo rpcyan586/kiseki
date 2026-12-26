@@ -560,7 +560,7 @@
             "rising",
             "both"
           ],
-          "help": "Which STEP edges step the motor: \"both\" halves the time per step (step-output \"burst\" only; every driven motor needs a TMC2209 or TMC5160 on a register bus)",
+          "help": "Which STEP edges step the motor: \"both\" halves the time per step (step-output \"burst\" and \"precise-dma\" only; every driven motor needs a TMC2209 or TMC5160 on a register bus)",
           "many": false,
           "name": "step-edges",
           "repeat": "single",

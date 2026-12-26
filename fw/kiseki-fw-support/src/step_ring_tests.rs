@@ -15,10 +15,12 @@
 )]
 
 use super::*;
+use crate::step::StepEdges::{Both, Rising};
 use crate::step_interval::{Chord, Filler};
 extern crate std;
 use kiseki_motion_eval::{Evaluator, ONE as Q55, Prepared};
 use std::boxed::Box;
+use std::format;
 use std::vec::Vec;
 
 /// H7: 8 device ticks per slot, 50 slots per motion tick.
@@ -63,9 +65,9 @@ fn rings<const P: usize>() -> Box<[Ring; P]> {
 }
 
 /// Renderer, rings and the playing DMA, on a device tick line from `t_s`.
-struct Bench<const M: usize, const P: usize> {
+struct Bench<const M: usize, const P: usize, E = FixedEdges<false>> {
     rings: Box<[Ring; P]>,
-    r: Renderer<M, P, ST>,
+    r: Renderer<M, P, ST, E>,
     dec: Decoder<M, P>,
     filler: Filler<M>,
     t_s: u32,
@@ -82,13 +84,38 @@ struct Bench<const M: usize, const P: usize> {
 
 impl<const M: usize, const P: usize> Bench<M, P> {
     fn new(pins: [MotorPins; M], t_s: u32) -> Self {
+        Self::with(pins, t_s, FixedEdges, 0)
+    }
+}
+
+/// The pins with the STEPs of the motors of `up` active.
+fn decoder<const M: usize, const P: usize>(
+    pins: [MotorPins; M],
+    edges: StepEdges,
+    up: u8,
+) -> Decoder<M, P> {
+    let mut dec = Decoder::with_edges(pins, edges);
+    let mut w = [0u32; P];
+    for (m, p) in pins.iter().enumerate() {
+        if up & (1 << m) != 0 {
+            w[usize::from(p.step_ring)] |= p.step_on;
+        }
+    }
+    dec.write(&w);
+    assert_eq!(dec.levels(), up);
+    dec
+}
+
+impl<const M: usize, const P: usize, E: Edges> Bench<M, P, E> {
+    /// Playback armed with the STEPs of the motors of `up` active.
+    fn with(pins: [MotorPins; M], t_s: u32, edges: E, up: u8) -> Self {
         let rings = rings::<P>();
-        let mut r = Renderer::new(pins, TS).unwrap();
-        r.arm(&rings, t_s);
+        let mut r = Renderer::with_edges(pins, TS, edges).unwrap();
+        r.arm(&rings, t_s, up);
         Self {
             rings,
             r,
-            dec: Decoder::new(pins),
+            dec: decoder(pins, edges.edges(), up),
             filler: Filler::new(T).unwrap(),
             t_s,
             played: 0,
@@ -327,7 +354,7 @@ fn dir_on_another_port_keeps_hold_and_setup() {
     }
     let x: Vec<u32> = b.log.iter().filter(|e| e.1 == 0).map(|e| e.0).collect();
     for w in x.windows(2) {
-        assert!(w[1] - w[0] >= MIN_PERIOD);
+        assert!(w[1] - w[0] >= min_period(Rising));
     }
     assert!(d_slots.len() >= 3);
 }
@@ -370,7 +397,7 @@ fn late_fill_relocates_and_counts() {
     let slots: Vec<u32> = b.log.iter().map(|e| e.0).collect();
     // X's DIR is on another ring: the setup is SKEW slots longer.
     assert_eq!(slots[0], now + AHEAD + 1 + SKEW);
-    assert!(slots.windows(2).all(|w| w[1] - w[0] == MIN_PERIOD));
+    assert!(slots.windows(2).all(|w| w[1] - w[0] == min_period(Rising)));
 }
 
 /// The fill takes time: by the time a late sample is stored the DMA has
@@ -628,11 +655,21 @@ fn a_long_idle_leaves_no_stale_slot() {
 /// Seeded runs, both pin maps: random accelerations through zero (DIR
 /// changes), random late ticks within the lead; at a random stop position
 /// the scan equals the steps rendered minus the steps on the pins, per
-/// motor and sign; after `drop_all` and re-arm the run continues.
-fn property<const M: usize, const P: usize>(pins: [MotorPins; M], seed: u64) {
+/// motor and sign; after `drop_all` and re-arm the run continues. With
+/// both edges from random STEP levels, up to 42 steps per tick; the pins
+/// are never written at a stop, and a re-arm with a wrong level would lose
+/// a step, which the next stop's count shows.
+fn property<const M: usize, const P: usize, E: Edges>(pins: [MotorPins; M], seed: u64, edges: E) {
+    let both = edges.edges() == Both;
+    let max = if both { 42 } else { 25 };
     let mut s = seed;
     let t_s = rng(&mut s) as u32;
-    let mut b: Bench<M, P> = Bench::new(pins, t_s);
+    let up = if both {
+        rng(&mut s) as u8 & (0xFF >> (8 - M))
+    } else {
+        0
+    };
+    let mut b: Bench<M, P, E> = Bench::with(pins, t_s, edges, up);
     let mut ev: Vec<Evaluator> = Vec::new();
     let mut seg_end = [0u32; M];
     let mut checked = 0;
@@ -661,15 +698,18 @@ fn property<const M: usize, const P: usize>(pins: [MotorPins; M], seed: u64) {
                     .map(|x| i64::from(x.unsigned_abs()))
                     .sum::<i64>()
             );
-            b.dec.write(&step_off_words(&pins));
-            for m in 0..M {
-                b.placed[m] = b.pins_net(m);
+            if !both {
+                b.dec.write(&step_off_words(&pins));
             }
+            let up = b.dec.levels();
             let rearm = t.wrapping_add(T);
-            b.r.arm(&b.rings, rearm);
+            b.r.arm(&b.rings, rearm, up);
             b.t_s = rearm;
             b.played = 0;
-            b.dec = Decoder::new(pins);
+            // A new slot line, the same pins.
+            let violations = b.dec.violations;
+            b.dec = decoder(pins, edges.edges(), up);
+            b.dec.violations = violations;
             b.log.clear();
             b.placed = [0; M];
             now = rearm;
@@ -682,7 +722,8 @@ fn property<const M: usize, const P: usize>(pins: [MotorPins; M], seed: u64) {
         }
         for m in 0..M {
             if ev[m].is_idle() || k >= seg_end[m] {
-                let d1 = (rng(&mut s) % (40 * Q55 as u64)) as i64 - 20 * Q55;
+                let top = if both { 42 } else { 20 };
+                let d1 = (rng(&mut s) % (2 * top * Q55 as u64)) as i64 - top as i64 * Q55;
                 let dur = 5 + (rng(&mut s) % 60) as u32;
                 // Through zero within the segment about half the time.
                 let d2 = if rng(&mut s).is_multiple_of(2) {
@@ -704,7 +745,7 @@ fn property<const M: usize, const P: usize>(pins: [MotorPins; M], seed: u64) {
             let steps = ev[m].advance();
             if steps != 0 {
                 // Within the advertised limit.
-                let steps = steps.clamp(-25, 25);
+                let steps = steps.clamp(-max, max);
                 let (f, d) = ev[m].chord_before_last();
                 let at = now.wrapping_add(2 * T);
                 let e = b.filler.entry(m, steps, Chord::from_q55(f, d), at).unwrap();
@@ -721,14 +762,16 @@ fn property<const M: usize, const P: usize>(pins: [MotorPins; M], seed: u64) {
 #[test]
 fn accounting_scan_equals_unplayed_zero_map() {
     for seed in 1..=6u64 {
-        property::<3, 3>(zero_pins(), seed * 0x9E37_79B9);
+        property::<3, 3, _>(zero_pins(), seed * 0x9E37_79B9, FixedEdges::<false>);
+        property::<3, 3, _>(zero_pins(), seed * 0x9E37_79B9, FixedEdges::<true>);
     }
 }
 
 #[test]
 fn accounting_scan_equals_unplayed_octopus_map() {
     for seed in 1..=3u64 {
-        property::<8, 5>(octopus_pins(), seed * 0x51_7CC1);
+        property::<8, 5, _>(octopus_pins(), seed * 0x51_7CC1, FixedEdges::<false>);
+        property::<8, 5, _>(octopus_pins(), seed * 0x51_7CC1, FixedEdges::<true>);
     }
 }
 
@@ -826,45 +869,75 @@ fn advertised_limits() {
     // The cost model alone (hardware test 380): the pulse rule's 25 up to
     // seven motors, 21 for eight. The Zero's three motors at 25: 1000 +
     // 3 * (300 + 500) + 3 * 25 * 45 cycles, a third of the period.
-    let model: Vec<u32> = (1..=8).map(|m| h7_dma_model(m).steps_per_tick).collect();
+    let model: Vec<u32> = (1..=8)
+        .map(|m| h7_dma_model(m, Rising).steps_per_tick)
+        .collect();
     assert_eq!(model, [25, 25, 25, 25, 25, 25, 25, 21]);
-    assert_eq!(h7_dma_model(3).tick_cost, 6_775);
-    assert_eq!(h7_dma_model(3).pulse_limit, 25);
+    assert_eq!(h7_dma_model(3, Rising).tick_cost, 6_775);
+    assert_eq!(h7_dma_model(3, Rising).pulse_limit, 25);
     // The reversal rule from the renderer's constants: a reversal costs
     // the hold and the setup (each with the skew across rings) against
-    // MIN_PERIOD in one direction.
-    assert_eq!((DIR_HOLD, DIR_SETUP, SKEW, MIN_PERIOD), (2, 1, 3, 2));
-    assert_eq!(reversal_gap(false), 3);
-    assert_eq!(reversal_gap(true), 9);
-    assert_eq!(reversal_limit(TS, true), 21);
-    assert_eq!(reversal_limit(TS, false), 24);
+    // the least period in one direction.
+    assert_eq!((dir_hold(Rising), DIR_SETUP, SKEW), (2, 1, 3));
+    assert_eq!(reversal_gap(false, Rising), 3);
+    assert_eq!(reversal_gap(true, Rising), 9);
+    assert_eq!(reversal_limit(TS, true, Rising), 21);
+    assert_eq!(reversal_limit(TS, false, Rising), 24);
     // The Sovol Zero (X cross-port): 21; the model's tick at 21 is 3 * 4
     // * 45 below its tick at 25.
-    let z = h7_dma(3, true);
+    let z = h7_dma(3, true, Rising);
     assert_eq!(z.steps_per_tick, 21);
     assert_eq!(z.pulse_limit, 25);
     assert_eq!(z.tick_cost, 6_775 - 540);
     for cross in [false, true] {
         let want = if cross { 21 } else { 24 };
         for m in 1..=8 {
-            let l = h7_dma(m, cross);
-            let u = h7_dma_model(m);
+            let l = h7_dma(m, cross, Rising);
+            let u = h7_dma_model(m, Rising);
             assert_eq!(l.steps_per_tick, want.min(u.steps_per_tick), "{m} {cross}");
             assert!(l.tick_cost <= l.budget && l.tick_cost <= u.tick_cost);
             assert_eq!(l.budget, H7_TICK_CYCLES * 3 / 4);
             // The lowered tick is the model's at the lowered limit.
-            let at = RingLimit::derive(
-                H7_DMA_COST,
-                m,
-                l.steps_per_tick * MIN_PERIOD,
-                H7_TICK_CYCLES,
-                3,
-            );
+            let at = RingLimit::derive(H7_DMA_COST, m, l.steps_per_tick, H7_TICK_CYCLES, 3);
             assert_eq!(at.tick_cost, l.tick_cost, "{m} motors");
         }
     }
     // Lowering to at or above the limit changes nothing.
-    assert_eq!(h7_dma_model(8).capped(H7_DMA_COST, 21), h7_dma_model(8));
+    let m8 = h7_dma_model(8, Rising);
+    assert_eq!(m8.capped(H7_DMA_COST, 21), m8);
+}
+
+/// With both edges: the pulse rule 50, the reversal rule 42 with DIR on
+/// another port than STEP and 48 on the same one, the cost model from five
+/// motors (44) on. A catch-up tick (two samples per motor) at the limit
+/// stays within 3/2 of the period, as every other output's does, and so
+/// within the gate.
+#[test]
+fn advertised_limits_on_both_edges() {
+    let model: Vec<u32> = (1..=8)
+        .map(|m| h7_dma_model(m, Both).steps_per_tick)
+        .collect();
+    assert_eq!(model, [50, 50, 50, 50, 44, 34, 26, 21]);
+    assert_eq!((dir_hold(Both), min_period(Both)), (1, 1));
+    assert_eq!(
+        (reversal_gap(false, Both), reversal_gap(true, Both)),
+        (2, 8)
+    );
+    for (cross, rev) in [(true, 42), (false, 48)] {
+        assert_eq!(reversal_limit(TS, cross, Both), rev);
+        for m in 1..=8u32 {
+            let l = h7_dma(m, cross, Both);
+            assert_eq!(l.steps_per_tick, rev.min(model[m as usize - 1]));
+            assert!(l.tick_cost <= l.budget);
+            assert!(l.steps_per_tick >= h7_dma(m, cross, Rising).steps_per_tick);
+            for l in [l, h7_dma(m, cross, Rising)] {
+                let c = H7_DMA_COST;
+                let two = c.other + 2 * m * (c.motor + c.sample + l.steps_per_tick * c.step);
+                assert!(two <= H7_TICK_CYCLES * 3 / 2, "{m} motors: {two}");
+            }
+        }
+    }
+    assert_eq!(h7_dma(3, true, Both).tick_cost, 3_400 + 3 * 42 * 45);
 }
 
 /// [`reversal_gap`] is what the renderer does: one step, then one step
@@ -874,9 +947,10 @@ fn advertised_limits() {
 /// before the next.
 #[test]
 fn reversal_gap_is_the_renderers() {
-    for cross in [false, true] {
+    for (cross, edges) in [(false, Rising), (true, Rising), (false, Both), (true, Both)] {
         let dir_ring = if cross { 1 } else { 0 };
-        let mut b: Bench<1, 2> = Bench::new([MotorPins::new(0, 1, false, dir_ring, 7, false)], 0);
+        let pins = [MotorPins::new(0, 1, false, dir_ring, 7, false)];
+        let mut b: Bench<1, 2, StepEdges> = Bench::with(pins, 0, edges, 0);
         b.tick(0);
         let mut e = one_step(0);
         assert_eq!(b.render(0, &e), 1);
@@ -888,7 +962,8 @@ fn reversal_gap_is_the_renderers() {
         assert_eq!(b.dec.violations, 0);
         let rises: Vec<u32> = b.log.iter().map(|x| x.0).collect();
         assert_eq!(rises.len(), 2);
-        assert_eq!(rises[1] - rises[0], reversal_gap(cross), "cross {cross}");
+        let gap = reversal_gap(cross, edges);
+        assert_eq!(rises[1] - rises[0], gap, "cross {cross} {edges:?}");
     }
 }
 
@@ -900,13 +975,14 @@ fn reversal_gap_is_the_renderers() {
 /// the slot rules' violations.
 fn zigzag<const M: usize, const P: usize>(
     pins: [MotorPins; M],
+    edges: StepEdges,
     l: u32,
     period: u32,
     frac: u32,
     t0: u32,
     ticks: u32,
 ) -> (RingStats, bool, u32) {
-    let mut b: Bench<M, P> = Bench::new(pins, t0);
+    let mut b: Bench<M, P, StepEdges> = Bench::with(pins, t0, edges, 0);
     for k in 0..ticks + 10 {
         let now = t0.wrapping_add(k * T);
         b.tick(now);
@@ -932,7 +1008,7 @@ const FRACS: [u32; 6] = [0, 1, 1 << 20, 1 << 23, 3 << 22, (1 << 24) - 1];
 const PHASES: [u32; 4] = [0, 3, 7, 17 * ST + 5];
 
 /// At the advertised limit (the reversal rule: 21 with DIR on another
-/// port than STEP, 24 on the same port) a stream reversing every tick
+/// port than STEP, 24 on the same port; 42 and 48 with both edges) a stream reversing every tick
 /// (and every two or three ticks), at any window fraction and slot phase,
 /// places every step, none late, none lost, and stays within a few ticks
 /// of the DMA: no backlog builds up.
@@ -940,15 +1016,20 @@ const PHASES: [u32; 4] = [0, 3, 7, 17 * ST + 5];
 fn zigzag_at_the_reversal_limit_is_never_late() {
     let cross = [MotorPins::new(0, 1, false, 1, 7, false)];
     let same = [MotorPins::new(0, 1, false, 0, 7, false)];
-    for (pins, is_cross) in [(cross, true), (same, false)] {
-        let l = reversal_limit(TS, is_cross);
+    for (pins, is_cross, edges) in [
+        (cross, true, Rising),
+        (same, false, Rising),
+        (cross, true, Both),
+        (same, false, Both),
+    ] {
+        let l = reversal_limit(TS, is_cross, edges);
         for period in [1, 2, 3] {
             let mut moved = 0;
             for frac in FRACS {
                 for t0 in PHASES {
-                    let (st, exact, bad) = zigzag::<1, 2>(pins, l, period, frac, t0, 400);
+                    let (st, exact, bad) = zigzag::<1, 2>(pins, edges, l, period, frac, t0, 400);
                     let what = format!(
-                        "cross {is_cross} l {l} period {period} frac {frac:#x} t0 {t0}: {st:?}"
+                        "cross {is_cross} {edges:?} l {l} period {period} frac {frac:#x} t0 {t0}: {st:?}"
                     );
                     assert!(exact && bad == 0, "{what}");
                     assert_eq!((st.late, st.lost), (0, 0), "{what}");
@@ -957,34 +1038,91 @@ fn zigzag_at_the_reversal_limit_is_never_late() {
                     moved += st.moved;
                     // The window ends at most three ticks ahead; a reversal
                     // adds at most its gap.
-                    assert!(st.ahead_max <= 3 * TS + reversal_gap(is_cross), "{what}");
+                    assert!(
+                        st.ahead_max <= 3 * TS + reversal_gap(is_cross, edges),
+                        "{what}"
+                    );
                 }
             }
             // The reversals bind: over the sweep the clamps move steps.
             assert!(moved > 0, "cross {is_cross} period {period}");
         }
     }
-    // The Sovol Zero's map, all three motors at 21 reversing every tick
-    // out of phase with each other.
-    for frac in FRACS {
-        let (st, exact, bad) = zigzag::<3, 3>(zero_pins(), 21, 1, frac, 11, 400);
-        assert!(exact && bad == 0, "{st:?}");
-        assert_eq!((st.late, st.lost, st.steps), (0, 0, 3 * 400 * 21), "{st:?}");
+    // The Sovol Zero's map, all three motors at the limit reversing every
+    // tick out of phase with each other.
+    for (edges, l) in [(Rising, 21), (Both, 42)] {
+        for frac in FRACS {
+            let (st, exact, bad) = zigzag::<3, 3>(zero_pins(), edges, l, 1, frac, 11, 400);
+            assert!(exact && bad == 0, "{st:?}");
+            assert_eq!((st.late, st.lost, st.steps), (0, 0, 3 * 400 * l), "{st:?}");
+        }
     }
 }
 
-/// One step per tick above the reversal limit, a stream reversing every
+/// A tick 190 slots late at the reversal limit, in a stream reversing every
+/// tick: the backlog drains, a slot per tick or more, and nothing is lost.
+/// With both edges one step more fills the tick, and it would stay.
+#[test]
+fn the_backlog_of_a_late_tick_drains_at_the_reversal_limit() {
+    let cross = [MotorPins::new(0, 1, false, 1, 7, false)];
+    let same = [MotorPins::new(0, 1, false, 0, 7, false)];
+    // The slots placed past the end of each tick's window.
+    let behind = |pins, edges, l: u32| -> Vec<i64> {
+        let mut b: Bench<1, 2, StepEdges> = Bench::with(pins, 0, edges, 0);
+        let mut free = 0;
+        let mut v = Vec::new();
+        for k in 0..600u32 {
+            // The ticks behind a late one run back to back.
+            let mut now = (k * T).max(free);
+            if k == 50 {
+                now = k * T + 190 * ST;
+            }
+            free = now + 100;
+            b.tick(now);
+            let n = if k % 2 == 0 { l as i32 } else { -(l as i32) };
+            let chord = Chord {
+                frac: 0,
+                d1: n << 24,
+            };
+            let e = b.filler.entry(0, n, chord, (k + 2) * T).unwrap();
+            b.render(0, &e);
+            v.push(i64::from(b.r.tracks[0].last) + 1 - i64::from((k + 3) * TS));
+        }
+        assert_eq!((b.r.stats.lost, b.dec.violations), (0, 0), "{edges:?} {l}");
+        v
+    };
+    for (pins, is_cross) in [(cross, true), (same, false)] {
+        for edges in [Rising, Both] {
+            let l = reversal_limit(TS, is_cross, edges);
+            let v = behind(pins, edges, l);
+            // As far past as in the ticks before the late one.
+            let usual = *v[10..50].iter().max().unwrap();
+            let most = *v[50..].iter().max().unwrap();
+            assert!(usual < 10 && most > 50, "{edges:?} {l}: {usual} {most}");
+            assert!(v[160..].iter().all(|b| *b <= usual), "{edges:?} {l}");
+        }
+        let v = behind(pins, Both, reversal_limit(TS, is_cross, Both) + 1);
+        assert!(v[160..].iter().all(|b| *b > 50), "cross {is_cross}");
+    }
+}
+
+/// One step per tick more than fit with a reversal, a stream reversing every
 /// tick falls behind every tick until its steps pass the ring's horizon:
 /// steps lost, on which the board latches `StepRingOverflow`.
 #[test]
-fn zigzag_one_above_the_reversal_limit_overflows() {
+fn zigzag_above_a_full_tick_overflows() {
     let cross = [MotorPins::new(0, 1, false, 1, 7, false)];
     let same = [MotorPins::new(0, 1, false, 0, 7, false)];
-    for (pins, is_cross) in [(cross, true), (same, false)] {
-        let l = reversal_limit(TS, is_cross) + 1;
+    for (pins, is_cross, edges) in [
+        (cross, true, Rising),
+        (same, false, Rising),
+        (cross, true, Both),
+        (same, false, Both),
+    ] {
+        let l = reversal_limit(TS, is_cross, edges) + slots_in_hand(edges) + 1;
         for frac in FRACS {
             for t0 in PHASES {
-                let (st, exact, bad) = zigzag::<1, 2>(pins, l, 1, frac, t0, 600);
+                let (st, exact, bad) = zigzag::<1, 2>(pins, edges, l, 1, frac, t0, 600);
                 let what = format!("cross {is_cross} l {l} frac {frac:#x} t0 {t0}: {st:?}");
                 assert!(st.lost > 0, "{what}");
                 assert!(st.late > 0, "{what}");
@@ -992,6 +1130,177 @@ fn zigzag_one_above_the_reversal_limit_overflows() {
                 assert!(exact && bad == 0, "{what}");
             }
         }
+    }
+}
+
+/// [`place_fast`] and [`place_steps`] write the same words and count the
+/// same, in both modes, over random entries: the loop the tick takes and
+/// the one that states the rules.
+#[test]
+fn both_loops_place_the_same() {
+    fn run<E: Edges>(edges: E) {
+        let mut s = 0x5EED_0BAD_u64;
+        for _ in 0..4000 {
+            let (a, b) = (rings::<1>(), rings::<1>());
+            let n = 1 + (rng(&mut s) % 60) as u32;
+            let q0 = (rng(&mut s) % (120 << 16)) as i32;
+            let step_q = (rng(&mut s) % (5 << 16)) as u32;
+            let last = (rng(&mut s) % 150) as i32;
+            let (earliest, end) = (3 + (rng(&mut s) % 20) as u32, 150);
+            let horizon = if rng(&mut s).is_multiple_of(4) {
+                140
+            } else {
+                310
+            };
+            let p = min_period(edges.edges());
+            let (on, off) = (1u32 << 5, 1u32 << 21);
+            let mut k = Steps {
+                base: 0,
+                earliest,
+                horizon,
+                end,
+                step_q,
+                n,
+                on,
+                off,
+                last: last as u32,
+                has_last: true,
+                frontier: 0,
+                ahead_max: 0,
+            };
+            let x = place_steps(edges, &a[0], &mut k, q0);
+            let floor = (last + p as i32).max(earliest as i32);
+            let (h, e) = (horizon as i32, end as i32);
+            let (c, l) = place_fast(edges, &b[0], floor, h, e, step_q, q0, on, n);
+            assert_eq!(n - (c & FAST_STEPS), x.placed);
+            assert_eq!(((c >> 10) & FAST_STEPS, c >> 20), (x.moved, x.late));
+            if x.placed > 0 {
+                assert_eq!((l as u32, l as u32 + p), (k.last, k.frontier));
+            }
+            for w in 0..RING {
+                assert_eq!(
+                    a[0][w].load(Ordering::Relaxed),
+                    b[0][w].load(Ordering::Relaxed)
+                );
+            }
+        }
+    }
+    run(FixedEdges::<false>);
+    run(FixedEdges::<true>);
+}
+
+/// A drop between two steps of a burst, with both edges: the level comes
+/// from the pins. The renderer's own planned level, carried over the drop
+/// (`up` as it was), costs the next step whenever an odd count was
+/// dropped; that is what [`Renderer::rebase`]'s argument is for.
+#[test]
+fn the_level_after_a_drop_is_the_pins() {
+    let run = |stop: u32, carry: bool| {
+        let pins = zero_pins();
+        let rings = rings::<3>();
+        let mut r = Renderer::<3, 3, ST, _>::with_edges(pins, TS, Both).unwrap();
+        let mut dec: Decoder<3, 3> = decoder(pins, Both, 0b101);
+        r.arm(&rings, 0, 0b101);
+        let e = Entry {
+            steps: 7,
+            interval: ST << 16,
+            ..one_step(0)
+        };
+        assert_eq!(r.render(&rings, 0, &e, 0), 7);
+        assert_eq!(r.up, 0b100);
+        let mut played = 0;
+        for s in 0..stop {
+            dec.play(s, &words_at(&rings, s), |_, _| played += 1);
+        }
+        let planned = r.up;
+        assert_eq!(r.drop_all(&rings, &[stop; 3]), 7 - played);
+        assert_eq!(dec.levels(), 0b101 ^ (played & 1) as u8);
+        r.arm(&rings, 5000, if carry { planned } else { dec.levels() });
+        assert_eq!(r.render(&rings, 0, &one_step(5000), 5000), 1);
+        let mut after = 0;
+        for s in 0..100 {
+            dec.play(1000 + s, &words_at(&rings, s), |_, _| after += 1);
+        }
+        (played, after)
+    };
+    let mut seen = 0;
+    for stop in 10..24 {
+        let (played, after) = run(stop, false);
+        assert_eq!(after, 1, "stopped at {stop} after {played}");
+        assert_eq!(run(stop, true).1, played % 2);
+        seen |= 1 << played;
+    }
+    assert_eq!(seen, 0xFF, "every count of played steps");
+}
+
+/// The STEP levels from the ports' output registers: active-high and
+/// active-low pins, a mirror in the word, a motor without pins.
+#[test]
+fn step_levels_from_the_ports() {
+    let mut pins = octopus_pins();
+    pins[0].step_on |= 1 << 6;
+    pins[0].step_off |= 1 << 22;
+    pins[7] = MotorPins::default();
+    // Every pin low: only motor 3 (active low) is active.
+    assert_eq!(step_levels(&pins, &[0u32; 5]), 1 << 3);
+    let odr = [(1 << 13) | (1 << 6), 1, 1 << 2, 1 << 3, 0];
+    assert_eq!(step_levels(&pins, &odr), 0b10_0011);
+}
+
+/// The placing error against the ideal instant at one speed, with rising
+/// edges and with both: each step in the slot that holds its instant, so
+/// up to one slot early and never late, in both; the interval is off by
+/// less than one slot. Above the rising mode's limit, near the limit of
+/// both edges, the same bound.
+#[test]
+fn both_edges_place_as_exactly_as_rising() {
+    let run = |edges: StepEdges, rate: i64| {
+        let mut b: Bench<1, 1, StepEdges> =
+            Bench::with([MotorPins::new(0, 1, false, 0, 7, false)], 0, edges, 0);
+        let mut ev = eval(rate, 0, 400);
+        let mut ideal: Vec<f64> = Vec::new();
+        for k in 0..405u32 {
+            b.tick(k * T);
+            let steps = if k < 400 { ev.advance() } else { 0 };
+            if steps == 0 {
+                continue;
+            }
+            let (f, d) = ev.chord_before_last();
+            let e = b
+                .filler
+                .entry(0, steps, Chord::from_q55(f, d), (k + 2) * T)
+                .unwrap();
+            for i in 0..steps {
+                let t = f64::from(e.frac) + f64::from(i) * f64::from(e.interval);
+                ideal.push((f64::from(e.first) + t / 65536.0) / f64::from(ST));
+            }
+            assert_eq!(b.render(0, &e), steps as u32);
+        }
+        assert_eq!((b.log.len(), b.dec.violations), (ideal.len(), 0));
+        let at = |i: usize| f64::from(b.log[i].0);
+        let period = 50.0 * Q55 as f64 / rate as f64;
+        // The first steps wait for DIR.
+        let late = (9..ideal.len()).map(|i| at(i) - ideal[i]);
+        let gap = (10..ideal.len()).map(|i| at(i) - at(i - 1) - period);
+        (
+            late.clone().fold(0.0, f64::min),
+            late.fold(0.0, f64::max),
+            gap.fold(0.0, |a: f64, x| a.max(x.abs())),
+        )
+    };
+    let tenth = Q55 / 10;
+    for (edges, rate) in [
+        (Rising, 48 * tenth),
+        (Both, 48 * tenth),
+        (Rising, 207 * tenth),
+        (Both, 207 * tenth),
+        (Both, 333 * tenth),
+        (Both, 427 * tenth),
+    ] {
+        let (early, late, gap) = run(edges, rate);
+        let what = format!("{edges:?} {}: {early} {late} {gap}", rate / tenth);
+        std::println!("{what}");
+        assert!(early > -1.0 && late <= 0.01 && gap < 1.0, "{what}");
     }
 }
 
@@ -1024,7 +1333,7 @@ fn stop_between_set_and_reset_word() {
         let rings = rings::<3>();
         let mut r = Renderer::<3, 3, ST>::new(pins, TS).unwrap();
         let mut dec = Decoder::<3, 3>::new(pins);
-        r.arm(&rings, 0);
+        r.arm(&rings, 0, 0);
         r.advance(0);
         r.render(&rings, 0, &one_step(0), 0);
         // Play until the set word has played (STEP active), not the reset.
@@ -1042,7 +1351,7 @@ fn stop_between_set_and_reset_word() {
             assert!(!dec.step_active(0));
         }
         let t_s = 10_000;
-        r.arm(&rings, t_s);
+        r.arm(&rings, t_s, 0);
         r.advance(t_s);
         r.render(&rings, 0, &one_step(t_s), t_s);
         let mut after = 0u32;
@@ -1099,7 +1408,7 @@ fn zero_rings_and_rebase() {
             .all(|w| w.load(Ordering::Relaxed) == 0)
     );
     let mut r = Renderer::<1, 2, ST>::new([MotorPins::new(0, 1, false, 1, 7, false)], TS).unwrap();
-    r.rebase(1234);
+    r.rebase(1234, 0);
     assert_eq!((r.now_slot(), r.tick_of(0)), (0, 1234));
 }
 
@@ -1111,13 +1420,13 @@ fn zero_rings_and_rebase() {
 /// finds it ([`ring_offset`]).
 #[test]
 fn a_ring_behind_by_the_skew_keeps_dir_and_step_in_order() {
-    for lag_ring in [0usize, 1] {
+    for (lag_ring, edges) in [(0usize, Rising), (1, Rising), (0, Both), (1, Both)] {
         for lag in 0..=SKEW {
-            let mut b: Bench<3, 3> = Bench::new(zero_pins(), 0);
+            let mut b: Bench<3, 3, StepEdges> = Bench::with(zero_pins(), 0, edges, 0);
             // X back and forth fast: a reversal every few ticks.
             let mut cmd: Vec<i8> = Vec::new();
             let mut log = Vec::new();
-            let mut dec = Decoder::<3, 3>::new(zero_pins());
+            let mut dec = Decoder::<3, 3>::with_edges(zero_pins(), edges);
             let mut played = 0u32;
             for k in 0..60u32 {
                 let now = k * T;
@@ -1268,7 +1577,7 @@ fn golden_run<const M: usize, const P: usize, const S: u32>(
     let mut s = seed;
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
     let mut t_s = t_s0;
-    r.arm(&rings, t_s);
+    r.arm(&rings, t_s, 0);
     let mut now = t_s;
     for _ in 0..ticks {
         now = now
@@ -1360,7 +1669,7 @@ fn golden_run<const M: usize, const P: usize, const S: u32>(
             }
             fnv(&mut h, r.drop_all(&rings, &[pos; P]));
             t_s = now.wrapping_add((rng(&mut s) % 100) as u32);
-            r.arm(&rings, t_s);
+            r.arm(&rings, t_s, 0);
             now = t_s;
         }
     }

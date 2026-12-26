@@ -265,7 +265,8 @@ cost models, `max_steps_per_tick`; host-tested), `fw/kiseki-fw-stm32/src/hal.rs`
   at least 32 cycles at 125 MHz by the Cortex-M0+ cycle counts
   ("Pulse rules" in `docs/dev/06-step-output-and-drivers.md`).
 - **`precise-dma`** writes a STEP's set and reset in consecutive 1 us
-  slots of the pacing timer; DIR on another port than STEP gets
+  slots of the pacing timer (with a step on both edges one edge per slot at
+  most, so each level lasts at least 1 us); DIR on another port than STEP gets
   `step_ring::SKEW` slots more setup.
 - **`precise-pio`**: the PIO program holds STEP high 64 cycles at
   125 MHz; the encoder keeps 2 us between rising edges and 1 us between
@@ -435,9 +436,14 @@ the reversal catch-up tick of the F4 are not modelled.
 
 An image built with `step-edges "both"` steps the motor on every edge of
 STEP. A step is then one write and one wait, where a pulse needs two of
-each. The option applies to `burst` only, and every driven motor must have
+each. The option applies to `burst` and `precise-dma`, and every driven motor must have
 a TMC2209 or TMC5160 on a register bus, whose `CHOPCONF.dedge` makes the
 driver count both edges.
+
+`precise-dma` writes one word per step into its rings and has rules of its
+own ([chapter 6a](dev/06a-dma-step-output.md#a-step-on-both-step-edges)).
+The rest of this section is about `burst`, except for the drivers' mode and
+the fault levels, which are the same for both.
 
 At the start of each burst `step::emit` reads the level each moving motor's
 STEP pin drives now (`StepIo::step_levels`: the port's output register)

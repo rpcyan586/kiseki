@@ -676,7 +676,7 @@ pub struct FirmwareConfig {
     /// `"precise-interrupt"` is refused.
     pub step_output: Option<Setting<String>>,
     /// `step-edges "rising"|"both"`: which STEP edges step the motor
-    /// (burst only; "both" needs a TMC2209 or TMC5160 register bus on every
+    /// (burst and precise-dma; "both" needs a TMC2209 or TMC5160 register bus on every
     /// driven motor and was not run on hardware).
     pub step_edges: Option<Setting<String>>,
     /// `status-pin "<pin>"`: the status LED pin.

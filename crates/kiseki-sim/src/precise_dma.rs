@@ -49,9 +49,12 @@
 //! where it is (a stop between a step's set word and its reset word leaves
 //! STEP active), then the board writes every STEP pin inactive
 //! (`step_ring::step_off_words`) after each stop and before each arm, and
-//! nowhere else. The decoder's slot line runs on across re-arms, so its
+//! nowhere else. An image with a step on both STEP edges writes STEP at no
+//! stop: each arm takes the levels the pins have (the decoder's), as the
+//! firmware reads them from the ports. The decoder's slot line runs on across re-arms, so its
 //! rules (least period, hold, setup) span them.
 
+use kiseki_fw_support::step::StepEdges;
 use kiseki_fw_support::step_interval::{Chord, Filler};
 use kiseki_fw_support::step_ring::{
     self, Decoder, EMPTY_RING, MAX_RINGS, MotorPins, Renderer, Ring, RingStats,
@@ -198,7 +201,8 @@ pub struct SimMotorPins {
 }
 
 pub(crate) struct DmaSim {
-    r: Renderer<M, P, { SimDmaSpec::SLOT_TICKS }>,
+    r: Renderer<M, P, { SimDmaSpec::SLOT_TICKS }, StepEdges>,
+    edges: StepEdges,
     rings: Box<[Ring; P]>,
     dec: Decoder<M, P>,
     filler: Filler<M>,
@@ -227,7 +231,8 @@ pub(crate) struct DmaSim {
     ports: Vec<char>,
     /// Per ring, the word that drives its STEP pins inactive
     /// (`step_ring::step_off_words`): what the firmware writes to each
-    /// port after every stop and before every arm, nothing more.
+    /// port after every stop and before every arm, nothing more (all 0
+    /// with a step on both edges: no such write).
     step_off: [u32; P],
     stats: DmaStats,
     /// A motor group image's grouping ([`DmaSim::set_groups`]): the
@@ -243,16 +248,18 @@ impl DmaSim {
         pins: &[SimMotorPins],
         motors: usize,
         motion_tick_ticks: u32,
+        edges: StepEdges,
         now: Tick,
     ) -> Option<Self> {
         let (map, ports) = pin_map(pins, motors)?;
         let used = ports.len();
         let tick_slots = motion_tick_ticks / SimDmaSpec::SLOT_TICKS;
-        let r = Renderer::new(map, tick_slots)?;
+        let r = Renderer::with_edges(map, tick_slots, edges)?;
         let mut s = Self {
             r,
+            edges,
             rings: Box::new([const { EMPTY_RING }; P]),
-            dec: Decoder::new(map),
+            dec: Decoder::with_edges(map, edges),
             filler: Filler::new(motion_tick_ticks)?,
             spec,
             lead: kiseki_fw_support::step_interval::LEAD_TICKS.saturating_mul(motion_tick_ticks),
@@ -265,7 +272,10 @@ impl DmaSim {
             gate_end: 0,
             used,
             ports,
-            step_off: step_ring::step_off_words(&map),
+            step_off: match edges {
+                StepEdges::Rising => step_ring::step_off_words(&map),
+                StepEdges::Both => [0; P],
+            },
             stats: DmaStats::default(),
             groups: None,
         };
@@ -293,7 +303,7 @@ impl DmaSim {
             .iter()
             .enumerate()
             .any(|(m, p)| driven & (1 << m) != 0 && p.step_ring != p.dir_ring);
-        let limits = dma_grouping_limits(&step_rings(&map), driven, &groups, cross);
+        let limits = dma_grouping_limits(&step_rings(&map), driven, &groups, cross, self.edges);
         let g = DmaGroups::new(map, groups, limits);
         let l = g.limit();
         self.groups = Some(g);
@@ -329,7 +339,6 @@ impl DmaSim {
         // holding `now` (never before a slot already played).
         let old = (now.wrapping_sub(self.t_s) as i32).div_euclid(SimDmaSpec::SLOT_TICKS as i32);
         self.dec_base = self.dec_base.wrapping_add(old as u32).wrapping_add(1);
-        self.r.arm(&self.rings, now);
         self.t_s = now;
         self.played = [0; P];
         self.stopped = [false; P];
@@ -339,6 +348,7 @@ impl DmaSim {
         // streams start (the idle re-arm after a stop between a set word
         // and its reset word included).
         self.dec.write(&self.step_off);
+        self.r.arm(&self.rings, now, self.dec.levels());
     }
 
     fn slot_tick(&self, s: u32) -> Tick {
@@ -697,7 +707,7 @@ mod tests {
     fn plays_every_step_in_order() {
         let mt = 500;
         let base = 4_000_000_000u32;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, base).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, base).unwrap();
         assert_eq!(d.used, 3);
         let mut e = eval(ONE * 13 / 2);
         let sw = DmaSwitches::default();
@@ -726,7 +736,7 @@ mod tests {
     #[test]
     fn gate_trip_pending_and_idle() {
         let mt = 500;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let sw = DmaSwitches::default();
         let mut out = Vec::new();
         let mut e = eval(ONE * 10);
@@ -795,7 +805,7 @@ mod tests {
     fn locked_out_before_the_first_tick_never_plays() {
         let mt = 500;
         let sw = DmaSwitches::default();
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let mut out = Vec::new();
         let mut e = eval(ONE * 7);
         for k in 0..20u32 {
@@ -820,7 +830,7 @@ mod tests {
         // Each way a lock-out stops playback: fw-core's (discard), a gate
         // trip with motion in flight, a stopped stream.
         for how in 0..3 {
-            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
             let mut out = Vec::new();
             let mut e = eval(ONE * 7);
             let mut k = 0u32;
@@ -884,7 +894,7 @@ mod tests {
         let mt = 500;
         let sw = DmaSwitches::default();
         for (skipped, trips) in [(2u32, false), (3, false), (4, true)] {
-            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
             let mut out = Vec::new();
             let mut e = eval(ONE * 3);
             for k in 0..10u32 {
@@ -909,7 +919,7 @@ mod tests {
     #[test]
     fn gate_trip_drops_a_backlog_exactly() {
         let mt = 500;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let sw = DmaSwitches::default();
         let mut out = Vec::new();
         let mut e = eval(ONE * 25);
@@ -967,7 +977,7 @@ mod tests {
     fn stopped_stream_locks_out_with_exact_count() {
         for ring in 0..3 {
             let mt = 500;
-            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+            let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
             let sw = DmaSwitches::default();
             let mut out = Vec::new();
             let mut ev: Vec<Evaluator> = (0..3).map(|_| eval(ONE * 7)).collect();
@@ -1031,7 +1041,7 @@ mod tests {
     #[test]
     fn stop_between_set_and_reset_word_loses_no_later_step() {
         let mt = 500;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let sw = DmaSwitches::default();
         let mut out = Vec::new();
         let mut e = eval(ONE * 3);
@@ -1070,7 +1080,7 @@ mod tests {
     #[test]
     fn idle_rearm_between_set_and_reset_word_loses_no_later_step() {
         let mt = 500;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let sw = DmaSwitches::default();
         let mut out = Vec::new();
         let mut e = eval(ONE);
@@ -1115,7 +1125,7 @@ mod tests {
     fn dir_ring_stopped_mid_reversal() {
         let mt = 500;
         let st = SimDmaSpec::SLOT_TICKS;
-        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, 0).unwrap();
+        let mut d = DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Rising, 0).unwrap();
         let sw = DmaSwitches::default();
         let mut out = Vec::new();
         let mut fwd = eval(ONE * 4);
@@ -1197,5 +1207,97 @@ mod tests {
         assert_eq!(dropped as i32, (net - commanded_played).abs());
         assert_eq!(pins - commanded_played, 2 * wrong);
         assert_eq!(d.stats().stream_stops, 1);
+    }
+
+    /// With a step on both edges, every way playback stops and starts
+    /// again keeps STEP where the last edge left it: no stop or arm makes
+    /// an edge, played and dropped steps are every step pushed, and the
+    /// first step after the re-arm is an edge (a wrong level would lose
+    /// it). Over stops at both levels.
+    #[test]
+    fn both_edges_keep_the_level_over_every_stop() {
+        let mt = 500;
+        // Discarded by a fault, the gate with steps in the rings, a
+        // stopped stream, the gate while idle, steps past the horizon.
+        for how in 0..5 {
+            let mut levels = [0u32; 2];
+            for ticks in 3..23u32 {
+                let what = format!("how {how} after {ticks} ticks");
+                let sw = DmaSwitches::default();
+                let mut d =
+                    DmaSim::new(SimDmaSpec::H7, &zero(), 3, mt, StepEdges::Both, 0).unwrap();
+                let mut out = Vec::new();
+                let mut e = eval(ONE / 10 * 407);
+                let mut pushed = 0;
+                for k in 0..ticks {
+                    d.begin(k * mt, true, false, &sw, &mut out);
+                    let s = e.advance();
+                    pushed += s;
+                    d.push(0, s, (k + 2) * mt, &e, &mut out);
+                    d.end();
+                }
+                let mut k = ticks;
+                match how {
+                    0 => {
+                        d.discard(k * mt + 170, &mut out);
+                        k += 1;
+                    }
+                    1 | 3 => {
+                        // Nothing in flight in 3: all has played.
+                        if how == 1 {
+                            d.gate_end = d.r.slot_of(k * mt).wrapping_add(17);
+                        }
+                        k += 8;
+                        let r = d.begin(k * mt, how == 1, false, &sw, &mut out);
+                        assert_eq!(matches!(r, Begin::LockOut { .. }), how == 1, "{what}");
+                    }
+                    2 => {
+                        sw.stop_stream(0);
+                        k += 1;
+                        let r = d.begin(k * mt, true, false, &sw, &mut out);
+                        assert!(matches!(r, Begin::LockOut { .. }), "{what}");
+                    }
+                    _ => {
+                        // More than the horizon holds in one tick.
+                        d.begin(k * mt, true, false, &sw, &mut out);
+                        let before = d.lost();
+                        for _ in 0..10 {
+                            let s = e.advance();
+                            pushed += s;
+                            d.push(0, s, (k + 2) * mt, &e, &mut out);
+                        }
+                        assert!(d.lost() > before, "{what}");
+                        d.discard(k * mt + 400, &mut out);
+                        k += 1;
+                    }
+                }
+                let st = d.stats();
+                assert_eq!(
+                    out.len() as u32 + st.ring.dropped + st.ring.lost,
+                    pushed as u32,
+                    "{what}"
+                );
+                let up = out.len() % 2 == 1;
+                assert_eq!(d.dec.step_active(0), up, "{what}");
+                levels[usize::from(up)] += 1;
+                // Started again (a stop without a lock-out, or a test of
+                // the arm alone).
+                let (played, lost) = (out.len(), d.lost());
+                let mut more = 0;
+                for j in 1..12u32 {
+                    let r = d.begin((k + j) * mt, true, false, &sw, &mut out);
+                    assert_eq!(r, Begin::Running, "{what}");
+                    if j < 8 {
+                        let s = e.advance();
+                        more += s;
+                        d.push(0, s, (k + j + 2) * mt, &e, &mut out);
+                    }
+                    d.end();
+                }
+                assert_eq!(out.len() - played, more as usize, "{what}");
+                assert_eq!((d.lost(), d.stats().violations), (lost, 0), "{what}");
+            }
+            assert!(levels.iter().all(|n| *n > 0), "how {how}: {levels:?}");
+        }
     }
 }

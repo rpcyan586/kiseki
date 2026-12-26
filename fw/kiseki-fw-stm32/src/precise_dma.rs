@@ -69,9 +69,13 @@
 //! every STEP pin written inactive by CPU, at least one slot after the
 //! stop (a stop between a step's set word and its reset word would leave
 //! STEP active, and the first step after the re-arm would make no edge);
-//! every arm does the same before its streams start. [`stop`] alone is
+//! every arm does the same before its streams start. With a step on both
+//! edges (`step-edges "both"`) no stop writes STEP, where any edge is a
+//! step: the pins keep the level they stopped at, and [`DmaOut::arm`], the
+//! one way from any stop back to playback, gives the renderer the levels
+//! it reads from the ports. [`stop`] alone is
 //! called by the safe-level paths (panic, hard fault, overrun guard trip,
-//! refused tick, bootloader entry), whose safe levels lower STEP at once,
+//! refused tick, bootloader entry), whose safe levels lower STEP at once (rising edge only),
 //! without the one-slot wait: a pulse they shorten does not matter, the
 //! board is then faulted and must re-home.
 //!
@@ -103,14 +107,24 @@ use core::sync::atomic::{AtomicBool, Ordering, fence};
 use embassy_stm32::Peri;
 use embassy_stm32::pac;
 use embassy_stm32::peripherals::{DMA1_CH0, DMA1_CH1, DMA1_CH2, DMA1_CH3, DMA1_CH4, TIM5, TIM8};
+use kiseki_fw_support::step::StepEdges;
 use kiseki_fw_support::step_interval::{Chord, Filler};
 use kiseki_fw_support::step_ring::{
-    self, EMPTY_RING, GATE_TICKS, H7_SLOT_TICKS, H7_TICK_SLOTS, MotorPins, RING, Renderer, Ring,
+    self, EMPTY_RING, FixedEdges, GATE_TICKS, H7_SLOT_TICKS, H7_TICK_SLOTS, MotorPins, RING,
+    Renderer, Ring,
 };
 use kiseki_proto::FaultCode;
 
 const M: usize = board::MOTOR_COUNT;
 const P: usize = board::DMA_RING_PORTS.len();
+/// The STEP edges that step (`step-edges`), as the renderer's type.
+type ImageEdges = FixedEdges<{ board::STEP_BOTH_EDGES }>;
+type Rings = Renderer<M, P, H7_SLOT_TICKS, ImageEdges>;
+const EDGES: StepEdges = if board::STEP_BOTH_EDGES {
+    StepEdges::Both
+} else {
+    StepEdges::Rising
+};
 
 /// The gate time: [`GATE_TICKS`] motion ticks (user decision 3), in us.
 pub const GATE_US: u32 = GATE_TICKS * crate::motion::MOTION_TICK_TICKS / (TICK_HZ / 1_000_000);
@@ -134,15 +148,15 @@ const _: () = {
     assert!(crate::motion::MOTION_TICK_TICKS == H7_TICK_SLOTS * H7_SLOT_TICKS);
     assert!(GATE_US == 200);
     // The advertised limit is the derived one; a bench image's
-    // `steps-per-tick-limit` (K-697) may set any 1..=25 (the pulse rule).
+    // `steps-per-tick-limit` (K-697) may set any up to the pulse rule's.
     assert!(
         cfg!(feature = "bench-stream")
             || board::MAX_STEPS_PER_TICK
-                == step_ring::h7_dma(MOVING_MOTORS, CROSS_PORT).steps_per_tick
+                == step_ring::h7_dma(MOVING_MOTORS, CROSS_PORT, EDGES).steps_per_tick
     );
     assert!(
         board::MAX_STEPS_PER_TICK >= 1
-            && board::MAX_STEPS_PER_TICK <= H7_TICK_SLOTS / step_ring::MIN_PERIOD
+            && board::MAX_STEPS_PER_TICK <= H7_TICK_SLOTS / step_ring::min_period(EDGES)
     );
     // Within one slot: every ring's request inside the slot.
     assert!(STAGGER * 4 < 200);
@@ -258,6 +272,7 @@ pub const GROUP_LIMITS: [u8; kiseki_fw_support::motor_group::GROUPINGS] =
         DRIVEN,
         &board::MOTOR_GROUPS,
         CROSS_PORT,
+        EDGES,
     );
 
 #[cfg(dma_groups)]
@@ -276,8 +291,13 @@ const _: () = {
 };
 
 /// Per ring, the BSRR word that drives every STEP pin on its port
-/// inactive (mirror bits included): written after every stop.
-const STEP_OFF: [u32; P] = step_ring::step_off_words(&PINS);
+/// inactive (mirror bits included): written after every stop. Nothing
+/// with a step on both edges, where that write could be a step.
+const STEP_OFF: [u32; P] = if board::STEP_BOTH_EDGES {
+    [0; P]
+} else {
+    step_ring::step_off_words(&PINS)
+};
 
 /// Most reads of a stream's EN bit waiting for it to clear (RM0433 Rev 9
 /// p. 654: the transfer in progress completes first; one word, well under
@@ -412,9 +432,13 @@ pub fn stop() {
 /// at least one slot (1 us) long. Every stop path of the playback calls
 /// this (lock-out, gate trip, desync, the idle re-arm through
 /// [`arm_hw`]); the panic and fault paths call [`stop`] and the safe
-/// levels.
+/// levels. With a step on both edges it is [`stop`] alone: STEP keeps the
+/// level it stopped at, and the next arm reads it ([`step_levels`]).
 fn halt() {
     stop();
+    if board::STEP_BOTH_EDGES {
+        return;
+    }
     let t0 = TickTimer::now_raw();
     for _ in 0..EN_WAIT_READS {
         if TickTimer::now_raw().wrapping_sub(t0) >= H7_SLOT_TICKS {
@@ -426,6 +450,13 @@ fn halt() {
             g.bsrr().write_value(pac::gpio::regs::Bsrr(*w));
         }
     }
+}
+
+/// The motors whose STEP pin is active (bit per motor), from the ports'
+/// output data registers. Only true for the next step while no word with
+/// a STEP bit is on its way to a pin: [`DmaOut::arm`]'s use.
+fn step_levels() -> u8 {
+    step_ring::step_levels(&PINS, &RING_GPIO.map(|g| g.odr().read().0))
 }
 
 /// The pacer or the gate is stopped.
@@ -517,7 +548,7 @@ pub struct DmaStats {
 
 /// The motion tick's side of the playback (owned by `BoardHal`).
 pub struct DmaOut {
-    r: Option<Renderer<M, P, H7_SLOT_TICKS>>,
+    r: Option<Rings>,
     filler: Option<Filler<M>>,
     /// Playback runs (armed by a tick, not stopped since).
     armed: bool,
@@ -543,7 +574,7 @@ pub struct DmaOut {
 impl DmaOut {
     /// Not armed (the first motion tick arms).
     pub fn new() -> Self {
-        let r = Renderer::new(PINS, H7_TICK_SLOTS);
+        let r = Rings::with_edges(PINS, H7_TICK_SLOTS, FixedEdges);
         if r.is_none() {
             defmt::error!("precise-dma: the pin map does not fit the rings: no step playback");
         }
@@ -585,9 +616,18 @@ impl DmaOut {
         // Zero every word before the streams start (a word played but not
         // yet cleared would replay otherwise), then the slot line once
         // `t_s` is known (no second zeroing).
-        r.arm(&RINGS, 0);
+        step_ring::zero_rings(&RINGS);
         let t_s = arm_hw();
-        r.rebase(t_s);
+        // The old streams stopped and the new ones play zeroes: the pins
+        // hold the levels the next steps start from, whatever was dropped.
+        r.rebase(
+            t_s,
+            if board::STEP_BOTH_EDGES {
+                step_levels()
+            } else {
+                0
+            },
+        );
         self.retrig = t_s;
         self.armed = true;
     }
@@ -615,7 +655,7 @@ impl DmaOut {
     /// The slot the streams' next word is, playback stopped: at the
     /// earlier of the present and the gate's close after the retrigger at
     /// `retrig`.
-    fn stopped_exp(r: &Renderer<M, P, H7_SLOT_TICKS>, retrig: u32, now: u32) -> u32 {
+    fn stopped_exp(r: &Rings, retrig: u32, now: u32) -> u32 {
         let run = r.slot_of(now).wrapping_add(1);
         let gate = r
             .slot_of(retrig.wrapping_add(GATE_DEVICE_TICKS))

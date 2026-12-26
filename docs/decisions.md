@@ -259,7 +259,8 @@ representative and machine configs, `PROTOCOL_VERSION`).
   - precise-dma advertised limit: the least of the cost model and the
     reversal rule (a tick at the limit must also hold one reversal;
     `step_ring::reversal_limit`), computed at build time from the driven
-    motors' pins; bench images may set up to 25 (user, 2026-12-11 and
+    motors' pins; bench images may set up to the pulse rule's 25, or 50
+    with a step on both edges (user, 2026-12-11 and
     2026-12-12, K-702, K-703).
 - STM32H7 RAM: the stack and the motion statics (`MOTION`, `MOTION_CTX`,
   `SHARED`, `M_CORE`) live in the DTCM; everything a DMA master or the USB core

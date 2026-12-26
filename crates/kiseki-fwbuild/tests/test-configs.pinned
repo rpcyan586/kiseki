@@ -314,6 +314,16 @@
     neopixel "off"
     log "on"
 
+[octopus-precise-dma-both-edges] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h723ze hash=0x03700d58e6d1fb52
+    board "btt-octopus-v1.1-h723"
+    link "usb"
+    step-output "precise-dma"
+    step-edges "both"
+    motor-groups "MOTOR0+MOTOR1,MOTOR4+MOTOR5+MOTOR6+MOTOR7"
+    socket-modules "MOTOR0=tmc2209,MOTOR1=tmc2209,MOTOR2=tmc2209,MOTOR3=tmc2209,MOTOR4=tmc2209,MOTOR5=tmc2209,MOTOR6=tmc2209,MOTOR7=tmc2209"
+    neopixel "off"
+    log "on"
+
 [octopus-precise-dma-groups] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h723ze hash=0x03700d5882152ecf
     board "btt-octopus-v1.1-h723"
     link "usb"
@@ -695,6 +705,17 @@
     step-output "precise-dma"
     neopixel "off"
     log "on"
+
+[zero-main-precise-dma-both-edges] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h750vb hash=0x02ec11d85f51ad11
+    board "sovol-zero-main"
+    link "usb"
+    can-bridge "can"
+    spi-bus "DRV-SPI-BUS"
+    step-output "precise-dma"
+    step-edges "both"
+    neopixel "off"
+    log "on"
+    step-mirror "-,-/PD10,PD8/PD9,PA8/PA9"
 
 [zero-main-precise-dma-limit] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h750vb,bench-stream hash=0x02ec11d89374c0fe
     board "sovol-zero-main"

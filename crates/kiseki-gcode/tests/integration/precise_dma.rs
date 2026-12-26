@@ -47,7 +47,10 @@ fn config() -> PrinterConfig {
 
 /// The Zero on the simulator, enabled and homed.
 fn zero(seed: u64, output: SimStepOutput) -> (SimPrinter, Machine) {
-    let cfg = config();
+    zero_with(config(), seed, output)
+}
+
+fn zero_with(cfg: PrinterConfig, seed: u64, output: SimStepOutput) -> (SimPrinter, Machine) {
     let (sim, links) = SimPrinter::spawn(
         &cfg,
         &SimOptions {
@@ -430,4 +433,173 @@ fn zero_main_runs_at_20_khz_with_the_ring_limit() {
     });
     drop(m);
     sim.stop();
+}
+
+const DEDGE: u32 = 1 << 29;
+
+/// The Zero with `step-edges "both"` on its main board and belts of 256
+/// microsteps at up to 440 mm/s: 40 steps per tick on a diagonal, which a
+/// step per pulse has no slots for.
+fn both_edges() -> PrinterConfig {
+    let mut cfg = config();
+    let origin = cfg.devices[0].origin.clone();
+    cfg.devices[0].firmware.step_edges = Some(kiseki_config::Setting {
+        value: "both".into(),
+        origin,
+    });
+    for s in cfg.steppers.iter_mut().filter(|s| s.name.contains("belt")) {
+        s.microsteps = 256;
+    }
+    cfg.kinematics.max_velocity = 440.0;
+    cfg
+}
+
+/// The CHOPCONF of the main board's three drivers, xored with `flip`.
+fn chopconfs(sim: &SimPrinter, flip: u32) -> Vec<u32> {
+    const CHOPCONF: u8 = 0x6C;
+    let t = sim.device(0).tmc();
+    let mut t = t.lock().unwrap();
+    (0..3)
+        .map(|m| {
+            if let Some(Some(c)) = t.spi.get_mut(m) {
+                c.set_raw(CHOPCONF, c.raw(CHOPCONF) ^ flip);
+                c.raw(CHOPCONF)
+            } else {
+                let c = &mut t.chips[m];
+                c.set_raw(CHOPCONF, c.raw(CHOPCONF) ^ flip);
+                c.raw(CHOPCONF)
+            }
+        })
+        .collect()
+}
+
+/// `step-edges "both"` on the Zero's main board: homing, moves of a few
+/// microsteps (every STEP level at a start), a diagonal above 25 steps per
+/// tick, then a fault in the middle of one that lets the placed steps play
+/// out and one that drops them, each with a recovery, homing and moves
+/// again, and last a lock-out: the drivers, which count edges by their own
+/// dedge, stand where the host says every time, less the steps dropped.
+#[test]
+fn zero_on_both_edges_homes_moves_and_recovers() {
+    use kiseki_proto::{Fault, FaultCode, FaultSource, Severity};
+    let (sim, m) = zero_with(both_edges(), 41, DMA);
+    m.with_devices(|devs, _| {
+        let caps = devs[0].info.caps;
+        assert!(caps.step_both_edges && !devs[1].info.caps.step_both_edges);
+        assert_eq!(caps.max_steps_per_tick, 42);
+    });
+    assert!(chopconfs(&sim, 0).iter().all(|c| c & DEDGE != 0));
+    // Steps the device counted and a fault dropped, off the pins for good
+    // (homing finds the machine again).
+    let missing = std::cell::Cell::new(0u64);
+    let exact = |what: &str| {
+        m.wait_idle().unwrap();
+        m.clock().sleep(Duration::from_millis(20));
+        let (pins, host) = (sim.motor_steps(), host_steps(&m));
+        let off: Vec<i64> = pins.iter().zip(&host).map(|(a, b)| a - b).collect();
+        // The diagonal moves one belt alone.
+        assert_eq!(off[0].unsigned_abs(), missing.get(), "{what}: {off:?}");
+        assert_eq!(off[1..], [0; 3], "{what}");
+        let st = sim.device(0).outputs().dma_stats.unwrap();
+        assert_eq!((st.violations, st.ring.lost), (0, 0), "{what}");
+    };
+    exact("homed");
+    assert_pins_are_the_count(&sim.device(0).outputs());
+    let round = |what: &str| {
+        for i in 1..8 {
+            let d = f64::from(i) * 0.0047;
+            m.move_to([Some(20.0 + d), Some(20.0), Some(10.0 + d)], 100.0)
+                .unwrap();
+            exact(what);
+        }
+        let from = sim.device(0).outputs().timed_log.len();
+        m.move_to([Some(140.0), Some(140.0), None], 440.0).unwrap();
+        exact(what);
+        let o = sim.device(0).outputs();
+        let peak = o.sample_log.iter().map(|s| s.2.unsigned_abs()).max();
+        assert!((26..=42).contains(&peak.unwrap()), "{what}: {peak:?}");
+        // Two steps in neighbouring slots, never in one.
+        let least = (0..3u8)
+            .filter_map(|k| {
+                let mut t = o.timed_log[from..].iter().filter(|e| e.1 == k);
+                let mut last = t.next()?.0;
+                t.map(|e| e.0.wrapping_sub(std::mem::replace(&mut last, e.0)))
+                    .min()
+            })
+            .min();
+        assert_eq!(least, Some(SLOT), "{what}");
+    };
+    round("moves");
+    let dev = sim.device(0);
+    for (i, severity) in [Some(Severity::StopMotion), Some(Severity::Shutdown), None]
+        .into_iter()
+        .enumerate()
+    {
+        m.move_to([Some(20.0), Some(20.0), None], 300.0).unwrap();
+        m.wait_idle().unwrap();
+        let dropped = dev.outputs().discarded_steps;
+        let after = Duration::from_micros(190_000 + 7_013 * i as u64);
+        let r = during_move(&m, after, || match severity {
+            Some(severity) => dev.fault_injector().inject(
+                Fault {
+                    source: FaultSource::System,
+                    code: FaultCode::Late,
+                    severity,
+                    tick: 0,
+                    detail: 0,
+                },
+                false,
+            ),
+            None => dev.inject_tick_overrun(),
+        });
+        assert!(r.is_err(), "{severity:?}");
+        m.clock().sleep(Duration::from_millis(20));
+        let gone = dev.outputs().discarded_steps - dropped;
+        assert_eq!(
+            gone > 0,
+            severity != Some(Severity::StopMotion),
+            "{severity:?}: {gone} dropped"
+        );
+        missing.set(missing.get() + gone);
+        if severity.is_none() {
+            // A lock-out holds until the device is reset.
+            assert_exact_drop(&dev.outputs());
+            break;
+        }
+        m.recover().unwrap();
+        m.enable().unwrap();
+        m.home(&[]).unwrap();
+        exact("homed again");
+        round("after a fault");
+    }
+    drop(m);
+    sim.stop();
+}
+
+/// A driver not in the image's mode, set behind the device's back: with
+/// the image on both edges a driver on rising edges moves half, with the
+/// image on rising edges a driver on both moves double.
+#[test]
+fn a_driver_in_the_other_mode_moves_half_or_double() {
+    for both in [true, false] {
+        let (sim, m) = zero_with(if both { both_edges() } else { config() }, 43, DMA);
+        let (from, start) = (host_steps(&m), sim.motor_steps());
+        chopconfs(&sim, DEDGE);
+        m.force_move([Some(10.0), Some(3.0), Some(1.0)], Some(20.0))
+            .unwrap();
+        m.wait_idle().unwrap();
+        m.clock().sleep(Duration::from_millis(200));
+        let (host, took) = (host_steps(&m), sim.motor_steps());
+        for i in 0..3 {
+            let (want, took) = (host[i] - from[i], took[i] - start[i]);
+            assert!(want.abs() > 100, "motor {i}: {want}");
+            if both {
+                assert!((2 * took - want).abs() <= 1, "motor {i}: {want} {took}");
+            } else {
+                assert_eq!(took, 2 * want, "motor {i}");
+            }
+        }
+        drop(m);
+        sim.stop();
+    }
 }

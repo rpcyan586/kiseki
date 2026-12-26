@@ -55,9 +55,10 @@ pub const BURST_STEP_CAP: u32 = 40;
 /// images' `steps-per-tick-limit`.
 pub const PIO_STEP_CAP: u32 = 25;
 
-/// The top of a `precise-dma` bench image's `steps-per-tick-limit`. The
-/// build's own limit is `step_ring::h7_dma`'s.
-pub const DMA_STEP_CAP: u32 = 25;
+/// The top of a `precise-dma` bench image's `steps-per-tick-limit`, within
+/// the pulse rule (one step per 1 us slot with both edges, one per two
+/// slots without). The build's own limit is `step_ring::h7_dma`'s.
+pub const DMA_STEP_CAP: u32 = 50;
 
 /// The top of a `precise-ring` bench image's `steps-per-tick-limit`. The
 /// build's own limit is its `step_event_ring::RingFamily`'s.

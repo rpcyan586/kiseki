@@ -1,0 +1,18 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Sovol Zero main board (STM32H750), precise-dma with a step on every STEP
+// edge (`step-edges "both"`), the drivers' SPI bus, the CAN bridge and the
+// analyser mirrors, which change level with their STEP pin.
+test-build board="sovol-zero-main" {
+    clippy
+}
+firmware { step-output "precise-dma"; step-edges "both"; }
+spi-bus "d" from="main:DRV-SPI-BUS"
+bridge "can" interface="can0"
+stepper-mirror {
+    stepper "Y" step="main:EXP1.7" dir="main:PRESSURE.6"   // PD8, PD9
+    stepper "Z" step="main:EXP1.1" dir="main:EXP1.4"       // PA8, PA9
+    stepper "X" dir="main:PRESSURE.5"                      // PD10
+}

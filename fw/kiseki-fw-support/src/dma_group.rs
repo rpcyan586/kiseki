@@ -34,8 +34,9 @@
 
 use crate::burst_group::BurstGroups;
 use crate::motor_group::{GROUPINGS, MAX_MOTOR_GROUPS, schedule_of, schedules};
+use crate::step::StepEdges;
 use crate::step_interval::Entry;
-use crate::step_ring::{GroupPins, MotorPins, Renderer, Ring, h7_dma_grouped};
+use crate::step_ring::{Edges, GroupPins, MotorPins, Renderer, Ring, h7_dma_grouped};
 use kiseki_proto::MotorGroupError;
 
 /// Ring of each motor's STEP pin for the limit table: `step_ring[m]`,
@@ -54,6 +55,7 @@ pub const fn dma_grouping_limit(
     groups: &[u8; MAX_MOTOR_GROUPS],
     joined: u8,
     cross_port: bool,
+    edges: StepEdges,
 ) -> u32 {
     // Per schedule (its leader's slot), the rings its members step on.
     let mut rings = [0u8; 8];
@@ -84,7 +86,13 @@ pub const fn dma_grouping_limit(
         }
         g = g.wrapping_add(1);
     }
-    let l = h7_dma_grouped(schedules(driven, groups, joined), placements, j, cross_port);
+    let l = h7_dma_grouped(
+        schedules(driven, groups, joined),
+        placements,
+        j,
+        cross_port,
+        edges,
+    );
     if l > u8::MAX as u32 {
         u8::MAX as u32
     } else {
@@ -100,11 +108,12 @@ pub const fn dma_grouping_limits(
     driven: u8,
     groups: &[u8; MAX_MOTOR_GROUPS],
     cross_port: bool,
+    edges: StepEdges,
 ) -> [u8; GROUPINGS] {
     let mut out = [0u8; GROUPINGS];
     let mut j = 0usize;
     while j < GROUPINGS {
-        out[j] = dma_grouping_limit(step_ring, driven, groups, j as u8, cross_port) as u8;
+        out[j] = dma_grouping_limit(step_ring, driven, groups, j as u8, cross_port, edges) as u8;
         j = j.wrapping_add(1);
     }
     out
@@ -220,9 +229,9 @@ impl<const M: usize, const P: usize> DmaGroups<M, P> {
     /// hands one over) cannot reach the pins: its steps count as lost
     /// (the board latches `StepRingOverflow`). Returns the steps placed.
     #[inline(always)]
-    pub fn render<const ST: u32>(
+    pub fn render<const ST: u32, E: Edges>(
         &self,
-        r: &mut Renderer<M, P, ST>,
+        r: &mut Renderer<M, P, ST, E>,
         rings: &[Ring; P],
         m: usize,
         e: &Entry,

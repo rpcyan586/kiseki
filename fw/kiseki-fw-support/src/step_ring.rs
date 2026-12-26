@@ -18,11 +18,20 @@
 //! | rule | value |
 //! |---|---|
 //! | STEP high | exactly 1 slot |
-//! | least period per motor | [`MIN_PERIOD`] = 2 slots |
+//! | least period per motor | [`min_period`] = 2 slots |
 //! | DIR change | at least 2 slots after the motor's last STEP set (1 after its fall); DIR on another ring than STEP: [`SKEW`] more |
 //! | DIR setup | the next STEP set at least 1 slot after the DIR change; DIR on another ring than STEP: [`SKEW`] more |
 //! | not in the past | every write at least [`AHEAD`] slots after the DMA's slot **at the store** (the device tick the board reads before each sample, not the tick's start) |
 //! | horizon | every write before `now + RING - G - AHEAD` ([`Renderer::horizon`]); beyond it the steps are lost ([`RingStats::lost`], the board latches `StepRingOverflow`) |
+//!
+//! With a step on both STEP edges ([`StepEdges::Both`]) a step is one word,
+//! the opposite of the motor's last one: the least period is 1 slot and a
+//! DIR change comes at least 1 slot after the last edge; the other rules
+//! are the same. The rings are written ahead of the pins, so the renderer
+//! keeps the level each STEP pin will have after the last step placed
+//! (`Renderer::up`). It learns the levels in one place, from the pins with
+//! the streams stopped, as playback is armed ([`Renderer::rebase`]): every
+//! path that drops placed steps ends in an arm before the next step.
 //!
 //! The rules hold per motor whatever ring a bit lands in: one pacing timer
 //! clocks every ring, so slot numbers are one time line for all ports (a
@@ -56,6 +65,7 @@
 //! of the period; amended 2026-12-12 by the reversal rule,
 //! [`reversal_limit`]: a tick at the limit must also hold a reversal).
 
+use crate::step::StepEdges;
 use crate::step_interval::Entry;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -78,8 +88,44 @@ pub const GATE_TICKS: u32 = 4;
 /// sample must take less than one slot (`AHEAD - 1`), the floor of the
 /// slot giving the other.
 pub const AHEAD: u32 = 2;
-/// Least period of one motor's steps, slots (STEP high 1, low at least 1).
-pub const MIN_PERIOD: u32 = 2;
+/// Least period of one motor's steps, slots: STEP high 1 and low at least
+/// 1, or with a step on both edges one slot per level.
+pub const fn min_period(edges: StepEdges) -> u32 {
+    match edges {
+        StepEdges::Rising => 2,
+        StepEdges::Both => 1,
+    }
+}
+
+/// How a [`Renderer`] knows which STEP edges step: at compile time
+/// ([`FixedEdges`], the firmware: the other mode's code is not in the
+/// image) or at run time (a [`StepEdges`], the simulator).
+pub trait Edges: Copy {
+    /// The edges that step.
+    fn edges(self) -> StepEdges;
+}
+
+impl Edges for StepEdges {
+    #[inline(always)]
+    fn edges(self) -> StepEdges {
+        self
+    }
+}
+
+/// The edges as a type: `BOTH` for [`StepEdges::Both`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FixedEdges<const BOTH: bool>;
+
+impl<const BOTH: bool> Edges for FixedEdges<BOTH> {
+    #[inline(always)]
+    fn edges(self) -> StepEdges {
+        if BOTH {
+            StepEdges::Both
+        } else {
+            StepEdges::Rising
+        }
+    }
+}
 /// The most slots one ring's stream can fall behind the pacer and still
 /// pass the board's position check ([`ring_offset`]: a ring is out of
 /// step beyond [`AHEAD`] slots, and a ring in step reads up to one slot
@@ -143,10 +189,43 @@ impl MotorPins {
     }
 }
 
+/// Whether the STEP pin with the active word `on` is active when its port's
+/// output levels are `levels` (its mirror has the same level).
+const fn step_active(on: u32, levels: u32) -> bool {
+    let low = on >> 16;
+    if low != 0 {
+        levels & low == 0
+    } else {
+        levels & on != 0
+    }
+}
+
+/// The motors whose STEP pin is active (bit per motor), from the output
+/// levels of each ring's port (ODR): what [`Renderer::rebase`] takes.
+pub fn step_levels<const M: usize, const P: usize>(pins: &[MotorPins; M], odr: &[u32; P]) -> u8 {
+    let mut up = 0u8;
+    for (m, p) in pins.iter().enumerate().take(MAX_MOTORS) {
+        if let Some(l) = odr.get(usize::from(p.step_ring))
+            && p.step_on != 0
+            && step_active(p.step_on, *l)
+        {
+            up |= motor_bit(m);
+        }
+    }
+    up
+}
+
+/// Motor `m`'s bit in a motor mask.
+#[inline(always)]
+const fn motor_bit(m: usize) -> u8 {
+    1u8 << (m & 7)
+}
+
 /// Per ring, the BSRR word that drives every STEP pin on its port
 /// inactive (the OR of [`MotorPins::step_off`] of the motors whose STEP is
 /// on that ring, mirror bits included when the map carries them). Every
-/// stop path writes it to each ring's port once the streams have stopped:
+/// stop path of a rising-edge image writes it to each ring's port once the
+/// streams have stopped (with a step on both edges no stop writes STEP):
 /// a stop between a step's set word and its reset word leaves STEP active
 /// otherwise, and the next step after the re-arm has no rising edge.
 pub const fn step_off_words<const M: usize, const P: usize>(pins: &[MotorPins; M]) -> [u32; P] {
@@ -354,6 +433,8 @@ struct Steps {
     end: u32,
     step_q: u32,
     n: u32,
+    /// The first step's word and the other one: a pulse's set and reset,
+    /// or with both edges the words the steps alternate between.
     on: u32,
     off: u32,
     last: u32,
@@ -439,9 +520,9 @@ const FAST_STEPS: u32 = (1 << 10) - 1;
 /// STEP reset word is the set word with its halves swapped (every real
 /// map: a STEP pin and its mirror). Then no difference of two slots
 /// reaches 2^31, so on the wrapping slot line `after` is `>` and `later`
-/// is the larger: `floor` is `later(earliest, last + MIN_PERIOD)` (or the
-/// earliest slot alone), a step at `max(ideal, floor)`, the next floor 2
-/// slots on. Every step placed is later than the one before and not
+/// is the larger: `floor` is `later(earliest, last + min_period)` (or the
+/// earliest slot alone), a step at `max(ideal, floor)`, the next floor
+/// [`min_period`] slots on. Every step placed is later than the one before and not
 /// before the present (`floor >= earliest > base`), so the ring's
 /// frontier, the motor's last step and the furthest write ahead
 /// ([`RingStats::ahead_max`]) are the last step's: [`Renderer::render`]
@@ -449,11 +530,13 @@ const FAST_STEPS: u32 = (1 << 10) - 1;
 /// Left (bits 0..10), moved (10..20) and late (20..30) in one word, the
 /// reset half by rotation: per step the four ring accesses (two
 /// read-modify-writes) and two reloads of stack arguments, nothing else
-/// in memory.
+/// in memory. With both edges a step is the one store of `on`, which then
+/// turns into the opposite edge's word by the same rotation.
 /// Returns that word and the slot of the last step placed.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn place_fast(
+fn place_fast<E: Edges>(
+    edges: E,
     ring: &Ring,
     floor: i32,
     horizon: i32,
@@ -463,6 +546,9 @@ fn place_fast(
     on: u32,
     n: u32,
 ) -> (u32, i32) {
+    let both = edges.edges() == StepEdges::Both;
+    let period = min_period(edges.edges()) as i32;
+    let mut on = on;
     let mut c = n;
     let mut acc = acc;
     let mut floor = floor;
@@ -471,14 +557,17 @@ fn place_fast(
         // The value after the last step may wrap; it is never read.
         acc = acc.wrapping_add(step_q as i32);
         let s = if ideal > floor { ideal } else { floor };
-        let s1 = s.wrapping_add(1);
+        // The last slot written: the reset half's, or the edge's own.
+        let s1 = s.wrapping_add(period).wrapping_sub(1);
         if s1 >= horizon {
             break;
         }
         if let Some(w) = ring.get((s as u32 & RMASK) as usize) {
             w.store(w.load(Ordering::Relaxed) | on, Ordering::Relaxed);
         }
-        if let Some(w) = ring.get((s1 as u32 & RMASK) as usize) {
+        if both {
+            on = on.rotate_left(16);
+        } else if let Some(w) = ring.get((s1 as u32 & RMASK) as usize) {
             w.store(
                 w.load(Ordering::Relaxed) | on.rotate_left(16),
                 Ordering::Relaxed,
@@ -488,14 +577,15 @@ fn place_fast(
             .wrapping_sub(1)
             .wrapping_add(u32::from(s != ideal) << 10)
             .wrapping_add(u32::from(s > end) << 20);
-        floor = s.wrapping_add(MIN_PERIOD as i32);
+        floor = s.wrapping_add(period);
     }
-    (c, floor.wrapping_sub(MIN_PERIOD as i32))
+    (c, floor.wrapping_sub(period))
 }
 
 /// The per-step loop of [`Renderer::render`] (module doc table): step `i`
 /// at its ideal slot, clamped to the earliest slot and the least period,
-/// set word in `s` and reset word in `s + 1`, until the horizon. Kept out
+/// set word in `s` and reset word in `s + 1` (both edges: one word in `s`,
+/// the two alternating), until the horizon. Kept out
 /// of line with every value in a local: inlined into the motion tick's
 /// large function its loop invariants and statistics lived on the stack
 /// and in `self`, one uncached load or store each per step on the H7
@@ -504,7 +594,9 @@ fn place_fast(
 /// folded in registers in the same order as one step at a time, so the
 /// result is the same on every input.
 #[inline(never)]
-fn place_steps(ring: &Ring, k: &mut Steps, q0: i32) -> Placed {
+fn place_steps<E: Edges>(edges: E, ring: &Ring, k: &mut Steps, q0: i32) -> Placed {
+    let both = edges.edges() == StepEdges::Both;
+    let period = min_period(edges.edges());
     let Steps {
         base,
         earliest,
@@ -512,8 +604,8 @@ fn place_steps(ring: &Ring, k: &mut Steps, q0: i32) -> Placed {
         end,
         step_q,
         n,
-        on,
-        off,
+        mut on,
+        mut off,
         mut last,
         mut has_last,
         mut frontier,
@@ -531,17 +623,19 @@ fn place_steps(ring: &Ring, k: &mut Steps, q0: i32) -> Placed {
         acc = acc.saturating_add(i64::from(step_q));
         let mut s = later(ideal, earliest);
         if has_last {
-            s = later(s, last.wrapping_add(MIN_PERIOD));
+            s = later(s, last.wrapping_add(period));
         }
-        // Set in `s`, reset in `s + 1`: both before the horizon.
-        let s1 = s.wrapping_add(1);
+        // Every word (set in `s`, reset in `s + 1`) before the horizon.
+        let s1 = s.wrapping_add(period).wrapping_sub(1);
         if !after(horizon, s1) {
             break;
         }
         if let Some(w) = ring.get((s & RMASK) as usize) {
             w.store(w.load(Ordering::Relaxed) | on, Ordering::Relaxed);
         }
-        if let Some(w) = ring.get((s1 & RMASK) as usize) {
+        if both {
+            core::mem::swap(&mut on, &mut off);
+        } else if let Some(w) = ring.get((s1 & RMASK) as usize) {
             w.store(w.load(Ordering::Relaxed) | off, Ordering::Relaxed);
         }
         let next = s1.wrapping_add(1);
@@ -572,9 +666,11 @@ fn place_steps(ring: &Ring, k: &mut Steps, q0: i32) -> Placed {
 
 /// The motion tick's side of the DMA playback: `M` motors into `P` rings,
 /// `ST` device ticks per slot (a constant: the slot arithmetic divides by
-/// it, and a division by a constant is a multiply with no panic path).
+/// it, and a division by a constant is a multiply with no panic path),
+/// `E` the STEP edges that step ([`Edges`]).
 #[derive(Clone, Copy, Debug)]
-pub struct Renderer<const M: usize, const P: usize, const ST: u32> {
+pub struct Renderer<const M: usize, const P: usize, const ST: u32, E = FixedEdges<false>> {
+    edges: E,
     pins: [MotorPins; M],
     /// Slots per motion tick.
     tick_slots: u32,
@@ -588,18 +684,28 @@ pub struct Renderer<const M: usize, const P: usize, const ST: u32> {
     cleared: [u32; P],
     /// Per ring: one past the last slot written.
     frontier: [u32; P],
+    /// Both edges only: the motors whose STEP pin is active once every
+    /// step placed has played (bit per motor).
+    up: u8,
     /// Statistics.
     pub stats: RingStats,
 }
 
 impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
+    /// [`Renderer::with_edges`] with a step on STEP's active edge.
+    pub fn new(pins: [MotorPins; M], tick_slots: u32) -> Option<Self> {
+        Self::with_edges(pins, tick_slots, FixedEdges)
+    }
+}
+
+impl<const M: usize, const P: usize, const ST: u32, E: Edges> Renderer<M, P, ST, E> {
     /// For `pins`, `ST` device ticks per slot (H7: 8 at 8 MHz) and a
     /// motion tick of `tick_slots` slots (H7: 50). `None`: a ring index
     /// `>= P`, more than [`MAX_MOTORS`] / [`MAX_RINGS`], a zero slot, or a
     /// motion tick so long that the gate and the placing lead do not fit
     /// the ring (`tick_slots * (GATE_TICKS + 3) + 2 * AHEAD > RING`), or
     /// `ST` above `i32::MAX` (the slot arithmetic is signed).
-    pub fn new(pins: [MotorPins; M], tick_slots: u32) -> Option<Self> {
+    pub fn with_edges(pins: [MotorPins; M], tick_slots: u32, edges: E) -> Option<Self> {
         if M > MAX_MOTORS
             || P > MAX_RINGS
             || P == 0
@@ -622,6 +728,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             return None;
         }
         Some(Self {
+            edges,
             pins,
             tick_slots,
             base_slot: 0,
@@ -629,6 +736,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             tracks: [Track::default(); M],
             cleared: [0; P],
             frontier: [0; P],
+            up: 0,
             stats: RingStats::default(),
         })
     }
@@ -650,21 +758,52 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
 
     /// Playback (re)starts: slot 0 begins at device tick `t_s`. Zeroes
     /// every ring and forgets every motor's last step and DIR level (the
-    /// first step of each motor writes its DIR again).
-    pub fn arm(&mut self, rings: &[Ring; P], t_s: u32) {
+    /// first step of each motor writes its DIR again). `up`: the motors
+    /// whose STEP pin is active now ([`step_levels`]), read from the pins
+    /// with the streams stopped; it matters with both edges only.
+    pub fn arm(&mut self, rings: &[Ring; P], t_s: u32, up: u8) {
         zero_rings(rings);
-        self.rebase(t_s);
+        self.rebase(t_s, up);
     }
 
     /// [`Renderer::arm`] without the zeroing: the rings are already zero
     /// (the board zeroes them before it starts the streams, then learns
     /// `t_s`).
-    pub fn rebase(&mut self, t_s: u32) {
+    pub fn rebase(&mut self, t_s: u32, up: u8) {
         self.base_slot = 0;
         self.base_tick = t_s;
         self.tracks = [Track::default(); M];
         self.cleared = [0; P];
         self.frontier = [0; P];
+        self.up = up;
+    }
+
+    #[inline(always)]
+    fn both(&self) -> bool {
+        self.edges.edges() == StepEdges::Both
+    }
+
+    #[inline(always)]
+    fn period(&self) -> u32 {
+        min_period(self.edges.edges())
+    }
+
+    /// Motor `m`'s next step's word and the other one ([`Steps`]).
+    #[inline(always)]
+    fn step_words(&self, m: usize, p: &MotorPins) -> (u32, u32) {
+        if self.both() && self.up & motor_bit(m) != 0 {
+            (p.step_off, p.step_on)
+        } else {
+            (p.step_on, p.step_off)
+        }
+    }
+
+    /// `placed` steps of each motor of `members` were placed.
+    #[inline(always)]
+    fn stepped(&mut self, members: u8, placed: u32) {
+        if self.both() && placed & 1 != 0 {
+            self.up ^= members;
+        }
     }
 
     /// The DMA's slot at device tick `now` (the slot playing then), kept as
@@ -783,6 +922,8 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             return 0;
         };
         let mut tr = tr;
+        let period = self.period();
+        let (on, off) = self.step_words(motor, &pins);
         self.stats.entries = self.stats.entries.wrapping_add(1);
         let base = self.base_slot;
         let Times {
@@ -804,7 +945,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         if tr.dir != dir {
             let mut d = earliest;
             if tr.has_last {
-                d = later(tr.last.wrapping_add(MIN_PERIOD).wrapping_add(skew), d);
+                d = later(tr.last.wrapping_add(period).wrapping_add(skew), d);
             }
             if !after(horizon, d) {
                 self.stats.lost = self.stats.lost.wrapping_add(n);
@@ -817,10 +958,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             tr.dir = dir;
             // The setup: the next STEP set at least one slot (plus the
             // skew across rings) after it.
-            tr.last = d
-                .wrapping_sub(MIN_PERIOD)
-                .wrapping_add(1)
-                .wrapping_add(skew);
+            tr.last = d.wrapping_sub(period).wrapping_add(1).wrapping_add(skew);
             tr.has_last = true;
         }
         let sr = usize::from(pins.step_ring);
@@ -837,7 +975,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         let (e_r, h_r, end_r, f_r) = (rel(earliest), rel(horizon), rel(end), rel(frontier));
         let floor = if tr.has_last {
             let l = rel(tr.last);
-            near(l).then(|| e_r.max(l.wrapping_add(MIN_PERIOD as i32)))
+            near(l).then(|| e_r.max(l.wrapping_add(period as i32)))
         } else {
             Some(e_r)
         };
@@ -850,7 +988,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             && (0..=FAST_SPAN).contains(&h_r)
             && near(end_r)
             && near(f_r)
-            && pins.step_off == pins.step_on.rotate_left(16);
+            && off == on.rotate_left(16);
         #[cfg(test)]
         paths::note([
             fast && floor.is_some(),
@@ -861,7 +999,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             !near(end_r),
             !near(f_r),
             !(0..=FAST_SPAN).contains(&e_r),
-            pins.step_off != pins.step_on.rotate_left(16),
+            off != on.rotate_left(16),
         ]);
         let Some(floor) = floor.filter(|_| fast) else {
             if let Some(t) = self.tracks.get_mut(motor) {
@@ -871,13 +1009,14 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         };
         // Every value below within 2^21 of zero: the sums are exact.
         let (c, last) = place_fast(
+            self.edges,
             ring,
             floor.wrapping_add(b0),
             h_r.wrapping_add(b0),
             end_r.wrapping_add(b0),
             step_q,
             q0.wrapping_add(b0 << 16),
-            pins.step_on,
+            on,
             n,
         );
         let last = last.wrapping_sub(b0);
@@ -885,15 +1024,15 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         if placed != 0 {
             tr.last = base.wrapping_add(last as u32);
             tr.has_last = true;
-            let next = last.wrapping_add(MIN_PERIOD as i32);
+            let next = last.wrapping_add(period as i32);
             if next > f_r
                 && let Some(f) = self.frontier.get_mut(sr)
             {
                 *f = base.wrapping_add(next as u32);
             }
-            // At least 1: every step is at or after the earliest slot,
+            // Positive: every step is at or after the earliest slot,
             // itself after the present.
-            let ahead = last.wrapping_add(1) as u32;
+            let ahead = next.wrapping_sub(1) as u32;
             if ahead > self.stats.ahead_max {
                 self.stats.ahead_max = ahead;
             }
@@ -902,6 +1041,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         if let Some(t) = self.tracks.get_mut(motor) {
             *t = tr;
         }
+        self.stepped(motor_bit(motor), placed);
         self.count(n, placed, moved, late)
     }
 
@@ -964,6 +1104,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         let (Some(ring), Some(&frontier)) = (rings.get(sr), self.frontier.get(sr)) else {
             return self.count(n, 0, 0, 0);
         };
+        let (on, off) = self.step_words(motor, &pins);
         let mut k = Steps {
             base: self.base_slot,
             earliest: t.earliest,
@@ -971,14 +1112,14 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             end: t.end,
             step_q: t.step_q,
             n,
-            on: pins.step_on,
-            off: pins.step_off,
+            on,
+            off,
             last: tr.last,
             has_last: tr.has_last,
             frontier,
             ahead_max: self.stats.ahead_max,
         };
-        let p = place_steps(ring, &mut k, t.q0);
+        let p = place_steps(self.edges, ring, &mut k, t.q0);
         tr.last = k.last;
         tr.has_last = k.has_last;
         if let Some(f) = self.frontier.get_mut(sr) {
@@ -988,6 +1129,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             *t = tr;
         }
         self.stats.ahead_max = k.ahead_max;
+        self.stepped(motor_bit(motor), p.placed);
         self.count(n, p.placed, p.moved, p.late)
     }
 
@@ -1007,7 +1149,9 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
     /// group's last step, so every ring gets the same slots (a member on
     /// the leader's ring rides in the same words). Afterwards every
     /// member's track holds the group's last step and its own direction,
-    /// so a split needs no hand-over and [`Renderer::pending`] counts each
+    /// so a split needs no hand-over (with both edges each member keeps the
+    /// level of its own STEP pin: the members may stand at different ones)
+    /// and [`Renderer::pending`] counts each
     /// member's unplayed steps from its own pins. Returns the steps placed
     /// (per schedule); the rest count in [`RingStats::lost`] once.
     pub fn render_group(
@@ -1022,6 +1166,14 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             return 0;
         }
         self.stats.entries = self.stats.entries.wrapping_add(1);
+        let period = self.period();
+        let own;
+        let (ons, offs) = if self.both() {
+            own = self.group_words(g.members);
+            (&own.0, &own.1)
+        } else {
+            (&g.step_on, &g.step_off)
+        };
         let base = self.base_slot;
         let t = self.times(e, now, n);
         let dir: i8 = if e.steps > 0 { 1 } else { -1 };
@@ -1052,7 +1204,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         if change {
             let mut d = t.earliest;
             if has_last {
-                d = later(last.wrapping_add(MIN_PERIOD).wrapping_add(g.skew), d);
+                d = later(last.wrapping_add(period).wrapping_add(g.skew), d);
             }
             if !after(t.horizon, d) {
                 self.stats.lost = self.stats.lost.wrapping_add(n);
@@ -1072,10 +1224,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
                 }
             }
             self.stats.dir_changes = self.stats.dir_changes.wrapping_add(1);
-            last = d
-                .wrapping_sub(MIN_PERIOD)
-                .wrapping_add(1)
-                .wrapping_add(g.skew);
+            last = d.wrapping_sub(period).wrapping_add(1).wrapping_add(g.skew);
             has_last = true;
         }
         let top = i64::from(t.q0)
@@ -1085,7 +1234,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         let (e_r, h_r, end_r) = (rel(t.earliest), rel(t.horizon), rel(t.end));
         let floor = if has_last {
             let l = rel(last);
-            near(l).then(|| e_r.max(l.wrapping_add(MIN_PERIOD as i32)))
+            near(l).then(|| e_r.max(l.wrapping_add(period as i32)))
         } else {
             Some(e_r)
         };
@@ -1096,8 +1245,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             && (0..=FAST_SPAN).contains(&h_r)
             && near(end_r);
         for r in 0..P {
-            let (Some(&on), Some(&off), Some(&f)) =
-                (g.step_on.get(r), g.step_off.get(r), self.frontier.get(r))
+            let (Some(&on), Some(&off), Some(&f)) = (ons.get(r), offs.get(r), self.frontier.get(r))
             else {
                 continue;
             };
@@ -1109,12 +1257,9 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
         // The first ring's result (every ring places the same slots).
         let mut res: Option<(Placed, u32, bool)> = None;
         for r in 0..P {
-            let (Some(ring), Some(&on), Some(&off), Some(&f)) = (
-                rings.get(r),
-                g.step_on.get(r),
-                g.step_off.get(r),
-                self.frontier.get(r),
-            ) else {
+            let (Some(ring), Some(&on), Some(&off), Some(&f)) =
+                (rings.get(r), ons.get(r), offs.get(r), self.frontier.get(r))
+            else {
                 continue;
             };
             if on == 0 {
@@ -1122,6 +1267,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             }
             let out = if let Some(floor) = floor {
                 let (c, l) = place_fast(
+                    self.edges,
                     ring,
                     floor.wrapping_add(b0),
                     h_r.wrapping_add(b0),
@@ -1137,13 +1283,13 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
                 if placed != 0 {
                     nl = base.wrapping_add(l as u32);
                     nh = true;
-                    let next = l.wrapping_add(MIN_PERIOD as i32);
+                    let next = l.wrapping_add(period as i32);
                     if next > rel(f)
                         && let Some(fr) = self.frontier.get_mut(r)
                     {
                         *fr = base.wrapping_add(next as u32);
                     }
-                    let ahead = l.wrapping_add(1) as u32;
+                    let ahead = next.wrapping_sub(1) as u32;
                     if ahead > self.stats.ahead_max {
                         self.stats.ahead_max = ahead;
                     }
@@ -1169,7 +1315,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
                     frontier: f,
                     ahead_max: self.stats.ahead_max,
                 };
-                let p = place_steps(ring, &mut k, t.q0);
+                let p = place_steps(self.edges, ring, &mut k, t.q0);
                 if let Some(fr) = self.frontier.get_mut(r) {
                     *fr = k.frontier;
                 }
@@ -1198,7 +1344,25 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
                 };
             }
         }
+        self.stepped(g.members, p.placed);
         self.count(n, p.placed, p.moved, p.late)
+    }
+
+    /// Both edges: per ring, the word of the next step of every motor of
+    /// `members`, each from its own STEP level, and the word after it.
+    fn group_words(&self, members: u8) -> ([u32; P], [u32; P]) {
+        let (mut on, mut off) = ([0; P], [0; P]);
+        for (m, p) in self.pins.iter().enumerate().take(MAX_MOTORS) {
+            let r = usize::from(p.step_ring);
+            if members & motor_bit(m) != 0
+                && let (Some(a), Some(b)) = (on.get_mut(r), off.get_mut(r))
+            {
+                let (x, y) = self.step_words(m, p);
+                *a |= x;
+                *b |= y;
+            }
+        }
+        (on, off)
     }
 
     #[inline(always)]
@@ -1213,7 +1377,7 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
 
     /// Steps placed but not played, per motor with their sign, when ring
     /// `r` has played every slot before `pos[r]` (the DMA positions at a
-    /// stop): the STEP set bits from each ring's position to the frontier,
+    /// stop): the STEP set bits (both edges: either STEP bit) from each ring's position to the frontier,
     /// the direction from the DIR words after them. Exact as long as the
     /// positions are within a ring's length behind the frontier.
     pub fn pending(&self, rings: &[Ring; P], pos: &[u32; P]) -> [i32; M] {
@@ -1234,15 +1398,17 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             *c = t.dir;
         }
         let mut s = top;
+        let both = self.both();
         while after(s, low) {
             s = s.wrapping_sub(1);
             for (m, p) in self.pins.iter().enumerate() {
+                let step = p.step_on | if both { p.step_off } else { 0 };
                 let played = pos
                     .get(usize::from(p.step_ring))
                     .is_none_or(|q| after(*q, s));
                 if !played
                     && let Some(w) = word(rings, p.step_ring, s)
-                    && w.load(Ordering::Relaxed) & p.step_on != 0
+                    && w.load(Ordering::Relaxed) & step != 0
                     && let (Some(o), Some(c)) = (out.get_mut(m), cur.get(m))
                 {
                     *o = o.wrapping_add(i32::from(*c));
@@ -1272,7 +1438,8 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
     /// A stop that drops what is not played (lock-out, `Shutdown`, a gate
     /// trip with steps pending): count the steps not played at the
     /// positions `pos` ([`Renderer::pending`]), zero every ring and forget
-    /// every motor's state; [`Renderer::arm`] restarts. Returns the steps
+    /// every motor's state; [`Renderer::arm`] restarts, with the levels
+    /// the pins have then. Returns the steps
     /// dropped (also in [`RingStats::dropped`]).
     pub fn drop_all(&mut self, rings: &[Ring; P], pos: &[u32; P]) -> u32 {
         let n = self
@@ -1281,7 +1448,8 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
             .fold(0u32, |a, x| a.wrapping_add(x.unsigned_abs()));
         let t = self.base_tick;
         let s = self.base_slot;
-        self.arm(rings, t);
+        // No level is kept: nothing is placed before the board's arm.
+        self.arm(rings, t, 0);
         // Keep the slot line (the board re-arms with a new `t_s`).
         self.base_slot = s;
         self.cleared = [s; P];
@@ -1304,10 +1472,13 @@ impl<const M: usize, const P: usize, const ST: u32> Renderer<M, P, ST> {
 /// levels (BSRR: reset bits, then set bits, set winning), reports every
 /// STEP edge to the active level with the direction its DIR pin shows, and
 /// counts violations of the slot rules (STEP low less than one slot or a
-/// period under [`MIN_PERIOD`], a DIR change in the slot of a STEP fall or
-/// while STEP is active, a STEP rise in the slot of a DIR change).
+/// period under [`min_period`], a DIR change in the slot of a STEP fall or
+/// while STEP is active, a STEP rise in the slot of a DIR change). With a
+/// step on both edges every edge is a step, and the violation is an edge
+/// in the slot of a DIR change.
 #[derive(Clone, Copy, Debug)]
 pub struct Decoder<const M: usize, const P: usize> {
+    edges: StepEdges,
     pins: [MotorPins; M],
     /// Pin levels per port (bit = pin).
     level: [u32; P],
@@ -1319,8 +1490,13 @@ pub struct Decoder<const M: usize, const P: usize> {
 }
 
 impl<const M: usize, const P: usize> Decoder<M, P> {
-    /// Every STEP pin inactive, every other pin low.
+    /// [`Decoder::with_edges`] with a step on STEP's active edge.
     pub fn new(pins: [MotorPins; M]) -> Self {
+        Self::with_edges(pins, StepEdges::Rising)
+    }
+
+    /// Every STEP pin inactive, every other pin low.
+    pub fn with_edges(pins: [MotorPins; M], edges: StepEdges) -> Self {
         let mut level = [0u32; P];
         for p in &pins {
             if p.step_on >> 16 != 0
@@ -1330,6 +1506,7 @@ impl<const M: usize, const P: usize> Decoder<M, P> {
             }
         }
         Self {
+            edges,
             pins,
             level,
             last_rise: [None; M],
@@ -1346,9 +1523,12 @@ impl<const M: usize, const P: usize> Decoder<M, P> {
 
     /// STEP of `motor` is at its active level.
     pub fn step_active(&self, motor: usize) -> bool {
-        self.pins
-            .get(motor)
-            .is_some_and(|p| self.high(p.step_ring, p.step_on) == (p.step_on >> 16 == 0))
+        motor < M && self.levels() & motor_bit(motor) != 0
+    }
+
+    /// The motors whose STEP pin is active ([`step_levels`]).
+    pub fn levels(&self) -> u8 {
+        step_levels(&self.pins, &self.level)
     }
 
     /// The direction `motor`'s DIR pin shows.
@@ -1364,24 +1544,17 @@ impl<const M: usize, const P: usize> Decoder<M, P> {
     /// does not play. `step(motor, dir)` per STEP edge to active, in motor
     /// order.
     pub fn play(&mut self, slot: u32, words: &[Option<u32>; P], mut step: impl FnMut(usize, i8)) {
-        let mut before_step = [false; M];
-        let mut before_dir = [0i8; M];
-        for m in 0..M {
-            if let (Some(a), Some(d)) = (before_step.get_mut(m), before_dir.get_mut(m)) {
-                *a = self.step_active(m);
-                *d = self.dir(m);
-            }
-        }
+        let up_before = self.levels();
+        let before_dir: [i8; M] = core::array::from_fn(|m| self.dir(m));
         for (l, w) in self.level.iter_mut().zip(words.iter()) {
             if let Some(w) = w {
                 *l = (*l & !(w >> 16)) | (w & 0xFFFF);
             }
         }
-        for m in 0..M {
-            let (Some(&was), Some(&was_dir)) = (before_step.get(m), before_dir.get(m)) else {
-                continue;
-            };
-            let now = self.step_active(m);
+        let up = self.levels();
+        for (m, &was_dir) in before_dir.iter().enumerate() {
+            let was = up_before & motor_bit(m) != 0;
+            let now = up & motor_bit(m) != 0;
             let dir = self.dir(m);
             let (Some(lr), Some(lf), Some(ld)) = (
                 self.last_rise.get(m).copied(),
@@ -1391,6 +1564,14 @@ impl<const M: usize, const P: usize> Decoder<M, P> {
                 continue;
             };
             let mut bad = false;
+            if self.edges == StepEdges::Both {
+                if now != was {
+                    bad = dir != was_dir;
+                    step(m, dir);
+                }
+                self.violations = self.violations.wrapping_add(u32::from(bad));
+                continue;
+            }
             if dir != was_dir {
                 // Hold: at least one slot after the fall, never while
                 // STEP is active.
@@ -1403,7 +1584,7 @@ impl<const M: usize, const P: usize> Decoder<M, P> {
                 // Setup and least period.
                 bad |= self.last_dir.get(m).copied().flatten() == Some(slot);
                 bad |= ld == Some(slot);
-                bad |= lr.is_some_and(|r| slot.wrapping_sub(r) < MIN_PERIOD);
+                bad |= lr.is_some_and(|r| slot.wrapping_sub(r) < min_period(self.edges));
                 bad |= lf == Some(slot);
                 if let Some(x) = self.last_rise.get_mut(m) {
                     *x = Some(slot);
@@ -1457,7 +1638,7 @@ pub struct RingLimit {
     /// Most whole steps per motor per motion tick (the advertised
     /// `max_steps_per_tick`).
     pub steps_per_tick: u32,
-    /// The pulse rule's bound: slots per tick over [`MIN_PERIOD`].
+    /// The pulse rule's bound: slots per tick over [`min_period`].
     pub pulse_limit: u32,
     /// Motors the bound assumes moving at once.
     pub motors: u32,
@@ -1468,18 +1649,16 @@ pub struct RingLimit {
 }
 
 impl RingLimit {
-    /// The limit for `motors` moving motors, a motion tick of `tick_slots`
-    /// slots and `period` CPU cycles of which the tick may take
-    /// `budget_quarters` / 4: the pulse rule's bound, lowered until the
-    /// modelled tick fits.
+    /// The limit for `motors` moving motors, at most `pulse` steps (the
+    /// pulse rule's bound) in a motion tick of `period` CPU cycles of which the tick may take
+    /// `budget_quarters` / 4: `pulse`, lowered until the modelled tick fits.
     pub const fn derive(
         cost: RingCost,
         motors: u32,
-        tick_slots: u32,
+        pulse: u32,
         period: u32,
         budget_quarters: u32,
     ) -> Self {
-        let pulse = tick_slots / MIN_PERIOD;
         let budget = (period / 4).saturating_mul(budget_quarters);
         let base = cost
             .other
@@ -1546,6 +1725,14 @@ impl RingLimit {
 /// up to 5 % above it at 25 (the measured curve bends down slightly
 /// above 16). The old fill's numbers were step 175, sample 1000, motor
 /// 400, other 2000 (hardware tests 374 and 376, K-659).
+///
+/// With a step on both edges `step` is an ESTIMATE on the slow side: the
+/// same 45, though [`place_fast`] takes 28 instructions per step there
+/// against 38 and one read-modify-write of a ring word against two (by
+/// count that is at most 34 cycles). [`Renderer::render_group`] then works
+/// out each group's words from its members' levels, which
+/// [`H7_DMA_GROUP_SAMPLE`] does not count: about 100 cycles per joined
+/// group, less than the slack in `step` from ten steps on.
 pub const H7_DMA_COST: RingCost = RingCost {
     step: 45,
     sample: 500,
@@ -1554,9 +1741,12 @@ pub const H7_DMA_COST: RingCost = RingCost {
 };
 
 /// DIR hold, slots: [`Renderer::render`] writes a DIR change at least
-/// this long after the motor's last STEP set (one slot after its fall),
-/// plus [`SKEW`] when DIR and STEP are on different rings.
-pub const DIR_HOLD: u32 = MIN_PERIOD;
+/// this long after the motor's last STEP set (one slot after its fall;
+/// with both edges one slot after its last edge), plus [`SKEW`] when DIR
+/// and STEP are on different rings.
+pub const fn dir_hold(edges: StepEdges) -> u32 {
+    min_period(edges)
+}
 /// DIR setup, slots: [`Renderer::render`] places the next STEP set at
 /// least this long after a DIR change, plus [`SKEW`] across rings.
 pub const DIR_SETUP: u32 = 1;
@@ -1569,9 +1759,9 @@ pub const fn dir_skew(cross_port: bool) -> u32 {
 
 /// The least gap, in slots, between a motor's last STEP set before a
 /// reversal and its first after it: the hold and the setup, each with the
-/// skew ([`Renderer::render`]). Against [`MIN_PERIOD`] in one direction.
-pub const fn reversal_gap(cross_port: bool) -> u32 {
-    DIR_HOLD
+/// skew ([`Renderer::render`]). Against [`min_period`] in one direction.
+pub const fn reversal_gap(cross_port: bool, edges: StepEdges) -> u32 {
+    dir_hold(edges)
         .saturating_add(DIR_SETUP)
         .saturating_add(dir_skew(cross_port).saturating_mul(2))
 }
@@ -1579,17 +1769,34 @@ pub const fn reversal_gap(cross_port: bool) -> u32 {
 /// The reversal rule (user decision 2026-12-12, amending decision 7; the
 /// analysis of K-702): the most steps per tick a motor can take in a tick
 /// of `tick_slots` slots that also holds one reversal, so a stream that
-/// reverses every tick at the limit never builds a backlog. `n` steps
-/// with one reversal take `(n - 1) * MIN_PERIOD + reversal_gap` slots of
-/// the tick's `tick_slots`: `floor((tick_slots - (reversal_gap -
-/// MIN_PERIOD)) / MIN_PERIOD)`. On the H7's 50 slots: 21 with DIR on
-/// another port than STEP, 24 on the same port. One step above it a
+/// reverses every tick at the limit never builds a backlog, and works off
+/// the one a late tick makes, a slot per tick ([`slots_in_hand`]). `n` steps
+/// with one reversal take `(n - 1) * min_period + reversal_gap` slots of
+/// the tick's `tick_slots` less those in hand: `floor((tick_slots -
+/// in_hand - (reversal_gap - min_period)) / min_period)`. On the H7's 50
+/// slots: 21 with DIR on another port than STEP, 24 on the same port; with
+/// both edges 42 and 48. Where the steps take more than the tick's slots, a
 /// stream reversing every tick falls behind every tick until its steps
 /// pass the ring's horizon (`StepRingOverflow`). A device's limit takes
 /// `cross_port` = any driven motor has DIR on another port than STEP.
-pub const fn reversal_limit(tick_slots: u32, cross_port: bool) -> u32 {
-    let extra = reversal_gap(cross_port).saturating_sub(MIN_PERIOD);
-    tick_slots.saturating_sub(extra) / MIN_PERIOD
+pub const fn reversal_limit(tick_slots: u32, cross_port: bool, edges: StepEdges) -> u32 {
+    let period = min_period(edges);
+    let extra = reversal_gap(cross_port, edges).saturating_sub(period);
+    tick_slots
+        .saturating_sub(slots_in_hand(edges))
+        .saturating_sub(extra)
+        / period
+}
+
+/// The slots of a tick [`reversal_limit`] leaves free, so that the backlog
+/// of a late tick drains. With both edges the steps could fill the tick
+/// exactly, and the backlog would stay. On rising edges a step is two slots
+/// and the division leaves one over on the H7's tick by itself.
+pub const fn slots_in_hand(edges: StepEdges) -> u32 {
+    match edges {
+        StepEdges::Rising => 0,
+        StepEdges::Both => 1,
+    }
 }
 
 /// Slots per motion tick of an H7 precise-dma build: 20 kHz (user
@@ -1608,15 +1815,18 @@ pub const H7_SLOT_TICKS: u32 = 8;
 /// same-port; user decision 2026-12-12). The cost model alone gives 25
 /// for one to seven motors and 21 for eight, so with today's constants
 /// the reversal rule decides: 21 cross-port, 24 same-port, at every
-/// motor count up to eight.
-pub const fn h7_dma(motors: u32, cross_port: bool) -> RingLimit {
-    h7_dma_model(motors).capped(H7_DMA_COST, reversal_limit(H7_TICK_SLOTS, cross_port))
+/// motor count up to eight. With both edges the pulse rule gives 50 and
+/// the reversal rule 42 or 48; from five motors the cost model decides.
+pub const fn h7_dma(motors: u32, cross_port: bool, edges: StepEdges) -> RingLimit {
+    let rev = reversal_limit(H7_TICK_SLOTS, cross_port, edges);
+    h7_dma_model(motors, edges).capped(H7_DMA_COST, rev)
 }
 
 /// [`h7_dma`] without the reversal rule: what the cost model and the
 /// pulse rule alone allow.
-pub const fn h7_dma_model(motors: u32) -> RingLimit {
-    RingLimit::derive(H7_DMA_COST, motors, H7_TICK_SLOTS, H7_TICK_CYCLES, 3)
+pub const fn h7_dma_model(motors: u32, edges: StepEdges) -> RingLimit {
+    let pulse = H7_TICK_SLOTS / min_period(edges);
+    RingLimit::derive(H7_DMA_COST, motors, pulse, H7_TICK_CYCLES, 3)
 }
 
 /// Per sample of a joined group (not per member), on top of the
@@ -1641,15 +1851,21 @@ pub const H7_DMA_GROUP_SAMPLE: u32 = 100;
 /// limit, user decision 2026-12-20). With every motor its own schedule
 /// (`schedules = placements = motors`, `joined = 0`) it is
 /// [`h7_dma`]`(motors, cross_port)`.
-pub const fn h7_dma_grouped(schedules: u32, placements: u32, joined: u32, cross_port: bool) -> u32 {
+pub const fn h7_dma_grouped(
+    schedules: u32,
+    placements: u32,
+    joined: u32,
+    cross_port: bool,
+    edges: StepEdges,
+) -> u32 {
     let c = H7_DMA_COST;
     let budget = (H7_TICK_CYCLES / 4).saturating_mul(3);
     let base = c
         .other
         .saturating_add(schedules.saturating_mul(c.motor.saturating_add(c.sample)))
         .saturating_add(joined.saturating_mul(H7_DMA_GROUP_SAMPLE));
-    let pulse = H7_TICK_SLOTS / MIN_PERIOD;
-    let rev = reversal_limit(H7_TICK_SLOTS, cross_port);
+    let pulse = H7_TICK_SLOTS / min_period(edges);
+    let rev = reversal_limit(H7_TICK_SLOTS, cross_port, edges);
     let mut l = if pulse < rev { pulse } else { rev };
     while l > 0 && base.saturating_add(placements.saturating_mul(l).saturating_mul(c.step)) > budget
     {
@@ -1659,19 +1875,26 @@ pub const fn h7_dma_grouped(schedules: u32, placements: u32, joined: u32, cross_
 }
 
 const _: () = {
+    use StepEdges::{Both, Rising};
     let mut m = 1;
     while m <= MAX_MOTORS as u32 {
-        assert!(h7_dma_grouped(m, m, 0, true) == h7_dma(m, true).steps_per_tick);
-        assert!(h7_dma_grouped(m, m, 0, false) == h7_dma(m, false).steps_per_tick);
+        let mut k = 0;
+        while k < 4 {
+            let (cross, e) = (k & 1 != 0, if k & 2 != 0 { Both } else { Rising });
+            assert!(h7_dma_grouped(m, m, 0, cross, e) == h7_dma(m, cross, e).steps_per_tick);
+            k += 1;
+        }
         m += 1;
     }
+    assert!(h7_dma_model(3, Rising).steps_per_tick == 25);
+    assert!(reversal_limit(H7_TICK_SLOTS, true, Rising) == 21);
+    assert!(reversal_limit(H7_TICK_SLOTS, false, Rising) == 24);
+    assert!(reversal_limit(H7_TICK_SLOTS, true, Both) == 42);
+    assert!(reversal_limit(H7_TICK_SLOTS, false, Both) == 48);
+    // The Sovol Zero: three motors, X with DIR on PD7 and STEP on PE1.
+    assert!(h7_dma(3, true, Rising).steps_per_tick == 21);
+    assert!(h7_dma(3, true, Both).steps_per_tick == 42);
 };
-
-const _: () = assert!(h7_dma_model(3).steps_per_tick == 25);
-const _: () = assert!(reversal_limit(H7_TICK_SLOTS, true) == 21);
-const _: () = assert!(reversal_limit(H7_TICK_SLOTS, false) == 24);
-// The Sovol Zero: three motors, X with DIR on PD7 and STEP on PE1.
-const _: () = assert!(h7_dma(3, true).steps_per_tick == 21);
 
 #[cfg(test)]
 #[path = "step_ring_tests.rs"]

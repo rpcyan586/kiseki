@@ -1,0 +1,16 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Octopus V1.1 H723, precise-dma with a step on every STEP edge
+// (`step-edges "both"`) and motor groups: the group render with members at
+// different STEP levels. A TMC2209 module in every socket.
+test-build board="btt-octopus-v1.1-h723" {
+    clippy
+}
+firmware {
+    step-output "precise-dma"
+    step-edges "both"
+    socket-modules "MOTOR0=tmc2209" "MOTOR1=tmc2209" "MOTOR2=tmc2209" "MOTOR3=tmc2209" "MOTOR4=tmc2209" "MOTOR5=tmc2209" "MOTOR6=tmc2209" "MOTOR7=tmc2209"
+    motor-groups "MOTOR0+MOTOR1" "MOTOR4+MOTOR5+MOTOR6+MOTOR7"
+}

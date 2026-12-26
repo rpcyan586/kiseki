@@ -415,11 +415,14 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
     }
     if let Some(s) = &fw.step_edges {
         if s.value == "both"
-            && let Some(o) = fw.step_output.as_ref().filter(|o| o.value != "burst")
+            && let Some(o) = fw
+                .step_output
+                .as_ref()
+                .filter(|o| !matches!(o.value.as_str(), "burst" | "precise-dma"))
         {
             return Err(format!(
                 "device `{}`: `step-edges \"both\"` ({}) is built for `step-output \"burst\"` \
-                 only, not \"{}\" ({}); remove one of them",
+                 and `\"precise-dma\"` only, not \"{}\" ({}); remove one of them",
                 d.name,
                 at(&s.origin),
                 o.value,
