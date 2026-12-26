@@ -202,9 +202,8 @@ axis "y" {
         retract 60
     }
 }
-// The 300 mm bed, in nozzle X/Y; this limits no move.
-// VERIFY: the Y position is inferred: the front edge at Y 0, with the tool
-// docks in front of it (Y below 0).
+// The 300 mm bed, in nozzle X/Y; this limits no move. Its front edge is at
+// Y 0, with the tool docks in front of it (Y below 0).
 bed-bounds {
     min 0 0
     max 300 300
