@@ -1,0 +1,17 @@
+[package]
+name = "kiseki-fw-f042"
+description = "Kiseki sensor-only device firmware for the STM32F042: one loop on register-level drivers, one LDC1612 eddy probe, one link (USB or CAN)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cortex-m = "0.7.7"
+cortex-m-rt = "0.7.5"
+kiseki-fw-core = { path = "../../crates/kiseki-fw-core", features = ["sensor-only"] }
+kiseki-fw-support = { path = "../kiseki-fw-support" }
+kiseki-link = { path = "../../crates/kiseki-link", default-features = false }
+kiseki-proto = { path = "../../crates/kiseki-proto", default-features = false }
+stm32-metapac = { version = "21.0.0", features = ["stm32f042g6", "rt"] }

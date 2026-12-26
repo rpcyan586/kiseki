@@ -1125,7 +1125,21 @@ dependencies = [
  "kiseki-link",
  "kiseki-motion-eval",
  "kiseki-proto",
+ "postcard",
  "serde",
+]
+
+[[package]]
+name = "kiseki-fw-f042"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "kiseki-fw-core",
+ "kiseki-fw-support",
+ "kiseki-link",
+ "kiseki-proto",
+ "stm32-metapac",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["kiseki-fw-stm32", "kiseki-fw-rp", "kiseki-fw-support", "rp-pio-can", "rp-pio-can-example"]
+members = ["kiseki-fw-stm32", "kiseki-fw-f042", "kiseki-fw-rp", "kiseki-fw-support", "rp-pio-can", "rp-pio-can-example"]
 # Images are built with `cargo fw` (fw/README.md). A bare `cargo
 # build` here reaches the STM32 firmware's build script, which fails at once
 # naming the tool (no options file, no default board).
-default-members = ["kiseki-fw-stm32", "kiseki-fw-support"]
+default-members = ["kiseki-fw-stm32", "kiseki-fw-f042", "kiseki-fw-support"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,6 +36,12 @@ opt-level = "s"
 
 [profile.release-small.package.kiseki-motion-eval]
 opt-level = 2
+
+# The STM32F042 (32 KiB of flash): size over speed everywhere, the
+# deterministic evaluator included (nothing calls it there).
+[profile.release-tiny]
+inherits = "release"
+opt-level = "z"
 
 [profile.dev]
 opt-level = "s"

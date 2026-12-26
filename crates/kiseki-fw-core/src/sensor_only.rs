@@ -244,6 +244,9 @@ impl SensorDevice {
         }
         let k = h.key;
         let mut writes = false;
+        // `host_liveness` of the key, looked up at compile time: its table
+        // holds every endpoint's path.
+        let live;
         macro_rules! req {
             ($t:ty, |$r:ident| $e:expr) => {
                 match decode::<$t>(b) {
@@ -268,6 +271,7 @@ impl SensorDevice {
             };
         }
         if k == Identify::REQ_ID {
+            live = const { host_liveness(Identify::REQ_ID) };
             let id = Identity {
                 protocol_version: PROTOCOL_VERSION,
                 schema_hash: SCHEMA_HASH,
@@ -278,19 +282,25 @@ impl SensorDevice {
             };
             self.reply(out, &h, Identify::RESP_ID, &id);
         } else if k == Describe::REQ_ID {
+            live = const { host_liveness(Describe::REQ_ID) };
             let info = self.describe();
             self.reply(out, &h, Describe::RESP_ID, &info);
         } else if k == ChipIdEp::REQ_ID {
+            live = const { host_liveness(ChipIdEp::REQ_ID) };
             let uid_hash = identity::uid_hash(&self.id.uid);
             self.reply(out, &h, ChipIdEp::RESP_ID, &ChipId { uid_hash });
         } else if k == GetClock::REQ_ID {
+            live = const { host_liveness(GetClock::REQ_ID) };
             self.reply(out, &h, GetClock::RESP_ID, &ClockSample { tick: at });
         } else if k == HostAliveEp::REQ_ID {
+            live = const { host_liveness(HostAliveEp::REQ_ID) };
             self.reply(out, &h, HostAliveEp::RESP_ID, &ClockSample { tick: at });
         } else if k == HaltEp::REQ_ID {
+            live = const { host_liveness(HaltEp::REQ_ID) };
             self.slots = [None; MAX_GROUPS];
             self.reply(out, &h, HaltEp::RESP_ID, &HaltAck { tick: hal.now() });
         } else if k == ClearFaultEp::REQ_ID {
+            live = const { host_liveness(ClearFaultEp::REQ_ID) };
             let cleared = if self.locked_out {
                 // Said again, ahead of the answer, for a host that missed it.
                 if let Some(f) = self.fault {
@@ -313,15 +323,18 @@ impl SensorDevice {
                 },
             );
         } else if k == GroupStopTopic::TOPIC_ID {
+            live = const { host_liveness(GroupStopTopic::TOPIC_ID) };
             // No motors: nothing to stop.
             topic!(GroupRef, |_r| {});
         } else if k == GroupAliveTopic::TOPIC_ID {
+            live = const { host_liveness(GroupAliveTopic::TOPIC_ID) };
             topic!(GroupRef, |r| {
                 if !self.slots.iter().flatten().any(|g| g.id == r) {
                     self.alive_unmatched = self.alive_unmatched.saturating_add(1);
                 }
             });
         } else if k == GroupJoinEp::REQ_ID {
+            live = const { host_liveness(GroupJoinEp::REQ_ID) };
             let res: JoinResult = req!(GroupJoin, |_r| Err(if self.fault.is_some() {
                 GroupError::Faulted
             } else {
@@ -329,12 +342,15 @@ impl SensorDevice {
             }));
             self.reply(out, &h, GroupJoinEp::RESP_ID, &res);
         } else if k == TriggerArmEp::REQ_ID {
+            live = const { host_liveness(TriggerArmEp::REQ_ID) };
             let res = req!(TriggerArm, |r| self.arm(r, hal.now()));
             self.reply(out, &h, TriggerArmEp::RESP_ID, &res);
         } else if k == GroupDisarmEp::REQ_ID {
+            live = const { host_liveness(GroupDisarmEp::REQ_ID) };
             let ack = req!(GroupRef, |r| self.disarm(r));
             self.reply(out, &h, GroupDisarmEp::RESP_ID, &ack);
         } else if k == GroupListEp::REQ_ID {
+            live = const { host_liveness(GroupListEp::REQ_ID) };
             let mut l = GroupList {
                 armings: [None; MAX_WIRE_GROUPS],
             };
@@ -343,6 +359,7 @@ impl SensorDevice {
             }
             self.reply(out, &h, GroupListEp::RESP_ID, &l);
         } else if k == InputReadEp::REQ_ID {
+            live = const { host_liveness(InputReadEp::REQ_ID) };
             let none = InputLevels {
                 count: 0,
                 levels: 0,
@@ -351,15 +368,18 @@ impl SensorDevice {
             };
             self.reply(out, &h, InputReadEp::RESP_ID, &none);
         } else if k == HostTimeoutEp::REQ_ID {
+            live = const { host_liveness(HostTimeoutEp::REQ_ID) };
             let res = req!(HostTimeoutReq, |r| {
                 writes = r.is_some();
                 self.set_host_timeout(r)
             });
             self.reply(out, &h, HostTimeoutEp::RESP_ID, &res);
         } else if k == BootloaderEnterEp::REQ_ID {
+            live = const { host_liveness(BootloaderEnterEp::REQ_ID) };
             let res = req!(BootloaderEnter, |r| self.enter_bootloader(r));
             self.reply(out, &h, BootloaderEnterEp::RESP_ID, &res);
         } else if k == EddyProbeConfigEp::REQ_ID {
+            live = const { host_liveness(EddyProbeConfigEp::REQ_ID) };
             // An accepted job answers when it is done.
             let r = req!(EddyProbeConfig, |r| self.configure(h, r));
             if let Err(e) = r {
@@ -367,9 +387,11 @@ impl SensorDevice {
                 self.reply(out, &h, EddyProbeConfigEp::RESP_ID, &res);
             }
         } else if k == EddyProbeStreamEp::REQ_ID {
+            live = const { host_liveness(EddyProbeStreamEp::REQ_ID) };
             let res = req!(EddyProbeStream, |r| self.stream(r));
             self.reply(out, &h, EddyProbeStreamEp::RESP_ID, &res);
         } else if k == EddyProbeStatsEp::REQ_ID {
+            live = const { host_liveness(EddyProbeStatsEp::REQ_ID) };
             let res: EddyProbeStatsResult = req!(u8, |p| if p == 0 {
                 Ok(self.eddy.eddy_poll.take())
             } else {
@@ -377,6 +399,7 @@ impl SensorDevice {
             });
             self.reply(out, &h, EddyProbeStatsEp::RESP_ID, &res);
         } else if k == SystemInfoEp::REQ_ID {
+            live = const { host_liveness(SystemInfoEp::REQ_ID) };
             let info = SystemInfo {
                 bootloader: self.cfg.bootloader,
                 reset_cause: self.cfg.reset_cause,
@@ -385,6 +408,7 @@ impl SensorDevice {
             };
             self.reply(out, &h, SystemInfoEp::RESP_ID, &info);
         } else if k == LinkStatsEp::REQ_ID {
+            live = const { host_liveness(LinkStatsEp::REQ_ID) };
             let mut s = hal.link_counters();
             s.rx_bad = self.bad;
             s.alive_unmatched = self.alive_unmatched;
@@ -393,7 +417,7 @@ impl SensorDevice {
             return self.wire_error(out, &h, WireError::UnknownKey);
         }
         self.host_seen = true;
-        if match host_liveness(k) {
+        if match live {
             Some(Liveness::Counts) => true,
             Some(Liveness::OnWrite) => writes,
             Some(Liveness::Never) | None => false,

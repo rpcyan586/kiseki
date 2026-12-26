@@ -65,6 +65,8 @@
 //! * [`i2c`] (no_std): generic I2C bus logic: timing and timeouts, built-bus
 //!   matching, bus health, bus recovery (9 clocks + STOP), register frames.
 //! * [`ldc1612`] (no_std): eddy probe chip registers, STATUS decisions.
+//! * [`ldc1612_poll`] (no_std): the LDC1612 session as a step of one loop,
+//!   for a firmware without an executor.
 //! * [`neopixel`] (no_std): addressable LED (WS2812B/SK6812) bit timing
 //!   for a timer clock, the compare-word encoder, a datasheet-window decoder.
 //! * [`pio_gate`] (no_std): when that step output may run: its state
@@ -91,6 +93,8 @@
 //!   hardware: where a circular receive DMA is (NDTR and the half-ring
 //!   count), the reader (no byte twice, overrun and restart), line errors
 //!   counted once.
+//! * [`usb_cdc`] (no_std): a CDC-ACM device's control pipe and outgoing
+//!   packets, for a firmware that drives the USB block by registers.
 //! * [`usb_session`] (no_std): when a USB CDC-ACM link ends the host
 //!   session (configuration, DTR change, suspend, failed read).
 //! * [`tables`] (feature `build`, std): maps a resolved board file to the
@@ -145,6 +149,7 @@ pub mod i2c;
 pub mod irq_cell;
 pub mod irq_prio;
 pub mod ldc1612;
+pub mod ldc1612_poll;
 #[cfg(any(feature = "ldc1612-task", test))]
 pub mod ldc1612_task;
 pub mod lis2dw12;
@@ -187,6 +192,7 @@ pub mod tick_stats;
 pub mod tx_room;
 pub mod uart_link;
 pub mod uart_rx;
+pub mod usb_cdc;
 pub mod usb_session;
 
 #[cfg(feature = "build")]
