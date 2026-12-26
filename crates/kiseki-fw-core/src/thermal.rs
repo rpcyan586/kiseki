@@ -11,7 +11,10 @@
 //!   value. Every [`REPORT_HZ`]-th of a second the device checks every
 //!   configured heater's limits on the sums and publishes a
 //!   [`ThermalReport`] (raw values only: conversion to temperature is host
-//!   knowledge).
+//!   knowledge). A channel that converts at its own pace
+//!   ([`Thermal::adc_paced`], an RTD converter) reports the mean of the
+//!   readings taken in the period instead of the sum, or a fault value (0
+//!   or full scale) if there was one.
 //! * **Outputs**: heaters and PWM outputs are switched by software
 //!   time-proportioning (PWM) at motion-tick resolution: heaters with the
 //!   configured period (`HeaterConfig::pwm_period_ms`), PWM outputs at
@@ -39,6 +42,11 @@ pub const PWM_OUTPUT_HZ: u32 = 100;
 /// Most PWM outputs fw-core drives.
 pub const MAX_PWM_OUTPUTS: usize = 4;
 pub use kiseki_proto::{MAX_RUNAWAY_WINDOW_MS, MAX_STUCK_REPORTS};
+/// Full scale of a paced channel's reading: an ADC channel's sum at full
+/// scale.
+const PACED_FULL: u16 = 65_520;
+/// In [`ThermalCore::got`]: the period had a fault value, which `acc` holds.
+const GOT_FAULT: u8 = u8::MAX;
 /// Consecutive reports without a conversion before `SensorStale`.
 const STALE_REPORTS: u8 = 2;
 
@@ -58,6 +66,17 @@ pub trait Thermal {
     /// Called from the motion-tick path: must be a cheap read.
     fn adc_read(&mut self, _channel: u8) -> Option<u16> {
         None
+    }
+    /// Channel `channel` delivers whole report values (the scale of the
+    /// [`OVERSAMPLE`] sum) at its own pace, slower than it is polled: an RTD
+    /// converter. Its report is the rounded mean of the readings taken in
+    /// the period, missing only when there was none; a 0 or a full scale
+    /// (65 520) among them, which stand for a sensor fault, is the whole
+    /// report. Must not change while
+    /// the device runs. Default: no, an ADC channel, which has a new
+    /// conversion at every poll.
+    fn adc_paced(&self, _channel: u8) -> bool {
+        false
     }
     /// Heaters (board `heater`s in order), at most [`MAX_WIRE_HEATERS`].
     fn heater_count(&self) -> u8 {
@@ -322,7 +341,8 @@ pub(crate) struct ThermalCore {
     heaters: [HeaterState; MAX_WIRE_HEATERS],
     outputs: [PwmOutputState; MAX_PWM_OUTPUTS],
     acc: [u32; MAX_WIRE_ADC],
-    invalid: [bool; MAX_WIRE_ADC],
+    /// Readings in `acc`; [`GOT_FAULT`]: a paced channel's fault value.
+    got: [u8; MAX_WIRE_ADC],
     samples: u8,
     next_sample: Tick,
     sample_ticks: u32,
@@ -360,7 +380,7 @@ impl ThermalCore {
                 ..PwmOutputState::OFF
             }; MAX_PWM_OUTPUTS],
             acc: const { [0; MAX_WIRE_ADC] },
-            invalid: const { [false; MAX_WIRE_ADC] },
+            got: const { [0; MAX_WIRE_ADC] },
             samples: 0,
             next_sample: now.wrapping_add(sample_ticks),
             sample_ticks,
@@ -690,16 +710,15 @@ impl ThermalCore {
         }
         let nc = usize::from(Self::channels(hal));
         for ch in 0..nc {
-            match hal.adc_read(ch as u8) {
-                Some(v) => {
-                    if let Some(a) = self.acc.get_mut(ch) {
-                        *a = a.saturating_add(u32::from(v));
-                    }
-                }
-                None => {
-                    if let Some(x) = self.invalid.get_mut(ch) {
-                        *x = true;
-                    }
+            if let Some(v) = hal.adc_read(ch as u8)
+                && let (Some(a), Some(n)) = (self.acc.get_mut(ch), self.got.get_mut(ch))
+            {
+                if (v == 0 || v >= PACED_FULL) && hal.adc_paced(ch as u8) {
+                    *a = u32::from(v);
+                    *n = GOT_FAULT;
+                } else if *n != GOT_FAULT {
+                    *a = a.saturating_add(u32::from(v));
+                    *n = n.saturating_add(1);
                 }
             }
         }
@@ -710,20 +729,28 @@ impl ThermalCore {
         self.samples = 0;
         let mut raw = [0u16; MAX_WIRE_ADC];
         for ch in 0..nc {
-            let inv = self.invalid.get(ch).copied().unwrap_or(true);
+            let got = self.got.get(ch).copied().unwrap_or(0);
             let sum = self.acc.get(ch).copied().unwrap_or(0);
+            let value = if got == GOT_FAULT {
+                Some(sum)
+            } else if hal.adc_paced(ch as u8) {
+                // The rounded mean of what came; `None` for no reading.
+                let n = u32::from(got);
+                sum.saturating_add(n / 2).checked_div(n)
+            } else {
+                // One missing conversion makes the sum meaningless.
+                (got == OVERSAMPLE).then_some(sum)
+            };
             if let Some(r) = raw.get_mut(ch) {
-                *r = if inv {
-                    RAW_INVALID
-                } else {
-                    u16::try_from(sum)
+                *r = value.map_or(RAW_INVALID, |v| {
+                    u16::try_from(v)
                         .unwrap_or(RAW_INVALID - 1)
                         .min(RAW_INVALID - 1)
-                };
+                });
             }
         }
         self.acc = [0; MAX_WIRE_ADC];
-        self.invalid = [false; MAX_WIRE_ADC];
+        self.got = [0; MAX_WIRE_ADC];
         self.last_raw = raw;
         // Safety checks.
         for (i, h) in self.heaters.iter_mut().enumerate().take(nh) {

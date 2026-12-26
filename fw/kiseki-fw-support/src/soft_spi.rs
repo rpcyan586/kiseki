@@ -298,7 +298,7 @@ where
 }
 
 /// Pending once, woken at once: every other ready task runs first.
-async fn yield_once() {
+pub(crate) async fn yield_once() {
     let mut yielded = false;
     core::future::poll_fn(|cx| {
         if yielded {

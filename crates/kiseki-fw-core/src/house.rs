@@ -726,6 +726,9 @@ impl<H: Thermal, const M: usize, const Q: usize> Thermal for Guarded<'_, '_, H, 
     fn adc_read(&mut self, channel: u8) -> Option<u16> {
         self.hal.adc_read(channel)
     }
+    fn adc_paced(&self, channel: u8) -> bool {
+        self.hal.adc_paced(channel)
+    }
     fn heater_count(&self) -> u8 {
         self.hal.heater_count()
     }

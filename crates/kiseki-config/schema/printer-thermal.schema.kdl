@@ -30,7 +30,7 @@ node "heater" parent="" repeat="keyed" {
 node "sensor-type" parent="heater" required=#true {
     help "The thermistor's curve: a built-in part, or \"beta\", \"steinhart-hart\" or \"points\" with your own numbers."
     doc "thermal.md#sensor-models"
-    arg "type" type="enum" enum="epcos-b57560g104f semitec-104nt-4-r025h42g semitec-104nt-4-r025h43g ntc-100k-3950 pt1000 beta steinhart-hart points" required=#true help="A built-in curve, or `beta` (r25=, beta=), `steinhart-hart` (a=, b=, c=), `points` (three `point` children)"
+    arg "type" type="enum" enum="epcos-b57560g104f semitec-104nt-4-r025h42g semitec-104nt-4-r025h43g ntc-100k-3950 pt100 pt1000 beta steinhart-hart points" required=#true help="A built-in curve, or `beta` (r25=, beta=), `steinhart-hart` (a=, b=, c=), `points` (three `point` children)"
     prop "r25" type="f64" unit="ohm" range="0.." help="`beta` only: resistance at 25 °C, above 0"
     prop "beta" type="f64" unit="K" range="0.." help="`beta` only: the beta coefficient, above 0"
     prop "a" type="f64" range="0.." help="`steinhart-hart` only: coefficient a, above 0"
@@ -95,7 +95,7 @@ node "temperature-sensor" parent="" repeat="keyed" {
 node "sensor-type" parent="temperature-sensor" required=#true {
     help "The thermistor's curve: a built-in part, or \"beta\", \"steinhart-hart\" or \"points\" with your own numbers."
     doc "thermal.md#sensor-models"
-    arg "type" type="enum" enum="epcos-b57560g104f semitec-104nt-4-r025h42g semitec-104nt-4-r025h43g ntc-100k-3950 pt1000 beta steinhart-hart points" required=#true help="A built-in curve, or `beta` (r25=, beta=), `steinhart-hart` (a=, b=, c=), `points` (three `point` children)"
+    arg "type" type="enum" enum="epcos-b57560g104f semitec-104nt-4-r025h42g semitec-104nt-4-r025h43g ntc-100k-3950 pt100 pt1000 beta steinhart-hart points" required=#true help="A built-in curve, or `beta` (r25=, beta=), `steinhart-hart` (a=, b=, c=), `points` (three `point` children)"
     prop "r25" type="f64" unit="ohm" range="0.." help="`beta` only: resistance at 25 °C, above 0"
     prop "beta" type="f64" unit="K" range="0.." help="`beta` only: the beta coefficient, above 0"
     prop "a" type="f64" range="0.." help="`steinhart-hart` only: coefficient a, above 0"

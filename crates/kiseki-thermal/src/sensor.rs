@@ -227,6 +227,7 @@ impl Curve {
                 t0: 25.0,
                 beta: 3950.0,
             },
+            "pt100" => Curve::Platinum { r0: 100.0 },
             "pt1000" => Curve::Platinum { r0: 1000.0 },
             _ => return None,
         })
@@ -238,6 +239,7 @@ impl Curve {
         "semitec-104nt-4-r025h42g",
         "semitec-104nt-4-r025h43g",
         "ntc-100k-3950",
+        "pt100",
         "pt1000",
     ];
 
@@ -607,10 +609,169 @@ impl Divider {
     }
 }
 
+/// Raw value of an RTD converter at resistance = reference: twice its
+/// 15-bit code, the scale of a 12-bit ADC's 16-conversion sum.
+pub const RTD_RAW_CODES: f64 = 65_536.0;
+/// Largest raw value an RTD channel reports (16 x 4095, as an ADC channel).
+pub const RTD_RAW_FULL: f64 = 65_520.0;
+/// Raw units per code of the converter.
+const RTD_RAW_PER_CODE: f64 = 2.0;
+
+/// A platinum sensor on an RTD converter (MAX31865): the raw value is the
+/// ratio of the sensor's resistance to the reference resistor's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RtdConverter {
+    /// Sensor curve.
+    pub curve: Curve,
+    /// Reference resistor, Ω.
+    pub reference: f64,
+}
+
+/// How a channel's raw values map to temperature.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SensorModel {
+    /// A thermistor or RTD in a pull-up divider on an ADC.
+    Divider(Divider),
+    /// An RTD on a converter of its own.
+    Rtd(RtdConverter),
+}
+
+impl From<Divider> for SensorModel {
+    fn from(d: Divider) -> Self {
+        Self::Divider(d)
+    }
+}
+
+impl From<RtdConverter> for SensorModel {
+    fn from(r: RtdConverter) -> Self {
+        Self::Rtd(r)
+    }
+}
+
+impl SensorModel {
+    /// Sensor curve.
+    pub fn curve(&self) -> &Curve {
+        match self {
+            Self::Divider(d) => &d.curve,
+            Self::Rtd(r) => &r.curve,
+        }
+    }
+
+    /// Raw values grow with temperature.
+    pub fn rising(&self) -> bool {
+        self.curve().rising()
+    }
+
+    /// Largest raw value.
+    pub fn raw_full(&self) -> f64 {
+        match self {
+            Self::Divider(d) => d.raw_full(),
+            Self::Rtd(_) => RTD_RAW_FULL,
+        }
+    }
+
+    /// Raw units of one code of one conversion.
+    pub fn raw_per_code(&self) -> f64 {
+        match self {
+            Self::Divider(d) => f64::from(d.oversample.max(1)),
+            Self::Rtd(_) => RTD_RAW_PER_CODE,
+        }
+    }
+
+    /// Smallest raw change a device rule may ask for: below it the rule
+    /// would see noise (one ADC code; eight codes of an RTD converter).
+    pub fn raw_noise_floor(&self) -> f64 {
+        match self {
+            Self::Divider(d) => f64::from(d.oversample),
+            Self::Rtd(_) => 16.0,
+        }
+    }
+
+    /// Expected raw value at `t` °C (not rounded).
+    pub fn raw(&self, t: f64) -> f64 {
+        match self {
+            Self::Divider(d) => d.raw(t),
+            Self::Rtd(r) => {
+                (r.curve.resistance(t) / r.reference * RTD_RAW_CODES).clamp(0.0, RTD_RAW_FULL)
+            }
+        }
+    }
+
+    /// Temperature °C for a raw value.
+    pub fn temperature(&self, raw: f64) -> f64 {
+        match self {
+            Self::Divider(d) => d.temperature(raw),
+            Self::Rtd(r) => r
+                .curve
+                .temperature((raw / RTD_RAW_CODES * r.reference).max(1e-6)),
+        }
+    }
+
+    /// Resolution at `t` °C: °C per code of one conversion.
+    pub fn resolution(&self, t: f64) -> f64 {
+        let per_code = (self.raw(t + 0.5) - self.raw(t - 0.5)).abs() / self.raw_per_code();
+        if per_code > 0.0 {
+            1.0 / per_code
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// |d raw / d T| (raw units per °C) at 65 points over `[lo, hi]`.
+    fn slopes(&self, lo: f64, hi: f64) -> impl Iterator<Item = f64> + '_ {
+        (0..=64).map(move |i| {
+            let t = lo + (hi - lo) * f64::from(i) / 64.0;
+            (self.raw(t + 0.5) - self.raw(t - 0.5)).abs()
+        })
+    }
+
+    /// Smallest |d raw / d T| (raw units per °C) over `[lo, hi]`.
+    pub fn min_slope(&self, lo: f64, hi: f64) -> f64 {
+        self.slopes(lo, hi).fold(f64::INFINITY, f64::min)
+    }
+
+    /// Largest |d raw / d T| over `[lo, hi]`.
+    pub fn max_slope(&self, lo: f64, hi: f64) -> f64 {
+        self.slopes(lo, hi).fold(0.0, f64::max)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// PT100 on 430 Ω and PT1000 on 4300 Ω: the datasheet's ratios
+    /// (Table 1: 138.51 Ω at 100 °C, 175.86 Ω at 200 °C), the same raw
+    /// values for both, round trips, and slopes that agree with the raw
+    /// values' own differences.
+    #[test]
+    fn rtd_converter_maps_the_resistance_ratio() {
+        let m = |name: &str, reference: f64| {
+            SensorModel::from(RtdConverter {
+                curve: Curve::builtin(name).unwrap(),
+                reference,
+            })
+        };
+        let (a, b) = (m("pt100", 430.0), m("pt1000", 4300.0));
+        assert!(a.rising());
+        for (t, r) in [(0.0, 100.0), (100.0, 138.51), (200.0, 175.86)] {
+            close(a.raw(t), r / 430.0 * 65_536.0, 1.0);
+        }
+        for i in -20..=50 {
+            let t = f64::from(i) * 10.0;
+            close(a.raw(t), b.raw(t), 1e-6);
+            close(a.temperature(a.raw(t)), t, 1e-6);
+            // One rounded raw unit is under 0.04 °C off.
+            close(a.temperature(a.raw(t).round()), t, 0.04);
+        }
+        // 0.387 Ω/°C at 0 °C on 430 Ω: 59 raw units, 0.034 °C per code.
+        close(a.max_slope(0.0, 300.0), 59.5, 0.5);
+        assert!(a.min_slope(0.0, 300.0) > 50.0);
+        close(a.resolution(20.0), 0.034, 0.001);
+        // Above the reference the reading stays at full scale.
+        assert_eq!(m("pt1000", 430.0).raw(25.0), RTD_RAW_FULL);
+    }
 
     fn close(a: f64, b: f64, tol: f64) {
         assert!((a - b).abs() <= tol, "{a} vs {b} (tol {tol})");

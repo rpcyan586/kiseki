@@ -157,6 +157,8 @@ mod lis2dw12_task_tests;
 // every image's symbol hashes and with them the function order.
 pub mod log_ring;
 pub mod mailbox;
+#[cfg(any(feature = "ldc1612-task", test))]
+pub mod max31865;
 pub mod motor_group;
 pub mod neopixel;
 pub mod otg_in_abort;

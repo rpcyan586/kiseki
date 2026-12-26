@@ -17,6 +17,11 @@ struct Mock {
     now: Tick,
     /// Per channel: the conversion returned (None: stalled).
     adc: [Option<u16>; 2],
+    /// Channel 1 is paced: a reading every so many polls (0: an ADC
+    /// channel), the last of them first.
+    pace: u32,
+    polls: u32,
+    readings: Vec<u16>,
     heater: [bool; 2],
     pwm: [bool; 2],
     /// (tick, heater, on) on every change.
@@ -73,7 +78,18 @@ impl Thermal for Mock {
         self.override_wdg
     }
     fn adc_read(&mut self, ch: u8) -> Option<u16> {
+        if self.pace > 0 && ch == 1 {
+            self.polls += 1;
+            return self
+                .polls
+                .is_multiple_of(self.pace)
+                .then(|| self.readings.pop())
+                .flatten();
+        }
         self.adc[usize::from(ch)]
+    }
+    fn adc_paced(&self, ch: u8) -> bool {
+        self.pace > 0 && ch == 1
     }
     fn heater_count(&self) -> u8 {
         2
@@ -457,6 +473,99 @@ fn stalled_adc_faults() {
     let (f, r) = hold(&mut d, 1000, 750);
     assert_eq!(r[0].raw[0], RAW_INVALID);
     assert_eq!(f[0].code, FaultCode::SensorStale, "{f:?}");
+}
+
+/// A paced channel (an RTD converter, 3 readings a report here) reports
+/// the rounded mean of its readings, at the ADC sums' scale; the ADC
+/// channel beside it is untouched.
+#[test]
+fn a_paced_channel_reports_the_mean_of_its_readings() {
+    let mut d = dev();
+    d.hal_mut().pace = 5;
+    // Popped from the end: report 1 is 30000, 30001, 30001; report 2 full
+    // scale; the third has one reading, the fourth none.
+    d.hal_mut().readings = std::vec![20_000, 65_520, 65_520, 65_520, 30_001, 30_001, 30_000];
+    let (_, r) = run(&mut d, 1001);
+    let got: Vec<(u16, u16)> = r.iter().map(|r| (r.raw[0], r.raw[1])).collect();
+    assert_eq!(
+        got,
+        [
+            (48_000, 30_001),
+            (48_000, 65_520),
+            (48_000, 20_000),
+            (48_000, RAW_INVALID)
+        ]
+    );
+}
+
+/// A fault value (0 or full scale) among good readings is the whole report:
+/// never a mean that looks like a temperature. Next to them a low and a
+/// high reading are averaged as ever.
+#[test]
+fn a_fault_value_is_not_averaged_with_readings() {
+    let mut d = dev();
+    d.hal_mut().pace = 5;
+    // Popped from the end, three a report.
+    d.hal_mut().readings = std::vec![
+        1, 1, 4, 65_518, 65_518, 65_518, 65_520, 29_570, 29_570, 29_570, 0, 29_570
+    ];
+    let (_, r) = run(&mut d, 1001);
+    let got: Vec<u16> = r.iter().map(|r| r.raw[1]).collect();
+    assert_eq!(got, [0, 65_520, 65_518, 2]);
+}
+
+/// No reading in two reports of a paced channel: `SensorStale` within
+/// 500 ms plus the report it stopped in, the heater off. One report
+/// without a reading is no fault.
+#[test]
+fn a_paced_channel_that_stops_is_stale() {
+    let c = HeaterConfig {
+        channel: 1,
+        rising: true,
+        raw_min: 10_000,
+        raw_hot: 40_000,
+        raw_max: 45_000,
+        ..cfg(0)
+    };
+    let mut d = dev();
+    d.hal_mut().pace = 5;
+    d.hal_mut().readings = std::vec![30_000; 6];
+    configure(&mut d, c).unwrap();
+    // Reports come up to 200 us after their quarter second.
+    set(&mut d, 0, 1000, 2000);
+    let (f, r) = run(&mut d, 501);
+    assert!(f.is_empty(), "{f:?}");
+    assert_eq!(r[1].raw[1], 30_000);
+    set(&mut d, 0, 1000, 2000);
+    let (f, r) = run(&mut d, 250);
+    assert!(f.is_empty(), "{f:?}");
+    assert_eq!(r[0].raw[1], RAW_INVALID);
+    let (f, _) = run(&mut d, 250);
+    assert_eq!(f[0].code, FaultCode::SensorStale, "{f:?}");
+    assert!(!d.hal().heater[0]);
+}
+
+/// Full scale and 0 on a paced channel are out of range at the next report.
+#[test]
+fn a_paced_channel_at_the_end_of_the_scale_is_out_of_range() {
+    for end in [65_520, 0] {
+        let c = HeaterConfig {
+            channel: 1,
+            rising: true,
+            raw_min: 10_000,
+            raw_hot: 40_000,
+            raw_max: 45_000,
+            ..cfg(0)
+        };
+        let mut d = dev();
+        d.hal_mut().pace = 5;
+        d.hal_mut().readings = std::vec![end; 12];
+        configure(&mut d, c).unwrap();
+        set(&mut d, 0, 1000, 2000);
+        let (f, _) = run(&mut d, 251);
+        assert_eq!(f[0].code, FaultCode::SensorRange, "{f:?}");
+        assert!(!d.hal().heater[0]);
+    }
 }
 
 #[test]

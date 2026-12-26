@@ -26,6 +26,12 @@ pub fn pack(seq: u32, value: u16) -> u32 {
     seq.wrapping_shl(16) | u32::from(value & 0x0FFF)
 }
 
+/// [`pack`] for a value of all 16 bits (an RTD converter's).
+#[inline]
+pub fn pack16(seq: u32, value: u16) -> u32 {
+    seq.wrapping_shl(16) | u32::from(value)
+}
+
 /// The value in `word` if its sequence number is not 0 and differs from
 /// `seen` (then `seen` takes it); `None` otherwise.
 #[inline]
@@ -101,5 +107,14 @@ mod tests {
         let mut seen = 0xFFFF;
         assert_eq!(take(pack(1, 0xFFFF), &mut seen), Some(0x0FFF));
         assert_eq!(seen, 1);
+    }
+
+    #[test]
+    fn sixteen_bit_values_keep_all_bits_and_their_sequence() {
+        let mut seen = 0;
+        assert_eq!(take(pack16(1, 65_520), &mut seen), Some(65_520));
+        assert_eq!(take(pack16(1, 65_520), &mut seen), None);
+        assert_eq!(take(pack16(0xFFFF, 0), &mut seen), Some(0));
+        assert_eq!(seen, 0xFFFF);
     }
 }

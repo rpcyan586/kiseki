@@ -828,7 +828,7 @@ resistance; a board with a resistor inside the sensor leg declares
 | `epcos-b57560g104f` | table −55..300 °C, 5 K steps, interpolated linearly in (ln R, 1/T) (exact for a beta curve between points) | EPCOS (TDK) data sheet "NTC G560/100k/+", B57560G104+, issue a, 25.09.01: R25 = 100 kΩ ± 1 %, B(0/100) = 4036 K ± 1 % |
 | `semitec-104nt-4-r025h42g` | table −50..300 °C | SEMITEC NTC product catalog Cat. No. 129M, "NT Thermistor": R25 = 100 kΩ ± 3 %, B25/85 = 4267 K ± 2 % |
 | `semitec-104nt-4-r025h43g` | table −50..300 °C | same catalog, B25/85 = 4390 K ± 2 % |
-| `pt1000` | Callendar–Van Dusen, A = 3.9083e-3, B = −5.775e-7, C = −4.183e-12 (C below 0 °C), R0 = 1000 Ω | IEC 60751 |
+| `pt100`, `pt1000` | Callendar–Van Dusen, A = 3.9083e-3, B = −5.775e-7, C = −4.183e-12 (C below 0 °C), R0 = 100 Ω or 1000 Ω | IEC 60751 |
 | `ntc-100k-3950` | beta, R25 = 100 kΩ, B = 3950 K | the generic part's name states these numbers; no datasheet; a config warning says the beta model is approximate at printing temperatures |
 | `"beta" r25= beta=` | beta | user |
 | `"steinhart-hart" a= b= c=` | Steinhart–Hart | user |
