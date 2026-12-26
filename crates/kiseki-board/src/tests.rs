@@ -1732,6 +1732,7 @@ fn existing_board_hashes_are_pinned() {
         (boards_dir(), "btt-octopus-v1.1-h723", 0xd9c6_6a12_2434_e986),
         (boards_dir(), "btt-manta-m8p-v2.0", 0x0942_d67e_f2dd_5c06),
         (boards_dir(), "btt-eddy-usb", 0x0078_a7bd_5489_a25a),
+        (boards_dir(), "cartographer-v3", 0x45ca_12c5_1a17_cf8f),
         (boards_dir(), "btt-skr-pico-v1.0", 0xbff3_6260_ead0_101f),
         (boards_dir(), "sovol-zero-main", 0x105c_184d_8492_e7b2),
         (boards_dir(), "sovol-zero-toolhead", 0x1994_8b46_0f9c_1a99),
@@ -2047,7 +2048,7 @@ fn rp2040_board_pins_and_placeholder() {
     for bad in ["GPIO", "GPIO01", "GPIO48", "GPIO-1", "USB_D", "gpio3"] {
         assert!(Pin::parse(bad).is_none(), "{bad}");
     }
-    // placeholder; there is no `clock-out` resource, and a UART bus takes
+    // placeholder; `clock-out` belongs in an `eddy-probe`, and a UART bus takes
     // no pull-up child (an `i2c-bus` takes `internal-pull-ups`).
     let text = MINI.replace("board {", "board {\n    placeholder \"pins unknown\"");
     let b = load_text(&text).unwrap();
@@ -2061,6 +2062,96 @@ fn rp2040_board_pins_and_placeholder() {
     );
     let e = errors(&MINI.replace("rx=\"PC11\"\n", "rx=\"PC11\" { internal-pull-up #true; }\n"));
     assert!(has(&e, "internal-pull-up"), "{e:?}");
+}
+
+/// The pins an STM32F042 image holds and the clock it makes: read, reserved,
+/// and refused on a chip whose firmware would ignore them.
+#[test]
+fn held_pins_and_clock_output() {
+    let file = boards_dir().join("cartographer-v3.board.kdl");
+    let b = Board::load(&file).unwrap();
+    let link = |n: &str| b.links.iter().find(|l| l.name == n).unwrap().hold.clone();
+    assert_eq!(
+        link("can").map(|h| (h.pin.to_string(), h.high)),
+        Some(("PA1".into(), true))
+    );
+    assert_eq!(
+        link("usb").map(|h| (h.pin.to_string(), h.high)),
+        Some(("PA1".into(), false))
+    );
+    let p = &b.eddy_probes[0];
+    assert_eq!(p.clock_out.as_ref().map(|c| c.hz), Some(24_000_000));
+    assert_eq!(p.hold.as_ref().map(|h| h.high), Some(false));
+    let d = b
+        .resolve(&DeviceChoices {
+            link: Some("can".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    for pin in ["PA1", "PA15", "PB4", "PA11", "PB6"] {
+        assert!(d.pin_user(&Pin::parse(pin).unwrap()).is_some(), "{pin}");
+    }
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    // Each value is part of the board's hash, so of the build hash.
+    for (from, to) in [
+        ("level=\"high\"", "level=\"low\""),
+        (
+            "clock-out \"PB4\" hz=24_000_000",
+            "clock-out \"PB4\" hz=12_000_000",
+        ),
+        ("hold \"PA15\" level=\"low\"", ""),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let other = load_text(&text.replace(from, to)).unwrap();
+        assert_ne!(other.hash(), load_text(&text).unwrap().hash(), "{to}");
+    }
+    for bad in [
+        "hold \"PA15\"",
+        "hold \"PA15\" level=\"on\"",
+        "hold level=\"low\"",
+    ] {
+        let t = text.replace("hold \"PA15\" level=\"low\"", bad);
+        assert!(!errors(&t).is_empty(), "{bad}");
+    }
+    // A held pin or the clock's on a pin with another use is a conflict; the
+    // two links' holds share PA1, as an image has one link.
+    for (from, to, users) in [
+        ("hold \"PA15\"", "hold \"PB6\"", "LDC-I2C-BUS` scl"),
+        ("hold \"PA15\"", "hold \"PB4\"", "LDC clock-out"),
+        ("hold \"PA15\"", "hold \"PA1\"", "link `can` hold"),
+        ("hold \"PA15\"", "hold \"PB5\"", "STATUS"),
+        ("hold \"PA15\"", "hold \"PA11\"", "link `can` rx"),
+        (
+            "hold \"PA1\" level=\"high\"",
+            "hold \"PA12\" level=\"high\"",
+            "link `can` tx",
+        ),
+        (
+            "hold \"PA1\" level=\"high\"",
+            "hold \"PB7\" level=\"high\"",
+            "LDC-I2C-BUS` sda",
+        ),
+        (
+            "hold \"PA1\" level=\"high\"",
+            "hold \"PA15\" level=\"high\"",
+            "LDC hold",
+        ),
+        ("clock-out \"PB4\"", "clock-out \"PB5\"", "STATUS"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let e = errors(&text.replace(from, to));
+        assert!(has(&e, "is used by") && has(&e, users), "{to}: {e:?}");
+    }
+    let e = errors(&text.replace("STM32F042G6\"", "STM32G0B1CB\""));
+    assert!(
+        has(&e, "link `can`: `hold` is built for the STM32F042 only"),
+        "{e:?}"
+    );
+    assert!(
+        has(&e, "eddy-probe `LDC`: `clock-out` is built for"),
+        "{e:?}"
+    );
 }
 
 // ------------------------------------------------------------------ eddy-probe

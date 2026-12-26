@@ -22,6 +22,9 @@ pub enum ChipFamily {
     /// STM32F407, STM32F446, STM32F429 and the GigaDevice GD32F425, an
     /// STM32F407 clone (Cortex-M4F): `kiseki-fw-stm32`.
     F4,
+    /// STM32F042 (Cortex-M0, 32 KiB of flash): `kiseki-fw-f042`, a
+    /// sensor-only image (one eddy probe, one link).
+    F0,
     /// RP2040 (dual Cortex-M0+): `kiseki-fw-rp`.
     Rp2040,
 }
@@ -45,6 +48,8 @@ impl ChipFamily {
             .any(|p| c.starts_with(p))
         {
             Some(ChipFamily::F4)
+        } else if c.starts_with("STM32F042") {
+            Some(ChipFamily::F0)
         } else if c == "RP2040" {
             Some(ChipFamily::Rp2040)
         } else {
@@ -56,10 +61,13 @@ impl ChipFamily {
     /// firmware sets it (`QUEUE_DEPTH` in `fw/kiseki-fw-stm32/src/motion.rs`
     /// and `fw/kiseki-fw-rp/src/motion.rs`): 64 on the F103 (20 KiB of
     /// RAM), else the most the wire allows (`kiseki_proto::MAX_QUEUE_DEPTH`,
-    /// 127). The simulator advertises it for a board of the family.
+    /// 127). The simulator advertises it for a board of the family. The
+    /// sensor-only STM32F042 image drives no motor and reports the least a
+    /// host accepts (`kiseki_fw_core::sensor_only`).
     pub fn segment_queue_depth(self) -> usize {
         match self {
             ChipFamily::F1 => 64,
+            ChipFamily::F0 => 2,
             ChipFamily::G0 | ChipFamily::H7 | ChipFamily::F4 | ChipFamily::Rp2040 => {
                 usize::from(kiseki_proto::MAX_QUEUE_DEPTH)
             }
@@ -73,6 +81,7 @@ impl ChipFamily {
             ChipFamily::H7 => "h7",
             ChipFamily::F1 => "f1",
             ChipFamily::F4 => "f4",
+            ChipFamily::F0 => "f0",
             ChipFamily::Rp2040 => "rp2040",
         }
     }
@@ -93,13 +102,15 @@ impl ChipFamily {
     /// base 0x1FFF F7E8. STM32F4: base 0x1FFF 7A10 (stm32-metapac 21.0.0's
     /// `UID` for the STM32F407, F446 and F429); the GD32F425 the same
     /// (GD32F4xx User Manual Rev 2.8, section 1.6.2 "Unique device ID (96
-    /// bits)", p. 52).
+    /// bits)", p. 52). STM32F042: base 0x1FFF F7AC (RM0091 Rev 10, "Unique
+    /// device ID register (96 bits)").
     pub fn uid_address(self) -> Option<u32> {
         match self {
             ChipFamily::G0 => Some(0x1FFF_7590),
             ChipFamily::H7 => Some(0x1FF1_E800),
             ChipFamily::F1 => Some(0x1FFF_F7E8),
             ChipFamily::F4 => Some(0x1FFF_7A10),
+            ChipFamily::F0 => Some(0x1FFF_F7AC),
             // The RP2040 has no unique id in its memory map (its firmware
             // reports the flash chip's, read by a flash command): no probe
             // read, so the flash step cannot check the identity.
@@ -111,6 +122,7 @@ impl ChipFamily {
     pub fn crate_name(self) -> &'static str {
         match self {
             ChipFamily::G0 | ChipFamily::H7 | ChipFamily::F1 | ChipFamily::F4 => "kiseki-fw-stm32",
+            ChipFamily::F0 => "kiseki-fw-f042",
             ChipFamily::Rp2040 => "kiseki-fw-rp",
         }
     }
@@ -118,7 +130,7 @@ impl ChipFamily {
     /// Rust target the family builds for.
     pub fn target(self) -> &'static str {
         match self {
-            ChipFamily::G0 | ChipFamily::Rp2040 => "thumbv6m-none-eabi",
+            ChipFamily::G0 | ChipFamily::F0 | ChipFamily::Rp2040 => "thumbv6m-none-eabi",
             ChipFamily::H7 | ChipFamily::F4 => "thumbv7em-none-eabihf",
             ChipFamily::F1 => "thumbv7m-none-eabi",
         }
@@ -163,6 +175,7 @@ pub fn can_bridge_refusal(chip: &str) -> Option<String> {
         Some(ChipFamily::F4) => Some(format!(
             "the USB-to-CAN bridge is built for the STM32H723, STM32H743 and STM32H750 only ({chip} is an STM32F4)"
         )),
+        Some(ChipFamily::F0) => usb_can_refusal(chip, true, true),
         Some(ChipFamily::Rp2040) => {
             Some("the USB-to-CAN bridge is not built for the RP2040".to_string())
         }
@@ -181,6 +194,12 @@ pub fn can_bridge_refusal(chip: &str) -> Option<String> {
 /// (`link` with `can-bridge`), and the firmware's own
 /// `compile_error!`.
 pub fn usb_can_refusal(chip: &str, usb: bool, can: bool) -> Option<String> {
+    if usb && can && ChipFamily::of_chip(chip) == Some(ChipFamily::F0) {
+        return Some(format!(
+            "{chip}: an STM32F042 image runs USB or CAN, never both: they share the pins PA11 and PA12 \
+             (DocID025832 Rev 5, pin definitions); choose one link"
+        ));
+    }
     (usb && can && ChipFamily::of_chip(chip) == Some(ChipFamily::F1)).then(|| {
         format!(
             "{chip}: an STM32F103 image runs USB or CAN, never both: the USB device and the bxCAN share \
@@ -200,6 +219,8 @@ pub enum ProfileRule {
     SmallAtMost128Kib,
     /// Always `release-small`.
     Small,
+    /// Always `release-tiny`.
+    Tiny,
 }
 
 impl ProfileRule {
@@ -210,6 +231,7 @@ impl ProfileRule {
             ProfileRule::SmallAtMost128Kib if flash_kib <= 128 => "release-small",
             ProfileRule::SmallAtMost128Kib => "release",
             ProfileRule::Small => "release-small",
+            ProfileRule::Tiny => "release-tiny",
         }
     }
 }
@@ -364,6 +386,14 @@ pub const BUILD_TARGETS: &[BuildTarget] = &[
         family: ChipFamily::F4,
         feature: "gd32f425re",
         profile: ProfileRule::Release,
+    },
+    // STM32F042G6 (32 KiB flash, 6 KiB RAM, UFQFPN28): the Cartographer V3.
+    // The only F042 part: `kiseki-fw-f042` is linked for its flash and RAM.
+    BuildTarget {
+        chip: "STM32F042G6",
+        family: ChipFamily::F0,
+        feature: "stm32f042g6",
+        profile: ProfileRule::Tiny,
     },
     BuildTarget {
         chip: "RP2040",

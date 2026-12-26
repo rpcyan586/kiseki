@@ -21,14 +21,16 @@ use pac::can::regs;
 use pac::interrupt;
 use stm32_metapac as pac;
 
-const BITRATE: u32 = 1_000_000;
-const TIMING: BitTiming = match nominal_bxcan(crate::chip::TICK_HZ, BITRATE) {
+const TIMING: BitTiming = match nominal_bxcan(crate::chip::TICK_HZ, crate::board::CAN_BITRATE) {
     Ok(t) => t,
     Err(_) => panic!("no CAN timing"),
 };
 
-/// Frames between the interrupt and the loop: more than arrive at 1 Mbit/s
-/// during the longest poll of the eddy probe.
+/// Frames between the interrupt and the loop: at 1 Mbit/s with full frames
+/// only, 3.6 ms of traffic. A poll of a healthy eddy probe holds the loop
+/// for 1.4 ms at most; one on a failing bus, or a configuration, can hold it
+/// longer. The filters pass only this node's and discovery frames, and a
+/// lost frame is counted ([`LOST`]).
 const FRAMES: usize = 32;
 
 /// One received frame.
@@ -158,11 +160,13 @@ impl Link {
     /// The transceiver on, the controller on the bus, listening for the
     /// discovery id.
     pub fn start(&mut self) {
-        crate::chip::output(pac::GPIOA, 1, true);
-        // PA11 and PA12 on the package's PA9 and PA10 pins.
+        // PA11 and PA12 on the package's PA9 and PA10 pins. The controller
+        // sends recessive until it is on the bus, and the transceiver goes
+        // on only once its TXD is driven so.
         pac::SYSCFG.cfgr1().modify(|w| w.set_pa11_pa12_rmp(true));
         crate::chip::alternate(pac::GPIOA, 11, 4);
         crate::chip::alternate(pac::GPIOA, 12, 4);
+        crate::chip::hold(crate::board::LINK_HOLD);
         let c = pac::CAN;
         c.mcr().write(|w| w.set_inrq(true));
         let _ = within(1_000, || c.msr().read().inak());
@@ -224,10 +228,15 @@ impl Link {
         r
     }
 
-    /// Take at most one frame; a message it completes goes to `handle` with
+    /// Take at most one frame, and none without `room` for a reply; a message it completes goes to `handle` with
     /// its arrival tick. `true`: the session ended.
-    pub fn receive(&mut self, host_active: bool, mut handle: impl FnMut(&[u8], u32)) -> bool {
-        let Some((f, tick)) = receive() else {
+    pub fn receive(
+        &mut self,
+        host_active: bool,
+        room: bool,
+        mut handle: impl FnMut(&[u8], u32),
+    ) -> bool {
+        let Some((f, tick)) = room.then(receive).flatten() else {
             return false;
         };
         let r = self.on_frame(&f, host_active);

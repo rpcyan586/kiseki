@@ -126,7 +126,7 @@ impl Family {
             ChipFamily::H7 => Some(Family::H7),
             ChipFamily::F1 => Some(Family::F1),
             ChipFamily::F4 => Some(Family::F4),
-            ChipFamily::Rp2040 => None,
+            ChipFamily::F0 | ChipFamily::Rp2040 => None,
         }
     }
 
@@ -322,11 +322,17 @@ pub fn katapult_ram_kib(chip: &str) -> Option<u32> {
 /// toolhead's 20 KiB leave about 5 KiB of stack, and an overflow there ran
 /// over embassy's statics (K-615).
 ///
+/// Also the STM32F042 (`kiseki-fw-f042/memory.x`): its stack is between
+/// the vectors' copy and the statics, with a guard word below it.
+///
 /// The other families keep cortex-m-rt's stack at the top of RAM, above the
 /// statics (K-97). Turning it on for one is this function plus, on the G0,
 /// moving `tick-in-ram`'s RAM code, which also wants the start of RAM.
 pub fn stack_below_statics(chip: &str) -> bool {
-    matches!(Family::of_chip(chip), Some(Family::F1))
+    matches!(
+        ChipFamily::of_chip(chip),
+        Some(ChipFamily::F1 | ChipFamily::F0)
+    )
 }
 
 /// ADC1 input channel of a pin on the STM32F103 (ADC12_INx / ADC123_INx;
@@ -640,6 +646,7 @@ mod tests {
     fn only_the_f103_links_its_stack_below_the_statics() {
         assert!(stack_below_statics("STM32F103CB"));
         assert!(stack_below_statics("stm32f103re"));
+        assert!(stack_below_statics("STM32F042G6"));
         assert!(!stack_below_statics("STM32G0B1CB"));
         assert!(!stack_below_statics("STM32H723ZE"));
         assert!(!stack_below_statics("STM32H750VB"));
@@ -1148,6 +1155,7 @@ mod can_bridge_tests {
             },
             connector: None,
             termination_jumper: None,
+            hold: None,
         }
     }
 
@@ -1161,6 +1169,7 @@ mod can_bridge_tests {
             },
             connector: None,
             termination_jumper: None,
+            hold: None,
         }
     }
 

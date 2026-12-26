@@ -626,3 +626,63 @@ fn calibrate_max_descent_has_a_specific_removal_error() {
     assert!(has(&e, "max-descent` was removed"), "{e:?}");
     assert!(has(&e, "delete this line"), "{e:?}");
 }
+
+/// The Cartographer's MCU makes the probe's reference clock: every height
+/// scales with it, so another frequency in the printer config is refused.
+#[test]
+fn a_reference_clock_other_than_the_boards_output_is_refused() {
+    let config = |children: &str| {
+        printer(
+            "cartographer-v3",
+            &format!(
+                "{LDC_BUS}eddy-probe \"e\" from=\"eddy:LDC\" bus=\"ldc\" {{ calibration-xy 100 100; {children} }}"
+            ),
+        )
+    };
+    let hz = |test: &str, children: &str| {
+        load(test, &[("p.kdl", &config(children))]).map(|c| c.eddy_probe.unwrap().clock_hz)
+    };
+    assert_eq!(hz("clk-board", "").unwrap(), 24.0e6);
+    assert_eq!(
+        hz("clk-same", "reference-clock \"external\" hz=24_000_000;").unwrap(),
+        24.0e6
+    );
+    // The chip's own oscillator does not depend on the output.
+    assert!(
+        hz(
+            "clk-internal",
+            "reference-clock \"internal\"; fref-divider 2;"
+        )
+        .is_ok()
+    );
+    for (n, f) in ["12_000_000", "24_000_001", "40_000_000"]
+        .iter()
+        .enumerate()
+    {
+        let e = errs(hz(
+            &format!("clk-{n}"),
+            &format!("reference-clock \"external\" hz={f};"),
+        ));
+        assert!(has(&e, "clocks the chip at 24000000 Hz"), "{e:?}");
+    }
+    // Without the board's probe node the output is the same.
+    let bare = printer(
+        "cartographer-v3",
+        &format!(
+            "{LDC_BUS}eddy-probe \"e\" bus=\"ldc\" {{ calibration-xy 100 100; chip \"ldc1612\" address=0x2a; reference-clock \"external\" hz=12_000_000; }}"
+        ),
+    );
+    let e = errs(load("clk-bare", &[("p.kdl", &bare)]));
+    assert!(has(&e, "clocks the chip at 24000000 Hz"), "{e:?}");
+
+    // A board file that contradicts itself.
+    let text =
+        std::fs::read_to_string(root().join("configs/boards/cartographer-v3.board.kdl")).unwrap();
+    let from = "reference-clock \"external\" hz=24_000_000";
+    assert!(text.contains(from));
+    for (to, errors) in [(from, 0), ("reference-clock \"external\" hz=12_000_000", 1)] {
+        let (d, _) = dir("clk-file", &[("t.board.kdl", &text.replace(from, to))]);
+        let b = kiseki_board::Board::load(d.join("t.board.kdl")).unwrap();
+        assert_eq!(eddy_probe::check_board_probes(&b).len(), errors, "{to}");
+    }
+}

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The USB link: the full-speed device block by registers under
-//! [`Control`], polled from the loop. The hardware answers NAK until the
+//! [`Port`], polled from the loop. The hardware answers NAK until the
 //! loop comes round, so nothing is lost while the eddy probe is read.
 //!
 //! The interrupt only notes when a data packet arrived, for the clock
@@ -12,7 +12,9 @@
 use crate::chip::{now, wait_us};
 use crate::outbox::TxQueue;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use kiseki_fw_support::usb_cdc::{Control, EP_DATA, EP_NOTIFY, PACKET, Reply, TxFrame};
+use kiseki_fw_support::usb_cdc::{
+    BusFlags, Control, EP_DATA, EP_NOTIFY, Endpoint0, PACKET, Port, Reply, UsbChip,
+};
 use kiseki_link::cobs::{self, Decoder};
 use kiseki_proto::{DeviceId, LinkStats, MIN_LINK_MESSAGE};
 use pac::interrupt;
@@ -76,10 +78,17 @@ fn epr_write(n: usize, v: u32) {
     pac::USB.epr(n & 7).write_value(Epr(v as _));
 }
 
-/// Bring the toggled bits in `mask` to `want`.
+/// Bring the toggled bits in `mask` to `want`; not on endpoint 0 while a
+/// packet waits there. A SETUP sets both directions to NAK, and they stay so
+/// until it is served, or it would get the answer to the one before. One
+/// that comes between this read and this write still gets it: the register
+/// has no atomic change.
 #[inline(never)]
 fn set(n: usize, mask: u32, want: u32) {
     let e = epr(n);
+    if n == 0 && e & CTR_RX != 0 {
+        return;
+    }
     epr_write(n, (e & KEEP) | CTR | ((e ^ want) & mask));
 }
 
@@ -120,10 +129,9 @@ impl Fill {
         mem_write(self.at + (self.n & !1), word);
         self.n += 1;
     }
-    /// Hand the packet to endpoint `n`.
-    fn send(self, n: usize) {
+    /// The packet is whole: its length to endpoint `n`.
+    fn done(self, n: usize) {
         mem_write(n as u16 * 8 + 2, self.n);
-        set(n, TX_STATE, TX_VALID);
     }
 }
 
@@ -138,17 +146,155 @@ fn read(n: usize, at: u16, out: &mut [u8; PACKET]) -> usize {
     len
 }
 
+/// The registers, for [`Port`].
+struct Regs;
+
+impl UsbChip for Regs {
+    fn flags(&mut self) -> BusFlags {
+        let istr = pac::USB.istr();
+        let s = istr.read();
+        let (reset, suspend) = (s.reset(), s.susp());
+        // Flags are cleared by writing 0; a 1 leaves them.
+        if reset {
+            istr.write_value(Istr(!(1 << 10)));
+        }
+        if suspend {
+            istr.write_value(Istr(!(1 << 11)));
+        }
+        BusFlags {
+            reset,
+            suspend,
+            traffic: s.ctr(),
+        }
+    }
+
+    fn bus_reset(&mut self) {
+        for (n, tx, rx) in [(0, TX0, RX0), (DATA, TX1, RX1), (NOTIFY, TX2, TX2)] {
+            let at = n as u16 * 8;
+            mem_write(at, tx);
+            mem_write(at + 2, 0);
+            mem_write(at + 4, rx);
+            mem_write(at + 6, COUNT_64);
+        }
+        // Types: control, bulk, interrupt. The reset cleared the rest.
+        for (n, kind) in [(0, 0x0200), (DATA, 0x0000), (NOTIFY, 0x0600)] {
+            epr_write(n, kind | n as u32);
+        }
+        // No packet waits any more, so neither does its tick.
+        STAMPED.store(false, Ordering::Relaxed);
+        set(0, TX_STATE | RX_STATE, TX_NAK | RX_VALID);
+        self.address(0);
+    }
+
+    #[inline(never)]
+    fn endpoint0(&mut self, packet: &mut [u8; PACKET]) -> Endpoint0 {
+        let e = epr(0);
+        let sent = e & CTR_TX != 0;
+        if sent {
+            clear(0, CTR_TX);
+        }
+        let got = (e & CTR_RX != 0).then(|| {
+            let n = read(0, RX0, packet);
+            clear(0, CTR_RX);
+            (e & SETUP != 0, n)
+        });
+        Endpoint0 { sent, got }
+    }
+
+    fn address(&mut self, a: u8) {
+        pac::USB.daddr().write(|w| {
+            w.set_ef(true);
+            w.set_add(a);
+        });
+    }
+
+    fn answer(&mut self, c: &mut Control, r: Reply) {
+        let (mask, want) = match r {
+            Reply::None => (RX_STATE, RX_VALID),
+            Reply::Send => {
+                let mut f = Fill::new(TX0);
+                c.packet(|b| f.put(b));
+                f.done(0);
+                (TX_STATE | RX_STATE, TX_VALID | RX_VALID)
+            }
+            Reply::Stall => (TX_STATE | RX_STATE, TX_STALL | RX_STALL),
+        };
+        set(0, mask, want);
+    }
+
+    fn start_data(&mut self) {
+        set(
+            DATA,
+            TX_STATE | RX_STATE | TX_TOGGLE | RX_TOGGLE,
+            TX_NAK | RX_VALID,
+        );
+        set(NOTIFY, TX_STATE | TX_TOGGLE, TX_NAK);
+    }
+
+    fn end_data(&mut self, configured: bool) {
+        if configured {
+            clear(DATA, CTR_RX);
+            STAMPED.store(false, Ordering::Relaxed);
+            set(DATA, TX_STATE | RX_STATE, TX_NAK | RX_VALID);
+        }
+    }
+
+    fn clear_halt(&mut self, endpoint: u8) {
+        // Nothing is ever halted: only the data toggle starts again.
+        let toggle = if endpoint & 0x80 != 0 {
+            TX_TOGGLE
+        } else {
+            RX_TOGGLE
+        };
+        set(usize::from(endpoint & 3), toggle, 0);
+    }
+
+    fn take_data(&mut self, packet: &mut [u8; PACKET]) -> Option<(usize, u32)> {
+        if epr(DATA) & CTR_RX == 0 {
+            return None;
+        }
+        let len = read(DATA, RX1, packet);
+        let tick = if STAMPED.load(Ordering::Relaxed) {
+            ARRIVED.load(Ordering::Relaxed)
+        } else {
+            now()
+        };
+        clear(DATA, CTR_RX);
+        STAMPED.store(false, Ordering::Relaxed);
+        Some((len, tick))
+    }
+
+    #[inline(never)]
+    fn receive_data(&mut self) {
+        set(DATA, RX_STATE, RX_VALID);
+    }
+
+    fn data_sent(&mut self) -> bool {
+        let sent = epr(DATA) & CTR_TX != 0;
+        if sent {
+            clear(DATA, CTR_TX);
+        }
+        sent
+    }
+
+    fn send_data(&mut self, p: &[u8]) {
+        let mut f = Fill::new(TX1);
+        for b in p {
+            f.put(*b);
+        }
+        f.done(DATA);
+        set(DATA, TX_STATE, TX_VALID);
+    }
+
+    fn bootloader(&mut self) {
+        crate::chip::reboot_to_bootloader()
+    }
+}
+
 /// The link.
 pub struct Link {
-    control: Control,
+    port: Port<{ cobs::max_frame_len(MIN_LINK_MESSAGE) }>,
     decoder: Decoder<{ cobs::decoder_capacity(MESSAGE) }>,
-    packet: [u8; PACKET],
-    len: usize,
-    pos: usize,
-    tick: u32,
-    frame: TxFrame<{ cobs::max_frame_len(MIN_LINK_MESSAGE) }>,
-    /// A data packet waits for the host to take it.
-    sending: bool,
     bad: u32,
 }
 
@@ -156,21 +302,15 @@ impl Link {
     /// The link's state; the bus sees nothing before [`Link::start`].
     pub fn new(_uid: &[u8; 12], serial: &DeviceId) -> Self {
         Self {
-            control: Control::new(*serial),
+            port: Port::new(*serial),
             decoder: Decoder::new(MESSAGE),
-            packet: [0; PACKET],
-            len: 0,
-            pos: 0,
-            tick: 0,
-            frame: TxFrame::new(),
-            sending: false,
             bad: 0,
         }
     }
 
     /// The CAN transceiver off, the USB block on, the pull-up on.
     pub fn start(&mut self) {
-        crate::chip::output(pac::GPIOA, 1, false);
+        crate::chip::hold(crate::board::LINK_HOLD);
         // PA11 and PA12 on the package's PA9 and PA10 pins.
         pac::SYSCFG.cfgr1().modify(|w| w.set_pa11_pa12_rmp(true));
         let u = pac::USB;
@@ -189,177 +329,42 @@ impl Link {
         }
     }
 
-    fn bus_reset(&mut self) {
-        for (n, tx, rx) in [(0, TX0, RX0), (DATA, TX1, RX1), (NOTIFY, TX2, TX2)] {
-            let at = n as u16 * 8;
-            mem_write(at, tx);
-            mem_write(at + 2, 0);
-            mem_write(at + 4, rx);
-            mem_write(at + 6, COUNT_64);
-        }
-        // Types: control, bulk, interrupt. The reset cleared the rest.
-        for (n, kind) in [(0, 0x0200), (DATA, 0x0000), (NOTIFY, 0x0600)] {
-            epr_write(n, kind | n as u32);
-        }
-        set(0, TX_STATE | RX_STATE, TX_NAK | RX_VALID);
-        pac::USB.daddr().write(|w| w.set_ef(true));
-        self.control.reset();
-    }
-
-    fn reply(&mut self, r: Reply) {
-        match r {
-            Reply::None => {}
-            Reply::Send => {
-                let mut f = Fill::new(TX0);
-                self.control.packet(|b| f.put(b));
-                f.send(0);
+    /// Serve the bus and, with `room` for a reply, the data; a message goes
+    /// to `handle` with its arrival tick. `true`: the session ended.
+    pub fn receive(
+        &mut self,
+        _host_active: bool,
+        room: bool,
+        mut handle: impl FnMut(&[u8], u32),
+    ) -> bool {
+        let Self { port, decoder, bad } = self;
+        let ended = port.receive(&mut Regs, room, |b, tick| match decoder.push(b) {
+            Some(Ok(m)) => {
+                handle(m, tick);
+                true
             }
-            Reply::Stall => return set(0, TX_STATE | RX_STATE, TX_STALL | RX_STALL),
-        }
-        set(0, RX_STATE, RX_VALID);
-    }
-
-    #[inline(never)]
-    fn control_pipe(&mut self) {
-        let e = epr(0);
-        if e & CTR_TX != 0 {
-            clear(0, CTR_TX);
-            let (r, address) = self.control.sent();
-            if let Some(a) = address {
-                pac::USB.daddr().write(|w| {
-                    w.set_ef(true);
-                    w.set_add(a);
-                });
+            Some(Err(_)) => {
+                *bad = bad.wrapping_add(1);
+                false
             }
-            if r == Reply::Send {
-                self.reply(r);
-            }
-        }
-        if e & CTR_RX != 0 {
-            let mut b = [0; PACKET];
-            let n = read(0, RX0, &mut b);
-            clear(0, CTR_RX);
-            let r = match b.first_chunk::<8>() {
-                Some(s) if e & SETUP != 0 => self.control.setup(*s),
-                _ => self.control.out(b.get(..n).unwrap_or(&[])),
-            };
-            self.reply(r);
-        }
-    }
-
-    /// Start (or restart after a cleared halt) the endpoints in `both`:
-    /// first packet DATA0.
-    fn start_endpoints(&mut self) {
-        set(
-            DATA,
-            TX_STATE | RX_STATE | TX_TOGGLE | RX_TOGGLE,
-            TX_NAK | RX_VALID,
-        );
-        set(NOTIFY, TX_STATE | TX_TOGGLE, TX_NAK);
-    }
-
-    /// Serve the bus; a message goes to `handle` with its arrival tick.
-    /// `true`: the session ended.
-    pub fn receive(&mut self, _host_active: bool, mut handle: impl FnMut(&[u8], u32)) -> bool {
-        let u = pac::USB;
-        let s = u.istr().read();
-        // Flags are cleared by writing 0; a 1 leaves them.
-        if s.reset() {
-            u.istr().write_value(Istr(!(1 << 10)));
-            self.bus_reset();
-        }
-        if s.susp() {
-            u.istr().write_value(Istr(!(1 << 11)));
-            self.control.suspend();
-        }
-        if s.ctr() {
-            self.control.resume();
-        }
-        self.control_pipe();
-        let ev = self.control.take_events();
-        if ev.bootloader {
-            crate::chip::reboot_to_bootloader();
-        }
-        if ev.ended {
-            self.decoder.reset();
-            self.frame.clear();
-            // What the host had not taken belongs to the old session.
-            set(DATA, TX_STATE, TX_NAK);
-            self.sending = false;
-            if self.len != 0 && self.control.configured() {
-                set(DATA, RX_STATE, RX_VALID);
-            }
-            self.len = 0;
-        }
-        if ev.start {
-            self.start_endpoints();
-        }
-        if let Some(e) = ev.clear_halt {
-            // Nothing is ever halted: only the data toggle starts again.
-            let toggle = if e & 0x80 != 0 { TX_TOGGLE } else { RX_TOGGLE };
-            set(usize::from(e & 3), toggle, 0);
-        }
-        if self.len == 0 && epr(DATA) & CTR_RX != 0 {
-            self.len = read(DATA, RX1, &mut self.packet);
-            self.pos = 0;
-            self.tick = if STAMPED.load(Ordering::Relaxed) {
-                ARRIVED.load(Ordering::Relaxed)
-            } else {
-                now()
-            };
-            clear(DATA, CTR_RX);
-            STAMPED.store(false, Ordering::Relaxed);
-            if self.len == 0 {
-                set(DATA, RX_STATE, RX_VALID);
-            }
-        }
-        while let Some(b) = self.packet.get(self.pos..self.len).and_then(|p| p.first()) {
-            self.pos += 1;
-            if self.pos >= self.len {
-                self.len = 0;
-            }
-            let whole = self.len == 0;
-            if whole {
-                set(DATA, RX_STATE, RX_VALID);
-            }
-            match self.decoder.push(*b) {
-                Some(Ok(m)) => {
-                    handle(m, self.tick);
-                    break;
-                }
-                Some(Err(_)) => self.bad = self.bad.wrapping_add(1),
-                None => {}
-            }
+            None => false,
+        });
+        if ended {
+            decoder.reset();
         }
         // Note the next arrival.
-        u.cntr().write(|w| w.set_ctrm(true));
-        ev.ended
+        pac::USB.cntr().write(|w| w.set_ctrm(true));
+        ended
     }
 
     /// Hand the next packet to the hardware.
     #[inline(never)]
     pub fn transmit(&mut self, q: &mut TxQueue) {
-        if epr(DATA) & CTR_TX != 0 {
-            clear(DATA, CTR_TX);
-            self.sending = false;
-        }
-        if self.sending || !self.control.open() {
-            return;
-        }
-        if self.frame.is_free()
-            && let Some(m) = q.front()
-        {
-            self.frame.load(|f| cobs::encode(m, f).ok());
+        self.port.transmit(&mut Regs, |f| {
+            let n = cobs::encode(q.front()?, f).ok();
             q.pop();
-        }
-        if let Some(p) = self.frame.next_packet() {
-            let mut f = Fill::new(TX1);
-            for b in p {
-                f.put(*b);
-            }
-            f.send(DATA);
-            self.sending = true;
-        }
+            n
+        });
     }
 
     /// The link's part of `kiseki/link/stats`.

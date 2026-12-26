@@ -127,7 +127,7 @@ pub fn reset_cause() -> ResetCause {
     }
 }
 
-/// System clock 48 MHz from the 24 MHz crystal by the PLL, the device tick
+/// System clock 48 MHz from the crystal by the PLL, the device tick
 /// on TIM2, the peripherals' clocks on. Without the crystal the chip runs
 /// from its 48 MHz oscillator, so that the link can say so, and the failure
 /// is returned: that clock is no reference for a height.
@@ -161,7 +161,7 @@ pub fn clocks() -> Result<(), Fail> {
         r.cfgr2().modify(|w| w.set_prediv(Prediv::DIV1));
         r.cfgr().modify(|w| {
             w.set_pllsrc(Pllsrc::HSE_DIV_PREDIV);
-            w.set_pllmul(Pllmul::MUL2);
+            w.set_pllmul(Pllmul::from_bits(crate::board::PLL_MUL - 2));
         });
         r.cr().modify(|w| w.set_pllon(true));
         ok = within(limit(CRYSTAL_US), || r.cr().read().pllrdy());
@@ -196,14 +196,16 @@ pub fn clocks() -> Result<(), Fail> {
     }
 }
 
-/// The LDC1612's reference on its CLKIN: 24 MHz, half the timer clock, from
-/// TIM3 channel 1. Nothing stops it again.
+/// The LDC1612's reference on its CLKIN: the timer clock divided, half of
+/// each period high, from TIM3 channel 1. Nothing stops it again.
 pub fn reference_clock() {
     use pac::timer::vals::Ocm;
     alternate(pac::GPIOB, 4, 1);
     let t = pac::TIM3;
-    t.arr().write_value(pac::timer::regs::ArrCore(1));
-    t.ccr(0).write_value(pac::timer::regs::Ccr1ch(1));
+    t.arr()
+        .write_value(pac::timer::regs::ArrCore(crate::board::CLKIN_DIV - 1));
+    t.ccr(0)
+        .write_value(pac::timer::regs::Ccr1ch(crate::board::CLKIN_DIV / 2));
     t.ccmr_output(0).modify(|w| w.set_ocm(0, Ocm::PWM_MODE1));
     t.ccer().modify(|w| w.set_cce(0, true));
     t.cr1().modify(|w| w.set_cen(true));
@@ -229,6 +231,14 @@ pub fn output(g: pac::gpio::Gpio, n: usize, high: bool) {
     });
     g.moder()
         .modify(|w| w.set_moder(n, pac::gpio::vals::Moder::OUTPUT));
+}
+
+/// Drive a board file's `hold` pin at its level.
+pub fn hold(pin: Option<(u8, u8, bool)>) {
+    if let Some((port, n, high)) = pin {
+        let g = if port == 0 { pac::GPIOA } else { pac::GPIOB };
+        output(g, usize::from(n), high);
+    }
 }
 
 /// Reset into Katapult.

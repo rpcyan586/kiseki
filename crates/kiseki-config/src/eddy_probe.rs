@@ -1222,7 +1222,10 @@ pub(crate) fn merge_board_probe(
     let mut ctx = Ctx::with_map(bp.source.map.clone());
     let mut ok = true;
     for c in children(&bp.source.node) {
-        if r.given.iter().any(|g| g == c.name().value()) {
+        let name = c.name().value();
+        if r.given.iter().any(|g| g == name)
+            || kiseki_board::model::BOARD_EDDY_PROBE_WIRING.contains(&name)
+        {
             continue;
         }
         ok &= apply_child(&mut ctx, c, r, bus_only);
@@ -1267,6 +1270,20 @@ pub(crate) fn merge_board_probe(
     ok
 }
 
+/// The reference `board`'s MCU puts out for an eddy probe on `bus`: the
+/// `clock-out` of the board's eddy probe, unless the probe is on another bus
+/// of the board.
+fn board_clock_out<'a>(
+    board: &'a kiseki_board::Board,
+    bus: &EddyProbeBusConfig,
+) -> Option<&'a kiseki_board::model::ClockOut> {
+    let p = board.eddy_probes.first()?;
+    match bus {
+        EddyProbeBusConfig::Board { name, .. } if *name != p.bus => None,
+        _ => p.clock_out.as_ref(),
+    }
+}
+
 /// Reads a board's eddy-probe nodes with the printer config's parser,
 /// merged with nothing (`ks-device board check`): a bad value in a board
 /// file is found without a printer config. Problems as diagnostics at the
@@ -1277,8 +1294,22 @@ pub fn check_board_probes(board: &kiseki_board::Board) -> Vec<Diagnostic> {
         let mut ctx = Ctx::with_map(bp.source.map.clone());
         let mut p =
             RawEddyProbe::empty(bp.name.clone(), ctx.origin(bp.source.node.span().offset()));
+        let wiring = kiseki_board::model::BOARD_EDDY_PROBE_WIRING;
         for c in children(&bp.source.node) {
-            apply_child(&mut ctx, c, &mut p, false);
+            if !wiring.contains(&c.name().value()) {
+                apply_child(&mut ctx, c, &mut p, false);
+            }
+        }
+        if let (Some(out), Some((ClockSource::External, Some(hz)))) = (&bp.clock_out, p.clock)
+            && hz != f64::from(out.hz)
+        {
+            ctx.err(
+                bp.source.node.span().offset(),
+                format!(
+                    "eddy-probe `{}`: `reference-clock` is {hz} Hz, its `clock-out` {} Hz",
+                    bp.name, out.hz
+                ),
+            );
         }
         out.append(&mut ctx.errors);
     }
@@ -1424,6 +1455,25 @@ pub(crate) fn resolve(
                     r.name
                 ),
                 None,
+            );
+            continue;
+        }
+        // A reference the MCU makes: every height scales with it, so the
+        // config cannot state another one.
+        if let Some(out) = board_clock_out(&devices[device].board, &bus)
+            && clock.0 == ClockSource::External
+            && clock_hz != f64::from(out.hz)
+        {
+            e.at(
+                r.spots.at(&["reference-clock"]),
+                format!(
+                    "eddy probe `{}`: `reference-clock` is {clock_hz} Hz, but board `{}` clocks the chip at {} Hz (its `clock-out` on {})",
+                    r.name, devices[device].board.id, out.hz, out.pin
+                ),
+                Some(format!(
+                    "remove `reference-clock` from the printer config, or write `reference-clock \"external\" hz={}`",
+                    out.hz
+                )),
             );
             continue;
         }

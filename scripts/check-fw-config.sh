@@ -158,6 +158,22 @@ expect_refusal 'also reaches the driver of motor `MOTOR0`' \
     "$KS_FW" plan --board btt-octopus-v1.1-f446 \
     --config-node 'spi-bus "rtd" from="main:SPI1-BUS"' \
     --config-node 'rtd "r" kind="max31865" cs="main:@PA15" bus="rtd" { wires 2; reference-ohm 430; }'
+
+# The Cartographer V3 (STM32F042, the sensor-only image): its two links from
+# the board and the test configs; its flash plans go through Katapult; what
+# the image does not have is refused.
+bfw --board cartographer-v3
+expect_out 'release-tiny' "$KS_FW" plan --test-config fw/test-configs/cartographer-v3-usb.kdl
+expect_out 'can-bitrate "1000000"' \
+    "$KS_FW" plan --test-config fw/test-configs/cartographer-v3-can.kdl
+expect_out 'method        katapult' \
+    "$KS_FW" flash --board cartographer-v3 --config-node 'link "usb" id="carto"' --dry-run
+expect_out 'method        katapult' \
+    "$KS_FW" flash --board cartographer-v3 --config-node 'link "can" interface="can0" id="carto"' --dry-run
+expect_refusal 'not built for the STM32F042' \
+    "$KS_FW" plan --board cartographer-v3 --config-node 'firmware { status-pin "PB8"; }'
+expect_refusal 'the STM32F042 image has no logging' \
+    "$KS_FW" plan --board cartographer-v3 --config-node 'firmware { log #true; }'
 # Burst on an STM32G0 with STEP on three ports (a build check board):
 # three motors plan; all eight driven is a limit of 0, refused by the plan
 # as by the build.

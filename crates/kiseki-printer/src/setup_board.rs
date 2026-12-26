@@ -30,6 +30,7 @@ fn profile_words(rule: ProfileRule) -> &'static str {
         ProfileRule::Release => "release",
         ProfileRule::SmallAtMost128Kib => "release-small at 128 KiB of flash or less, else release",
         ProfileRule::Small => "release-small",
+        ProfileRule::Tiny => "release-tiny",
     }
 }
 

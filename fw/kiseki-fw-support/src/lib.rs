@@ -141,6 +141,8 @@ pub mod driver_bus_probe;
 pub mod driver_route;
 pub mod dual_core;
 pub mod entropy;
+#[cfg(feature = "build")]
+pub mod f042;
 pub mod f4_clock;
 pub mod fdcan_bridge;
 pub mod gs_usb;

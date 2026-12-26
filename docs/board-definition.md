@@ -49,7 +49,7 @@ R = required, O = optional. Every top-level node is optional unless marked R.
 | `format-version` R | `1` | | |
 | `board` R | none (the board id is the file stem) | `name` R, `vendor` R, `revision` R, `constrained` O (see below), `simulated` O (`#true`: simulator-only board; the firmware build and real host links refuse it; not in the hash when absent) | |
 | `mcu` R | chip name as in the chip database (`"STM32G0B1RE"`) | `hse-hz` O (absent means internal oscillator), `bootloader` R `"none"`\|`"<kind>" offset=` (`"katapult"` also `baud=` O, see below), `flash-kib` R (total flash, bootloader included), `swd swdio= swclk=` O, `tick-in-ram #true\|#false` O (a firmware build option) | `"linux"` without children is the Linux host itself ("A sensor on the Linux host" below); RAM size and pin capabilities come from the chip database; `flash-kib` and `bootloader` can be overridden per device instance |
-| `link` | `"usb"`\|`"can"`\|`"uart"`\|any name | exactly one of `usb dp= dm=`, `can "<periph>" rx= tx=` (an STM32's controller; on an RP2040 always `"PIO1"`, with any two of `GPIO0` to `GPIO29`), `uart "<periph>" tx= rx=` (`tx=`/`rx=` each optional, at least one), `process` (`mcu "linux"` only); `connector "<label>"` O, `termination jumper=` O | at least one; the first listed is the default |
+| `link` | `"usb"`\|`"can"`\|`"uart"`\|any name | exactly one of `usb dp= dm=`, `can "<periph>" rx= tx=` (an STM32's controller; on an RP2040 always `"PIO1"`, with any two of `GPIO0` to `GPIO29`), `uart "<periph>" tx= rx=` (`tx=`/`rx=` each optional, at least one), `process` (`mcu "linux"` only); `connector "<label>"` O, `termination jumper=` O, `hold "<pin>" level=` O ("Pins the firmware holds") | at least one; the first listed is the default |
 | `uart-bus`/`spi-bus`/`i2c-bus` | name (`<X>-BUS` by convention, "One namespace per board" below), `peripheral=` R (the chip's peripheral instance; on an `spi-bus` `"none"` means plain pins the firmware bit-bangs, for SPI drivers or an accelerometer), the pins: `uart-bus` `tx= rx=` (each O, at least one), `spi-bus` `sck= miso= mosi=` R, `i2c-bus` `scl= sda=` R | `uart-bus` only: `mode` O (`"single-wire"`\|`"single-wire-resistor"`), `idle` O (`"pull-up"`\|`"driven"`, `driven` with `mode "single-wire"` only); `i2c-bus` only: `speed-khz` O, `internal-pull-ups` O; an `spi-bus` takes none | only buses that the board wiring dedicates to something; "Buses" and "I2C bus settings" below |
 | `stepper` | name, `connector=` R | `step` R, `dir` R, `enable` R (each `"<pin>"`, `active-low=` O), `also-connector` O (repeatable), `driver` O | |
 | `driver` (in `stepper`) | `"tmc2209"`\|`"tmc5160"`\|`"socket"` | `uart-bus "<bus>" address=` O, `spi-bus "<bus>" cs=` O (`tmc5160`: required, with its chip select; `socket`: without `cs=`, the socket's SPI bus, its `comm-pin` being an SPI module's chip select), `comm-pin "<pin>"` O (dedicated single-wire UART line; not with `uart-bus`; `address=` required on a `tmc2209`, refused on a `socket`; `idle="pull-up"`\|`"driven"` O, `driven` on a `tmc2209` only), `sense-ohm` O, `diag "<pin>" jumper=` O | `"socket"` = a module slot: no `sense-ohm` and no `uart-bus` (module facts; the printer config names the module, see below); a soldered `tmc2209` on its own line is `comm-pin "<pin>" address=<0..3>` (see "Socketed drivers"); more kinds are added as boards need them |
@@ -62,7 +62,7 @@ R = required, O = optional. Every top-level node is optional unless marked R.
 | `header` | name | `label` O; `pin <n> "<mcu pin>" label= external-pull= pull=` (all O; pulls as on `input`, default `none`) or `pin <n> power=`\|`gnd=#true`\|`reset=#true` | generic connectors |
 | `jumper` | name, `connects=`, `to=` (references) | | a user-selectable shared path; the position is set in the printer config |
 | `shared` | name, `connects=`, `to=` (references) | | a fixed shared path (no jumper), e.g. a status LED on SWDIO |
-| `eddy-probe` | name, `bus=` R (a board `i2c-bus`) | `chip`, `reference-clock` (each once) | an eddy-current probe fitted to the board, at most one; "On-board eddy probe" below |
+| `eddy-probe` | name, `bus=` R (a board `i2c-bus`) | `chip`, `reference-clock`, `hold`, `clock-out` (each once) | an eddy-current probe fitted to the board, at most one; "On-board eddy probe" below |
 | `remove` | `<type> [<name>]` | | at any depth; removes a node of the result so far ("Basing one board on another") |
 
 Names may not be empty or contain `.`, `:`, `@`, `"` or a control
@@ -471,13 +471,15 @@ from the board file.
   pin-to-names map from the file, so aliases need no extra syntax.
 * **Conflicts in the board file.** Header pins are aliases and never conflict.
   Every other use of an MCU pin (the `swd` pins, link pins, bus pins, stepper
-  step/dir/enable/diag, the pin of a one-pin resource, a device's `cs=`) is
+  step/dir/enable/diag, the pin of a one-pin resource, a device's `cs=`, the
+  pins of `hold` and `clock-out`) is
   checked: two uses of the same pin are an error unless a `jumper` or `shared`
   node has both its ends (`connects=`, `to=`) resolving to that pin. So the SKR's
   `jumper "X-DIAG" connects="X.diag" to="X-STOP"` (both PC0) allows the pair, and
   the EBB36 declares its status LED on SWDIO with
   `shared "STATUS-SWDIO" connects="STATUS" to="@PA13"`. A `shared` node whose ends
-  are different pins is an error.
+  are different pins is an error. Two links may share pins, their `hold` pins
+  included, because an image has one link; two uses within one link may not.
 * **Conflicts in the printer config.** The printer config may *use* each MCU pin
   only once. Two used resources on the same MCU pin is an error unless they are
   the same resource, and the error message can name the jumper ("fit/remove jumper
@@ -591,6 +593,39 @@ wiring: an image opens that bus only when the printer config declares it
   fails ("missing `mcu` node", with a pointer to the variants), so a printer
   config can only name a variant. Example: `btt-octopus-v1.1` and
   `btt-octopus-v1.1-{f446,f429,f407,h723}`.
+
+## Pins the firmware holds
+
+On an STM32F042 board the firmware can hold a pin at a level and make the
+eddy probe's reference clock. Other chips' firmware does neither, so a board
+file with another `mcu` is refused if it uses these nodes.
+
+```kdl
+link "can" {
+    can "CAN" rx="PA11" tx="PA12"
+    hold "PA1" level="high"          // the transceiver's enable
+}
+link "usb" {
+    usb dp="PA12" dm="PA11"
+    hold "PA1" level="low"
+}
+eddy-probe "LDC" bus="LDC-I2C-BUS" {
+    chip "ldc1612" address=0x2a channel=0
+    clock-out "PB4" hz=24_000_000    // CLKIN
+    reference-clock "external" hz=24_000_000
+    hold "PA15" level="low"          // the chip's enable, active low
+}
+```
+
+- `hold "<pin>" level="high"|"low"`: driven from boot until a reset. In a
+  `link` it applies to an image built for that link, before the link starts.
+  In an `eddy-probe` it applies before the chip is first addressed.
+- `clock-out "<pin>" hz=`: runs from boot until a reset, before the chip is
+  enabled. The frequency is 48 MHz divided by an even number, from 2 to
+  24 MHz.
+- Every height scales with the reference clock. With `clock-out`, an external
+  `reference-clock` of another frequency is refused, in the board file by
+  `ks-device board check` and in a printer config when it loads.
 
 ## Load cell
 

@@ -312,6 +312,15 @@ STACK_END=200000c0 READOBJ_CASE="$tmp/readobj-vectors" case_ 'a stack above the 
  8000104:      	add	sp, r6
  800010c: 90 fd ff ff  	.word	0xfffffd90
 EOF
+# An image that keeps the bootloader's stack pointer.
+sed 's/msr\tmsp, r0/mov\tr1, r0/' "$tmp/tail" >"$tmp/tail-no-sp"
+cp "$tmp/tail" "$tmp/tail-sp"
+cp "$tmp/tail-no-sp" "$tmp/tail"
+STACK_END=200000c0 READOBJ_CASE="$tmp/readobj-vectors" case_ 'an image that does not set SP' 1 'Reset does not set SP' <<'EOF'
+08000100 <a::small>:
+ 8000100:      	push	{r4, lr}
+EOF
+cp "$tmp/tail-sp" "$tmp/tail"
 STACK_END=200000c0 case_ 'a stack at that address without the vectors is refused' 2 'starting the SRAM' <<'EOF'
 EOF
 

@@ -73,7 +73,7 @@ use model::*;
 use parse::{Ctx, Item, Top};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Largest accepted `flash-kib` (16 MiB).
@@ -988,6 +988,18 @@ impl Board {
                     }
                 }
             }
+            if let Some(h) = &l.hold {
+                add(&h.pin, format!("link `{n}` hold"), o("link", n));
+            }
+        }
+        for p in &self.eddy_probes {
+            let po = o("eddy-probe", &p.name);
+            if let Some(h) = &p.hold {
+                add(&h.pin, format!("{} hold", p.name), po.clone());
+            }
+            if let Some(c) = &p.clock_out {
+                add(&c.pin, format!("{} clock-out", p.name), po);
+            }
         }
         for bus in &self.buses {
             let ty = bus.kind.node_type();
@@ -1094,8 +1106,8 @@ impl Board {
 pub struct PinUsers {
     /// The MCU pin.
     pub pin: Pin,
-    /// Its on-board users; more than one is a conflict unless all are
-    /// links or a `jumper` or `shared` names the pin. The check accepts
+    /// Its on-board users; more than one is a conflict unless all are different
+    /// links, or a `jumper` or `shared` names the pin. The check accepts
     /// every user of such a pin, not only the two the declaration joins.
     pub users: Vec<String>,
     /// Header pins wired to it (`EXP1.3`).
@@ -1428,6 +1440,33 @@ fn validate(b: &Board, errs: &mut Vec<Diagnostic>) {
         }
     }
 
+    // Pins held at a level and the clock output: only the STM32F042 image
+    // drives them; another would leave the pin floating without a word.
+    if build_target::ChipFamily::of_chip(&b.mcu.chip) != Some(build_target::ChipFamily::F0) {
+        let links = b
+            .links
+            .iter()
+            .filter(|l| l.hold.is_some())
+            .map(|l| ("link", l.name.as_str(), "hold"));
+        let probes = b.eddy_probes.iter().flat_map(|p| {
+            let hold = p.hold.as_ref().map(|_| "hold");
+            let clock = p.clock_out.as_ref().map(|_| "clock-out");
+            hold.into_iter()
+                .chain(clock)
+                .map(|w| ("eddy-probe", p.name.as_str(), w))
+        });
+        for (node, name, what) in links.chain(probes) {
+            err(
+                o(node, name),
+                format!(
+                    "{node} `{name}`: `{what}` is built for the STM32F042 only, not the {}",
+                    b.mcu.chip
+                ),
+                None,
+            );
+        }
+    }
+
     // Eddy probes: at most one, on an i2c-bus of this board.
     for (i, p) in b.eddy_probes.iter().enumerate() {
         if i > 0 {
@@ -1679,10 +1718,18 @@ fn validate(b: &Board, errs: &mut Vec<Diagnostic>) {
 
     // Pin conflicts. Header pins are aliases and never conflict.
     let users = b.pin_uses();
-    // Links may overlap each other: an image is built with exactly one.
-    let is_link = |w: &str| w.starts_with("link `");
+    // Links may overlap each other, as an image is built with exactly one,
+    // but no link its own pins. The link a use belongs to: "link `name`".
+    let link_of = |w: &str| {
+        w.strip_prefix("link `")
+            .and_then(|r| r.split_once('`'))
+            .map(|(name, _)| name.to_string())
+    };
     for (pin, us) in users {
-        let all_links = us.iter().all(|(w, _)| is_link(w));
+        let mut links = BTreeSet::new();
+        let all_links = us
+            .iter()
+            .all(|(w, _)| link_of(w).is_some_and(|l| links.insert(l)));
         // A chip select belongs to its bus: `validate_linux` checks those.
         let select = pin.chip_select().is_some();
         if us.len() > 1 && !all_links && !select && !declared.contains(&pin) {

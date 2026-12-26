@@ -187,3 +187,243 @@ fn frames_end_with_a_short_packet() {
     f.clear();
     assert!(f.next_packet().is_none());
 }
+
+/// The registers' behaviour that [`Port`] depends on: what comes from the
+/// host waits, a bus reset takes everything back.
+#[derive(Default)]
+struct Chip {
+    flags: BusFlags,
+    ep0_sent: bool,
+    ep0_got: Option<(bool, Vec<u8>)>,
+    /// A SETUP that comes while the one before is answered.
+    late: Option<Vec<u8>>,
+    answers: Vec<Reply>,
+    address: u8,
+    data: Option<Vec<u8>>,
+    receiving: bool,
+    in_flight: Option<Vec<u8>>,
+    left: bool,
+    resets: u32,
+}
+
+impl UsbChip for Chip {
+    fn flags(&mut self) -> BusFlags {
+        core::mem::take(&mut self.flags)
+    }
+    fn bus_reset(&mut self) {
+        self.resets += 1;
+        self.address = 0;
+        (self.in_flight, self.left) = (None, false);
+        (self.data, self.receiving) = (None, false);
+        (self.ep0_sent, self.ep0_got) = (false, None);
+    }
+    fn endpoint0(&mut self, packet: &mut [u8; PACKET]) -> Endpoint0 {
+        let got = self.ep0_got.take().map(|(setup, p)| {
+            packet[..p.len()].copy_from_slice(&p);
+            (setup, p.len())
+        });
+        Endpoint0 {
+            sent: core::mem::take(&mut self.ep0_sent),
+            got,
+        }
+    }
+    fn address(&mut self, a: u8) {
+        self.address = a;
+    }
+    fn answer(&mut self, c: &mut Control, r: Reply) {
+        if r == Reply::Send {
+            c.packet(|_| ());
+        }
+        if let Some(p) = self.late.take() {
+            self.ep0_got = Some((true, p));
+            return;
+        }
+        self.answers.push(r);
+    }
+    fn start_data(&mut self) {
+        self.receiving = true;
+    }
+    fn end_data(&mut self, configured: bool) {
+        (self.in_flight, self.data) = (None, None);
+        self.receiving = configured;
+    }
+    fn clear_halt(&mut self, _: u8) {}
+    fn take_data(&mut self, packet: &mut [u8; PACKET]) -> Option<(usize, u32)> {
+        let p = self.data.take()?;
+        self.receiving = false;
+        packet[..p.len()].copy_from_slice(&p);
+        Some((p.len(), 7))
+    }
+    fn receive_data(&mut self) {
+        self.receiving = true;
+    }
+    fn data_sent(&mut self) -> bool {
+        core::mem::take(&mut self.left)
+    }
+    fn send_data(&mut self, p: &[u8]) {
+        assert!(self.in_flight.is_none(), "overwritten");
+        self.in_flight = Some(p.to_vec());
+    }
+    fn bootloader(&mut self) {
+        panic!("not asked for");
+    }
+}
+
+/// The firmware's loop around the port: a queue of 8, a byte is a request
+/// and gets a reply.
+struct Loop {
+    port: Port<100>,
+    chip: Chip,
+    queue: Vec<u8>,
+    ended: u32,
+}
+
+impl Loop {
+    fn pass(&mut self) {
+        let Self {
+            port, chip, queue, ..
+        } = self;
+        let room = queue.len() < 8;
+        let ended = port.receive(chip, room, |b, tick| {
+            assert_eq!(tick, 7);
+            queue.push(b);
+            true
+        });
+        if ended {
+            queue.clear();
+            self.ended += 1;
+        }
+        port.transmit(chip, |f| {
+            (!queue.is_empty()).then(|| {
+                f[0] = queue.remove(0);
+                1
+            })
+        });
+    }
+    fn setup(&mut self, p: [u8; 8]) {
+        self.chip.flags.traffic = true;
+        self.chip.ep0_got = Some((true, p.to_vec()));
+        self.pass();
+        self.chip.ep0_sent = true;
+        self.pass();
+    }
+    /// Reset, address, configuration, port open.
+    fn open(&mut self) {
+        self.chip.flags.reset = true;
+        self.pass();
+        self.setup([0, 5, 9, 0, 0, 0, 0, 0]);
+        assert_eq!(self.chip.address, 9);
+        self.setup([0, 9, 1, 0, 0, 0, 0, 0]);
+        self.setup([0x21, 0x22, 1, 0, 0, 0, 0, 0]);
+        assert!(self.port.control.open() && self.chip.receiving);
+    }
+    /// The host stops reading: a packet in flight and the queue full.
+    fn full() -> Self {
+        let mut l = Loop {
+            port: Port::new(DeviceId::default()),
+            chip: Chip::default(),
+            queue: Vec::new(),
+            ended: 0,
+        };
+        l.open();
+        l.queue = (0..9).collect();
+        l.pass();
+        assert_eq!(l.queue.len(), 8);
+        assert_eq!(l.chip.in_flight.as_deref(), Some(&[0][..]));
+        // A request that waits for room.
+        l.chip.data = Some([42].to_vec());
+        l.pass();
+        assert!(l.chip.data.is_some() && l.queue.len() == 8);
+        l.ended = 0;
+        l
+    }
+    /// A request gets its answer, and nothing old goes out before it.
+    fn works(&mut self) {
+        assert!(self.queue.is_empty() && self.chip.in_flight.is_none());
+        assert!(self.chip.receiving);
+        self.chip.data = Some([55].to_vec());
+        self.pass();
+        assert_eq!(self.chip.in_flight.as_deref(), Some(&[55][..]));
+    }
+}
+
+#[test]
+fn a_bus_reset_is_served_with_the_queue_full() {
+    let mut l = Loop::full();
+    let resets = l.chip.resets;
+    l.chip.flags.reset = true;
+    l.pass();
+    assert_eq!((l.chip.resets, l.ended), (resets + 1, 1));
+    assert!(l.queue.is_empty());
+    l.open();
+    l.works();
+}
+
+#[test]
+fn a_closed_port_and_a_suspend_free_a_full_queue() {
+    let mut l = Loop::full();
+    l.setup([0x21, 0x22, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(l.ended, 1);
+    assert!(l.queue.is_empty());
+    l.setup([0x21, 0x22, 1, 0, 0, 0, 0, 0]);
+    l.works();
+
+    let mut l = Loop::full();
+    l.chip.flags.suspend = true;
+    l.pass();
+    assert_eq!(l.ended, 1);
+    assert!(!l.port.control.open());
+    l.chip.flags.traffic = true;
+    l.pass();
+    l.works();
+}
+
+#[test]
+fn endpoint_0_answers_with_the_queue_full() {
+    let mut l = Loop::full();
+    l.chip.answers.clear();
+    l.setup([0x80, 6, 0, 1, 0, 0, 18, 0]);
+    assert_eq!(l.chip.answers, [Reply::Send]);
+    assert_eq!((l.queue.len(), l.ended), (8, 0));
+    // The host reads on: the waiting request is served after all.
+    l.chip.in_flight = None;
+    l.chip.left = true;
+    l.pass();
+    l.pass();
+    assert!(l.chip.data.is_none());
+    assert_eq!(l.queue.last(), Some(&42));
+}
+
+/// A host that abandons a transfer: the old answer never goes to the new
+/// request.
+#[test]
+fn a_setup_during_an_answer_gets_its_own() {
+    let mut l = Loop::full();
+    l.chip.answers.clear();
+    // While the descriptor's first packet is made ready.
+    l.chip.late = Some([0x80, 0, 0, 0, 0, 0, 2, 0].to_vec());
+    l.chip.ep0_got = Some((true, [0x80, 6, 0, 2, 0, 0, 255, 0].to_vec()));
+    l.pass();
+    assert!(l.chip.answers.is_empty());
+    l.pass();
+    assert_eq!(l.chip.answers, [Reply::Send]);
+    // While its second packet is due: one answer, to the new request.
+    l.chip.ep0_got = Some((true, [0x80, 6, 0, 2, 0, 0, 255, 0].to_vec()));
+    l.pass();
+    l.chip.answers.clear();
+    l.chip.ep0_sent = true;
+    l.chip.ep0_got = Some((true, [0xFF; 8].to_vec()));
+    l.pass();
+    assert_eq!(l.chip.answers, [Reply::Stall]);
+}
+
+/// A packet on endpoint 0 that the flags did not show yet wakes the port.
+#[test]
+fn a_packet_after_the_flags_were_read_ends_a_suspend() {
+    let mut l = Loop::full();
+    l.chip.flags.suspend = true;
+    l.pass();
+    l.chip.ep0_got = Some((true, [0x80, 0, 0, 0, 0, 0, 2, 0].to_vec()));
+    l.pass();
+    assert!(l.port.control.open());
+}

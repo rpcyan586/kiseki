@@ -237,12 +237,15 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
                     ));
                 }
             }
-            ChipFamily::Rp2040 => {
+            ChipFamily::Rp2040 | ChipFamily::F0 => {
                 if b.board_bus.is_none() {
                     return Err(format!(
-                        "device `{}`: {node}: an RP2040 image drives a board i2c-bus by name, not pins; \
+                        "device `{}`: {node}: an {} image drives a board i2c-bus by name, not pins; \
                          write `i2c-bus \"{}\" from=\"{}:<board i2c-bus>\"`",
-                        d.name, b.name, d.name
+                        d.name,
+                        if rp { "RP2040" } else { "STM32F042" },
+                        b.name,
+                        d.name
                     ));
                 }
             }

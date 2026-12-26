@@ -641,6 +641,10 @@ pub fn assemble(
             device.mcu.app_offset()
         ));
     }
+    if target.family == kiseki_board::build_target::ChipFamily::F0 {
+        kiseki_fw_support::f042::f042(&device, &options)
+            .map_err(|e| format!("board {}: {e}", board.id))?;
+    }
     let base_hash = device.build_hash();
     let profile = target.profile.profile(device.mcu.flash_kib);
     let link = device.link.name.clone();
@@ -781,7 +785,9 @@ pub fn assemble(
         id: None,
         ..Default::default()
     };
-    let no_status_led = board.status_led().is_none() && options.get(OptionKey::StatusPin).is_none();
+    // The STM32F042 image drives no LED, whatever the board has.
+    let no_status_led = target.family == kiseki_board::build_target::ChipFamily::F0
+        || (board.status_led().is_none() && options.get(OptionKey::StatusPin).is_none());
     Ok(Plan {
         no_status_led,
         build_hash,

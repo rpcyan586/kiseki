@@ -7,11 +7,20 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# The one part it is built for (`cargo fw` passes it).
+stm32f042g6 = ["stm32-metapac/stm32f042g6"]
+
 [dependencies]
 cortex-m = "0.7.7"
-cortex-m-rt = "0.7.5"
+# `set-sp`: the image does not rely on the bootloader for its stack pointer.
+cortex-m-rt = { version = "0.7.5", features = ["set-sp"] }
 kiseki-fw-core = { path = "../../crates/kiseki-fw-core", features = ["sensor-only"] }
 kiseki-fw-support = { path = "../kiseki-fw-support" }
 kiseki-link = { path = "../../crates/kiseki-link", default-features = false }
 kiseki-proto = { path = "../../crates/kiseki-proto", default-features = false }
-stm32-metapac = { version = "21.0.0", features = ["stm32f042g6", "rt"] }
+stm32-metapac = { version = "21.0.0", features = ["rt"] }
+
+[build-dependencies]
+kiseki-board = { path = "../../crates/kiseki-board" }
+kiseki-fw-support = { path = "../kiseki-fw-support", features = ["build"] }

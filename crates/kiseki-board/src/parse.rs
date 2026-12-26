@@ -278,6 +278,7 @@ fn eddy_probe(ctx: &mut Ctx<'_>, node: &KdlNode, name: &str) -> Option<BoardEddy
     let mut ok = true;
     let mut seen = Vec::new();
     let mut canon = Vec::new();
+    let (mut held, mut clock) = (None, None);
     for c in children(node) {
         if !once(ctx, &mut seen, c) {
             ok = false;
@@ -310,12 +311,24 @@ fn eddy_probe(ctx: &mut Ctx<'_>, node: &KdlNode, name: &str) -> Option<BoardEddy
             }
             continue;
         }
-        canon.push(canonical_node(c));
+        match cn {
+            "hold" => {
+                held = hold(ctx, c);
+                ok &= held.is_some();
+            }
+            "clock-out" => {
+                clock = clock_out(ctx, c);
+                ok &= clock.is_some();
+            }
+            _ => canon.push(canonical_node(c)),
+        }
     }
     ok.then(|| BoardEddyProbe {
         name: name.to_string(),
         bus,
         children: canon,
+        hold: held,
+        clock_out: clock,
         source: BoardNodeSource {
             map: ctx.source_map(),
             node: node.clone(),
@@ -623,6 +636,7 @@ fn link(ctx: &mut Ctx<'_>, node: &KdlNode, name: &str) -> Option<Link> {
     let mut kind = None;
     let mut kinds = 0;
     let (mut connector, mut term) = (Some(None), Some(None));
+    let mut held = Some(None);
     let mut seen = Vec::new();
     for c in children(node) {
         if !once(ctx, &mut seen, c) {
@@ -661,11 +675,12 @@ fn link(ctx: &mut Ctx<'_>, node: &KdlNode, name: &str) -> Option<Link> {
                 shape(ctx, c, 0, &["jumper"], false);
                 term = req_str(ctx, c, "jumper").map(Some);
             }
+            "hold" => held = hold(ctx, c).map(Some),
             _ => unknown_child(
                 ctx,
                 "link",
                 c,
-                "usb, can, uart, process, connector, termination",
+                "usb, can, uart, process, connector, termination, hold",
             ),
         }
     }
@@ -681,7 +696,26 @@ fn link(ctx: &mut Ctx<'_>, node: &KdlNode, name: &str) -> Option<Link> {
         kind: kind?,
         connector: connector?,
         termination_jumper: term?,
+        hold: held?,
     })
+}
+
+/// `hold "<pin>" level="high"|"low"`.
+fn hold(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<Hold> {
+    shape(ctx, c, 1, &["level"], false);
+    let pin = pin_arg(ctx, c);
+    let level = req(ctx, c, "level")?;
+    let high = v_enum(ctx, level, &[("high", true), ("low", false)])?;
+    Some(Hold { pin: pin?, high })
+}
+
+/// `clock-out "<pin>" hz=<frequency>`.
+fn clock_out(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<ClockOut> {
+    shape(ctx, c, 1, &["hz"], false);
+    let pin = pin_arg(ctx, c);
+    let hz = req(ctx, c, "hz")?;
+    let hz = v_pos_u32(ctx, hz)?;
+    Some(ClockOut { pin: pin?, hz })
 }
 
 /// A board bus: `peripheral=` and the pins on the node line, the settings

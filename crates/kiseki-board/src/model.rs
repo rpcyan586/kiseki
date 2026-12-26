@@ -208,6 +208,34 @@ pub struct Link {
     pub connector: Option<String>,
     /// Name of the jumper that fits the bus termination (declares the jumper).
     pub termination_jumper: Option<String>,
+    /// `hold`: a pin the image drives at a fixed level when it is built for
+    /// this link (a transceiver's enable). Absent, it is not serialized:
+    /// boards without it keep their hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<Hold>,
+}
+
+/// `hold "<pin>" level="high"|"low"`: a pin the firmware drives at one level
+/// from its start until a reset. Its place in the file says what for: in a
+/// `link`, before that link starts; in an `eddy-probe`, before the chip is
+/// first addressed. Built for the STM32F042 only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Hold {
+    /// MCU pin.
+    pub pin: Pin,
+    /// The level: true is high.
+    pub high: bool,
+}
+
+/// `clock-out "<pin>" hz=`: a clock the firmware puts out for the eddy
+/// probe's CLKIN, from its start until a reset. Built for the STM32F042
+/// only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ClockOut {
+    /// MCU pin.
+    pub pin: Pin,
+    /// Frequency, Hz.
+    pub hz: u32,
 }
 
 /// Physical layer of a [`Link`].
@@ -865,6 +893,14 @@ pub struct BoardEddyProbe {
     /// The children in a canonical text form (name, then each entry's
     /// value as KDL prints it), for the board hash.
     pub children: Vec<String>,
+    /// `hold`: the chip's enable (not serialized when absent, as
+    /// [`Link::hold`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<Hold>,
+    /// `clock-out`: the chip's reference, when the MCU makes it (not
+    /// serialized when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_out: Option<ClockOut>,
     /// The node as written, with the file it came from, for the parser.
     #[serde(skip)]
     pub source: BoardNodeSource,
@@ -883,4 +919,8 @@ pub struct BoardNodeSource {
 
 /// The children a board `eddy-probe` node may have (user decision
 /// 2026-12-02): facts of the board. Every other child is a printer setting.
-pub const BOARD_EDDY_PROBE_CHILDREN: &[&str] = &["chip", "reference-clock"];
+pub const BOARD_EDDY_PROBE_CHILDREN: &[&str] = &["chip", "reference-clock", "hold", "clock-out"];
+
+/// Those of [`BOARD_EDDY_PROBE_CHILDREN`] this crate reads itself: wiring the
+/// firmware acts on, which no printer config replaces.
+pub const BOARD_EDDY_PROBE_WIRING: &[&str] = &["hold", "clock-out"];

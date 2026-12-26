@@ -126,6 +126,20 @@ impl Board {
                 ));
             }
         }
+        for l in &self.links {
+            if let Some(h) = &l.hold {
+                let who = format!("the `hold` of link `{}`", l.name);
+                v.push((h.pin.clone(), PinOwner::Link(&l.name), who));
+            }
+        }
+        for p in &self.eddy_probes {
+            let hold = p.hold.iter().map(|h| (&h.pin, "hold"));
+            let clock = p.clock_out.iter().map(|c| (&c.pin, "clock-out"));
+            for (pin, what) in hold.chain(clock) {
+                let who = format!("the `{what}` of eddy-probe `{}`", p.name);
+                v.push((pin.clone(), PinOwner::Other, who));
+            }
+        }
         for b in &self.buses {
             let pins: Vec<&Pin> = match &b.kind {
                 BusKind::Uart { pins, .. } => pins.tx.iter().chain(pins.rx.iter()).collect(),

@@ -120,6 +120,12 @@ pub const CPUS: &[Cpu] = &[
         variant: VariantKind::Flash,
     },
     Cpu {
+        code: 11,
+        name: "STM32F042",
+        prefix: "STM32F042",
+        variant: VariantKind::Flash,
+    },
+    Cpu {
         code: 255,
         name: "simulator",
         prefix: "",
@@ -141,6 +147,7 @@ pub const STM32_FLASH_ROWS: &[(u8, u32)] = &[
     (7, 1024),
     (8, 1536),
     (9, 2048),
+    (10, 32),
 ];
 
 /// The RP2040/RP2350 variant rows: (code, the second-stage bootloader the

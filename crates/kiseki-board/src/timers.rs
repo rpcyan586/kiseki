@@ -341,6 +341,10 @@ pub fn reserved(family: ChipFamily) -> &'static [(u8, &'static str)] {
             ),
             (8, "driver lines' receive sampling (`socket_bus_f4`)"),
         ],
+        ChipFamily::F0 => &[
+            (2, "device tick (32-bit)"),
+            (3, "clock output for the eddy probe's CLKIN"),
+        ],
         ChipFamily::Rp2040 => &[],
     }
 }
@@ -392,6 +396,9 @@ pub fn pwm_refusal(chip: &str, c: &TimerChannel) -> Option<String> {
     match family {
         ChipFamily::Rp2040 => {
             return Some("an RP2040 has PWM slice channels, not timer channels".into());
+        }
+        ChipFamily::F0 => {
+            return Some("an STM32F042 image drives no PWM output".into());
         }
         ChipFamily::F1 => {
             return Some(

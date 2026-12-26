@@ -2,6 +2,21 @@
 # kiseki-fwbuild's test_config_options_are_pinned: review a diff here as a
 # change of what check-fw.sh builds. Paths relative to the repository.
 
+[cartographer-v3-can] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e8523d32b83
+    board "cartographer-v3"
+    link "can"
+    can-bitrate "1000000"
+    i2c-bus "LDC-I2C-BUS"
+    neopixel "off"
+    log "off"
+
+[cartographer-v3-usb] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e847b84bbf4
+    board "cartographer-v3"
+    link "usb"
+    i2c-bus "LDC-I2C-BUS"
+    neopixel "off"
+    log "off"
+
 [ebb36] kiseki-fw-stm32 thumbv6m-none-eabi release-small features=stm32g0b1re hash=0x00780885cecca3da
     board "btt-ebb36-v1.2"
     link "can"

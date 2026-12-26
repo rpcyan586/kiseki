@@ -82,6 +82,9 @@
 # write into the copy does not fault, so it is no help to the rule above:
 # the budgets are 640 and 320 there, 640 + 320 + 36 = 996 <= 1024.
 #
+# The layout holds only if the image itself puts SP at `_stack_start`:
+# `Reset` without `msr msp` (cortex-m-rt built without `set-sp`) fails.
+#
 # Exempt by construction: the large-frame function of the
 # `stack-overflow-large-test` feature (`status.rs`), whose ~3 KiB frame is
 # the hardware test of this very limit (hwtest 363 step 6). It exists only
@@ -261,6 +264,7 @@ file == 2 {
     else if ((args ~ /^sp($|,)/ && op !~ /^(stm|ldm|cmp|cmn|tst|teq)/) || args ~ /^sp!/ \
              || (op ~ /^msr/ && args ~ /^(msp|psp)/) || args ~ /\[sp[^]]*\]!/ || args ~ /\[sp\], /) {
         if (!(setname in setter)) bad = bad " " pc ":" op " " args
+        if (setname == "Reset" && op ~ /^msr/ && args ~ /^msp/) spset = 1
     }
     if (d > 0) {
         if (kind == "adjust" && cum <= 0) leaf = 1
@@ -289,6 +293,10 @@ END {
     if (units < 20 || !("Reset" in seen) || !("HardFault" in seen)) {
         printf "check-stack-frames: no code seen (%d units, Reset %s, HardFault %s): refused, not passed\n", units, ("Reset" in seen) ? "found" : "missing", ("HardFault" in seen) ? "found" : "missing"
         exit 2
+    }
+    if (!spset) {
+        print "check-stack-frames: FAIL Reset does not set SP: the stack is wherever the bootloader left it (cortex-m-rt feature `set-sp`)"
+        fails++
     }
     exit fails > 0
 }

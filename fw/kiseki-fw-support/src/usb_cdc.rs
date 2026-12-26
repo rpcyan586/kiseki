@@ -3,19 +3,18 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A USB full-speed CDC-ACM device without the hardware: the control pipe
-//! ([`Control`]) and the packets of one outgoing frame ([`TxFrame`]), for a
-//! firmware that drives the USB block by registers (the others use
-//! embassy-usb).
+//! ([`Control`]), the packets of one outgoing frame ([`TxFrame`]) and the
+//! port made of them ([`Port`]), for a firmware that drives the USB block by
+//! registers ([`UsbChip`]; the others use embassy-usb).
 //!
 //! On the bus it looks like the other Kiseki devices: the same ids, strings
 //! and serial number (`docs/protocol.md`), one serial port, endpoint 1 for
 //! the data and endpoint 2 for notifications, which are never sent.
 //!
-//! The board code moves packets: a SETUP packet to [`Control::setup`], the
-//! data of an OUT transfer to [`Control::out`], and after an IN packet left
-//! [`Control::sent`]; each answers with the [`Reply`] to give endpoint 0.
-//! What concerns the rest of the device is collected in
-//! [`Control::take_events`].
+//! A SETUP packet goes to [`Control::setup`], the data of an OUT transfer to
+//! [`Control::out`], and after an IN packet left [`Control::sent`]; each
+//! answers with the [`Reply`] to give endpoint 0. What concerns the rest of
+//! the device is collected in [`Control::take_events`].
 
 use crate::boot::TouchDetector;
 use kiseki_proto::DeviceId;
@@ -399,6 +398,204 @@ impl<const N: usize> TxFrame<N> {
         // A short packet ends the transfer.
         self.active = to.saturating_sub(from) == PACKET;
         self.buf.get(from..to)
+    }
+}
+
+/// What the bus did since the last look.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BusFlags {
+    /// A bus reset.
+    pub reset: bool,
+    /// The bus went idle.
+    pub suspend: bool,
+    /// A packet passed on some endpoint.
+    pub traffic: bool,
+}
+
+/// What endpoint 0 did since the last look.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Endpoint0 {
+    /// An IN packet left.
+    pub sent: bool,
+    /// A packet came: whether it is a SETUP, and its length.
+    pub got: Option<(bool, usize)>,
+}
+
+/// The USB block, for [`Port`].
+pub trait UsbChip {
+    /// Read and clear the bus's flags.
+    fn flags(&mut self) -> BusFlags;
+    /// After a bus reset: address 0, endpoint 0 waiting for a SETUP, the
+    /// other endpoints off with nothing pending.
+    fn bus_reset(&mut self);
+    /// Read and clear endpoint 0's flags, and copy its packet.
+    fn endpoint0(&mut self, packet: &mut [u8; PACKET]) -> Endpoint0;
+    /// Answer at this address from now on.
+    fn address(&mut self, a: u8);
+    /// Give endpoint 0 its answer, unless another packet came for it
+    /// meanwhile.
+    fn answer(&mut self, c: &mut Control, r: Reply);
+    /// The device was configured: both data directions start at DATA0.
+    fn start_data(&mut self);
+    /// The session ended: take back the packet the host has not fetched and
+    /// drop the one not read; receive again if `configured`.
+    fn end_data(&mut self, configured: bool);
+    /// The endpoint's next packet is DATA0.
+    fn clear_halt(&mut self, endpoint: u8);
+    /// The data packet that came: its length and arrival tick. The next one
+    /// is held off until [`UsbChip::receive_data`].
+    fn take_data(&mut self, packet: &mut [u8; PACKET]) -> Option<(usize, u32)>;
+    /// Take the next data packet.
+    fn receive_data(&mut self);
+    /// Whether the data packet left (asked once).
+    fn data_sent(&mut self) -> bool;
+    /// Send a data packet.
+    fn send_data(&mut self, p: &[u8]);
+    /// Reset into the bootloader.
+    fn bootloader(&mut self);
+}
+
+/// The serial port on a [`UsbChip`], polled from one loop. `N`: the longest
+/// outgoing frame.
+#[derive(Debug)]
+pub struct Port<const N: usize> {
+    control: Control,
+    packet: [u8; PACKET],
+    len: usize,
+    pos: usize,
+    tick: u32,
+    frame: TxFrame<N>,
+    /// A data packet waits for the host to take it.
+    sending: bool,
+}
+
+impl<const N: usize> Port<N> {
+    /// Before the first bus reset. `serial`: the device id.
+    pub const fn new(serial: DeviceId) -> Self {
+        Self {
+            control: Control::new(serial),
+            packet: [0; PACKET],
+            len: 0,
+            pos: 0,
+            tick: 0,
+            frame: TxFrame::new(),
+            sending: false,
+        }
+    }
+
+    /// One pass. The bus and endpoint 0 are served in every one: with the
+    /// transmit queue full, they are the only way a host that is gone, or
+    /// comes back, can end the session and so free the queue. Only the data
+    /// waits for `room` for a reply: its bytes go to `byte` with their
+    /// packet's arrival tick until that returns `true` (a message was
+    /// handled). `true`: the session ended; the caller drops its queue.
+    pub fn receive<C: UsbChip>(
+        &mut self,
+        chip: &mut C,
+        room: bool,
+        mut byte: impl FnMut(u8, u32) -> bool,
+    ) -> bool {
+        if self.serve(chip) {
+            return true;
+        }
+        if !room {
+            return false;
+        }
+        if self.len == 0
+            && let Some((len, tick)) = chip.take_data(&mut self.packet)
+        {
+            (self.len, self.pos, self.tick) = (len, 0, tick);
+            if len == 0 {
+                chip.receive_data();
+            }
+        }
+        while let Some(b) = self.packet.get(self.pos..self.len).and_then(|p| p.first()) {
+            self.pos = self.pos.saturating_add(1);
+            if self.pos >= self.len {
+                self.len = 0;
+                chip.receive_data();
+            }
+            if byte(*b, self.tick) {
+                break;
+            }
+        }
+        false
+    }
+
+    /// The bus and endpoint 0. `true`: the session ended.
+    #[inline(never)]
+    fn serve<C: UsbChip>(&mut self, chip: &mut C) -> bool {
+        let f = chip.flags();
+        if f.reset {
+            chip.bus_reset();
+            self.control.reset();
+        }
+        if f.suspend {
+            self.control.suspend();
+        }
+        let mut b = [0; PACKET];
+        let e = chip.endpoint0(&mut b);
+        // A packet that came after the flags were read counts as well.
+        if f.traffic || e != Endpoint0::default() {
+            self.control.resume();
+        }
+        if e.sent {
+            let (r, address) = self.control.sent();
+            if let Some(a) = address {
+                chip.address(a);
+            }
+            // A packet from the host ends the transfer.
+            if r == Reply::Send && e.got.is_none() {
+                chip.answer(&mut self.control, r);
+            }
+        }
+        if let Some((setup, n)) = e.got {
+            let r = match b.first_chunk::<8>() {
+                Some(s) if setup => self.control.setup(*s),
+                _ => self.control.out(b.get(..n).unwrap_or(&[])),
+            };
+            chip.answer(&mut self.control, r);
+        }
+        let ev = self.control.take_events();
+        if ev.bootloader {
+            chip.bootloader();
+        }
+        if ev.ended {
+            // What the host had not taken belongs to the old session.
+            self.frame.clear();
+            self.sending = false;
+            self.len = 0;
+            chip.end_data(self.control.configured());
+        }
+        if ev.start {
+            chip.start_data();
+        }
+        if let Some(e) = ev.clear_halt {
+            chip.clear_halt(e);
+        }
+        ev.ended
+    }
+
+    /// Hand the next packet to the hardware; `next` writes the next frame
+    /// and returns its length (`None`: there is none).
+    pub fn transmit<C: UsbChip>(
+        &mut self,
+        chip: &mut C,
+        next: impl FnOnce(&mut [u8]) -> Option<usize>,
+    ) {
+        if chip.data_sent() {
+            self.sending = false;
+        }
+        if self.sending || !self.control.open() {
+            return;
+        }
+        if self.frame.is_free() {
+            self.frame.load(next);
+        }
+        if let Some(p) = self.frame.next_packet() {
+            chip.send_data(p);
+            self.sending = true;
+        }
     }
 }
 

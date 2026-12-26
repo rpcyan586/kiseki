@@ -1,0 +1,69 @@
+// Board definition: Cartographer V3 (STM32F042 + LDC1612 eddy-current probe)
+// Format: Kiseki board definition (docs/board-definition.md). KDL v2.
+//
+// A probe-only device with one connection to the host, USB or CAN, chosen
+// when the image is built. No motors, heaters or PWM outputs.
+//
+// Sources:
+//   [OWN]  the board's owner (no schematic was read);
+//   [DS]   STM32F042x4/x6 datasheet, DocID025832 Rev 5 (pins, functions).
+//
+// On the board and not here, because the image does not read them:
+//   * a thermistor on PA4 (ADC_IN4) with a 10 kOhm pull-up [OWN]; what it
+//     measures is not known;
+//   * an ADXL345 accelerometer: its pins are not known.
+
+format-version 1
+
+board {
+    name "Cartographer V3"
+    vendor "Cartographer"
+    revision "V3"
+}
+
+mcu "STM32F042G6" {         // STM32F042G6U6, UFQFPN28 [OWN]
+    hse-hz 24_000_000       // crystal [OWN]
+    bootloader "katapult" offset=0x2000   // [OWN]
+    flash-kib 32
+}
+
+// ---------------------------------------------------------------- Link to the host
+
+// Both links use the package pins of PA9 and PA10, onto which the chip maps
+// PA11 and PA12 [OWN], [DS]. PA1 is the CAN transceiver's enable [OWN]: on
+// for CAN, off for USB.
+link "usb" {
+    usb dp="PA12" dm="PA11"
+    hold "PA1" level="low"
+}
+
+// The board has a CAN termination resistor, connected as delivered [OWN].
+link "can" {
+    can "CAN" rx="PA11" tx="PA12"
+    hold "PA1" level="high"
+}
+
+// ---------------------------------------------------------------- Eddy probe
+
+// I2C1 [OWN], [DS]. UNVERIFIED: whether the board has pull-up resistors on
+// the bus. Without them only the chip's own hold the lines high, which works
+// at 100 kHz only; both settings below are right in either case.
+i2c-bus "LDC-I2C-BUS" peripheral="I2C1" scl="PB6" sda="PB7" {
+    speed-khz 100
+    internal-pull-ups #true
+}
+
+// The MCU makes the LDC1612's reference clock and switches the chip on: PA15
+// is its enable, active low [OWN].
+eddy-probe "LDC" bus="LDC-I2C-BUS" {
+    chip "ldc1612" address=0x2a channel=0   // [OWN]
+    clock-out "PB4" hz=24_000_000           // CLKIN [OWN]; TIM3_CH1 [DS]
+    reference-clock "external" hz=24_000_000
+    hold "PA15" level="low"
+}
+
+// ---------------------------------------------------------------- Status LED
+
+// UNVERIFIED: the polarity (lit when high, by the owner's memory). The image
+// does not drive it.
+led "STATUS" pin="PB5" active-low=#false

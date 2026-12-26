@@ -508,7 +508,7 @@ fn firmware_ring_family(
         ChipFamily::H7 => Some(H7_RING),
         ChipFamily::F4 => Some(F4_RING),
         ChipFamily::F1 => Some(F1_RING),
-        ChipFamily::Rp2040 => None,
+        ChipFamily::F0 | ChipFamily::Rp2040 => None,
     }
 }
 

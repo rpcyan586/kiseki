@@ -51,7 +51,7 @@ pub fn flat_binary(elf: &[u8], app_start: u32, flash_end: u32) -> Result<Vec<u8>
 pub const BUILD_HASH_SYMBOL: &str = "IMAGE_BUILD_HASH";
 
 /// The firmware crates that define the build-identity static.
-const BUILD_HASH_CRATES: &[&str] = &["kiseki_fw_stm32", "kiseki_fw_rp"];
+const BUILD_HASH_CRATES: &[&str] = &["kiseki_fw_stm32", "kiseki_fw_rp", "kiseki_fw_f042"];
 
 /// Whether a symbol table name is the root static `symbol` of a firmware
 /// crate: unmangled, or rustc's mangled name of `symbol` at the root of one

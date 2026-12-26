@@ -155,6 +155,16 @@ node "termination" parent="link" {
         """#
 }
 
+node "hold" parent="link" {
+    help "A pin the image for this link holds at one level, such as a CAN transceiver's enable (STM32F042 only)."
+    doc "board-definition.md#pins-the-firmware-holds"
+    arg "pin" type="pin" required=#true help="MCU pin"
+    prop "level" type="enum" required=#true enum="high low" help="The level the pin is held at"
+    example #"""
+        hold "PA1" level="high"
+        """#
+}
+
 // ------------------------------------------------------------ buses
 
 node "uart-bus" parent="" repeat="keyed" {
@@ -523,6 +533,26 @@ node "reference-clock" parent="eddy-probe" fixture=#false {
     prop "hz" type="f64" unit="Hz" range="2000000..40000000" help="Frequency of an external clock"
     example #"""
         reference-clock "external" hz=12_000_000
+        """#
+}
+
+node "hold" parent="eddy-probe" {
+    help "A pin the firmware holds at one level, such as the chip's enable (STM32F042 only)."
+    doc "board-definition.md#pins-the-firmware-holds"
+    arg "pin" type="pin" required=#true help="MCU pin"
+    prop "level" type="enum" required=#true enum="high low" help="The level the pin is held at"
+    example #"""
+        hold "PA15" level="low"
+        """#
+}
+
+node "clock-out" parent="eddy-probe" {
+    help "The MCU makes the chip's reference clock on this pin (STM32F042 only). `reference-clock \"external\"` must state the same frequency."
+    doc "board-definition.md#pins-the-firmware-holds"
+    arg "pin" type="pin" required=#true help="MCU pin"
+    prop "hz" type="u32" range="1.." required=#true unit="Hz" help="Frequency"
+    example #"""
+        clock-out "PB4" hz=24_000_000
         """#
 }
 
