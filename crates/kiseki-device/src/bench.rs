@@ -10,7 +10,7 @@
 //! ```text
 //! ks-device --serial PATH tick-bench [--profile a|b|c|d|s|all] [--seconds N]
 //!     [--config FILE] [--gcode FILE] [--motor M] [--steps N] [--from N]
-//!     [--series NAME]... [--repeat K]
+//!     [--series NAME]... [--repeat K] [--joined]
 //! ks-device --sim tick-bench ...          (simulated bench device, virtual time)
 //! ```
 //!
@@ -25,13 +25,13 @@
 //!   virtual time with this device's step limit and motion tick rate (so
 //!   the replay is the recorded motion in steps per second on any tick
 //!   rate);
-//! * `c`: up to four motors at the step-rate limit (the device's
+//! * `c`: every motor at the step-rate limit (the device's
 //!   `max_steps_per_tick` every tick, or `--steps N` below it), direction
 //!   reversed every 20 ms;
-//! * `s`: sweep ([`sweep`]): five series at 1 (or `--from N`), 2, ...
+//! * `s`: sweep ([`sweep`]): series at 1 (or `--from N`), 2, ...
 //!   steps per tick up to the device's limit, `--seconds` each: steady
 //!   stepping (every tick exactly N steps, no reversal, a segment start
-//!   every second) on 1, 2, 3 and 4 motors, then profile c (4 motors
+//!   every second) on 1, 2, ... motors up to all, then profile c (all
 //!   reversing together every 20 ms). A verdict per run ([`verdict`]: no
 //!   fault, bit-exact, no lost tick, guard not tripped, typical tick within
 //!   7/8 of the period; the longest tick and the count of ticks over the
@@ -44,7 +44,7 @@
 //!   retry (they failed first: intermittent, never reported as a clean
 //!   pass). With a bench image built with `--set steps-per-tick-limit=25` it
 //!   measures the real limit. `--series NAME` (repeatable:
-//!   `steady1`, `steady2`, `steady3`, `steady4`, `rev4`; default all) runs
+//!   `steady1` .. `steady<motors>`, `rev<motors>`; default all) runs
 //!   only the named series, and `--from N` applies to each of them. A
 //!   run fails (K-702) when, during it, a precise-dma image's late,
 //!   not-placed, dropped, desync or gate-trip counters, or a burst
@@ -57,6 +57,11 @@
 //! * `d`: one motor (`--motor`, default the config's extruder index if
 //!   the device has it, else 0) replaying the extruder's segments of the
 //!   same recording (extrusion with retractions).
+//!
+//! Motors are taken in index order. `--joined` joins every motor group of a
+//! group image first (`docs/protocol.md` "Motor groups"): a group then
+//! counts as one motor, its leader, and the limit is the joined one.
+//! Without it every group is split first.
 //!
 //! `--repeat K` (1..=100, default 1) runs the chosen profiles (a sweep
 //! included) K times in a row, each with a fresh common start tick, so its
@@ -133,6 +138,8 @@ pub struct Opts {
     pub series: Vec<String>,
     /// Run the chosen profiles this many times (`--repeat K`, 1..=100).
     pub repeat: u32,
+    /// Join every motor group before the profiles (`--joined`).
+    pub joined: bool,
 }
 
 impl Opts {
@@ -192,7 +199,12 @@ impl Opts {
             from: a.from.unwrap_or(1),
             series,
             repeat: a.repeat.unwrap_or(1),
+            joined: a.joined,
         };
+        // A recording holds a stream per motor; a joined follower takes none.
+        if o.joined && o.profiles.iter().any(|p| matches!(p, 'b' | 'd')) {
+            return Err("--joined runs with profiles a, c and s only".into());
+        }
         // The recorded profiles (b, d, so also `all`) replay a print: no
         // default file; refused before anything is sent to the device.
         let mut o = o;
@@ -262,11 +274,11 @@ pub fn profile_a(caps: &Capabilities, motor: u8, seconds: f64) -> Profile {
     }
 }
 
-/// Profile c: up to four motors at `steps` per tick (`None`: the step
+/// Profile c: every motor at `steps` per tick (`None`: the step
 /// limit), reversing every 20 ms.
 pub fn profile_c(caps: &Capabilities, seconds: f64, steps: Option<u8>) -> Profile {
     let n = steps.unwrap_or(caps.max_steps_per_tick);
-    constant_profile(caps, seconds, 4, n, true)
+    constant_profile(caps, seconds, usize::MAX, n, true)
 }
 
 /// Up to `motors` motors at exactly `n` steps per tick: reversing together
@@ -580,6 +592,11 @@ where
         m.add(t0, s.tick, clk.now());
     }
     let depth = usize::from(caps.queue_depth);
+    // A joined leader starts only with every follower enabled.
+    let followers = joined_followers(&c.request::<MotorGroupGetEp>(&())?);
+    for f in motors_of(followers) {
+        c.enable_motor(f, true)?;
+    }
     let start = m.tick_in(Duration::from_millis(300));
     let mut runs = Vec::new();
     for (motor, segs) in &p.motors {
@@ -808,6 +825,9 @@ where
             .push((r.motor, r.gap.as_secs_f64() * 1e3));
         c.enable_motor(r.motor, false)?;
     }
+    for f in motors_of(followers) {
+        c.enable_motor(f, false)?;
+    }
     Ok(view)
 }
 
@@ -828,7 +848,10 @@ pub fn require_idle_unconfigured<L: BlockingLink>(c: &mut Client<L>, caps: &Capa
 where
     L::Error: std::fmt::Debug,
 {
-    for m in usable(caps) {
+    // A joined group's followers too, which `set_grouping` hides from `usable`.
+    let followers = joined_followers(&c.request::<MotorGroupGetEp>(&())?);
+    let hidden = motors_of(followers).filter(|m| !usable(caps).contains(m));
+    for m in usable(caps).into_iter().chain(hidden) {
         match c.driver_info(m) {
             Ok(None) => {}
             Ok(Some(i)) => {
@@ -853,6 +876,88 @@ where
         }
     }
     Ok(())
+}
+
+/// The motors of a mask, in index order.
+fn motors_of(mask: u8) -> impl Iterator<Item = u8> {
+    (0..8).filter(move |m| mask & (1 << m) != 0)
+}
+
+/// The followers (every member but the leader) of the joined groups.
+fn joined_followers(s: &MotorGroupState) -> u8 {
+    let mut out = 0;
+    for (g, members) in s.groups.iter().enumerate() {
+        if s.joined & (1 << g) != 0 {
+            out |= members & members.wrapping_sub(1);
+        }
+    }
+    out
+}
+
+/// Join (`joined`) or split every motor group. Returns the capabilities the
+/// profiles then run with: the limit of that grouping, and a joined group
+/// as one motor (its followers unavailable), and on a group image the line
+/// that names the grouping in the output. A device keeps its grouping from
+/// an earlier run, so a split run sets it too.
+fn set_grouping<L: BlockingLink>(
+    c: &mut Client<L>,
+    caps: &Capabilities,
+    joined: bool,
+) -> Res<(Capabilities, Option<String>)>
+where
+    L::Error: std::fmt::Debug,
+{
+    let mut s = c.request::<MotorGroupGetEp>(&())?;
+    if s.groups.iter().all(|g| *g == 0) {
+        if joined {
+            return Err("--joined: this image has no motor groups (build it with \
+                 `firmware { motor-groups \"...\" }`)"
+                .into());
+        }
+        return Ok((*caps, None));
+    }
+    for (g, members) in s.groups.into_iter().enumerate() {
+        if members == 0 || (s.joined & (1 << g) != 0) == joined {
+            continue;
+        }
+        s = c
+            .request::<MotorGroupSetEp>(&MotorGroupSet {
+                group: g as u8,
+                joined,
+                invert: 0,
+            })?
+            .map_err(|e| {
+                format!(
+                    "motor group {g}: {} refused: {e:?}",
+                    if joined { "join" } else { "split" }
+                )
+            })?;
+    }
+    let mut caps = *caps;
+    caps.max_steps_per_tick = s.limit;
+    caps.unavailable_motors |= joined_followers(&s);
+    let line = if joined {
+        let groups: Vec<String> = s
+            .groups
+            .iter()
+            .filter(|g| **g != 0)
+            .map(|g| {
+                let f: Vec<String> = motors_of(g & g.wrapping_sub(1))
+                    .map(|m| m.to_string())
+                    .collect();
+                format!("motor {} leads {}", g.trailing_zeros(), f.join(", "))
+            })
+            .collect();
+        format!(
+            "motor groups joined: {}; limit {}; the steps of the motors led are NOT checked \
+             (the device derives their position from the leader's)",
+            groups.join("; "),
+            s.limit
+        )
+    } else {
+        format!("motor groups split; limit {}", s.limit)
+    };
+    Ok((caps, Some(line)))
 }
 
 /// Leave the device stopped: halt, then disable every motor (best effort;
@@ -1227,7 +1332,13 @@ where
         }
         kiseki_term::errln!("\nbench: interrupted, halting the device");
     });
-    let r = run_profiles(c, caps, o, &|| INTERRUPTED.load(Ordering::SeqCst));
+    let r = set_grouping(c, caps, o.joined).and_then(|(caps, grouping)| {
+        if let Some(l) = &grouping {
+            kiseki_term::outln!("{l}");
+        }
+        let lines = run_profiles(c, &caps, o, &|| INTERRUPTED.load(Ordering::SeqCst))?;
+        Ok(grouping.into_iter().chain(lines).collect())
+    });
     leave_stopped(c, caps);
     r
 }
@@ -1478,10 +1589,11 @@ impl Series {
     }
 }
 
-/// Every name `--series` accepts (the reversing series runs on all usable
-/// motors up to four: `rev4`, or `rev1`..`rev3` on a device with fewer).
-pub const SERIES_NAMES: [&str; 8] = [
-    "steady1", "steady2", "steady3", "steady4", "rev1", "rev2", "rev3", "rev4",
+/// Every name `--series` accepts (a device has the reversing series of all
+/// its usable motors only).
+pub const SERIES_NAMES: [&str; 16] = [
+    "steady1", "steady2", "steady3", "steady4", "steady5", "steady6", "steady7", "steady8", "rev1",
+    "rev2", "rev3", "rev4", "rev5", "rev6", "rev7", "rev8",
 ];
 
 /// The series of `all` that `names` selects (all when `names` is empty),
@@ -1516,33 +1628,27 @@ pub fn resume_command(o: &Opts, rest: &[Series]) -> String {
     if let Some(l) = o.leds {
         cmd.push_str(&format!(" --leds {}", l.as_millis()));
     }
+    if o.joined {
+        cmd.push_str(" --joined");
+    }
     for s in rest {
         cmd.push_str(&format!(" --series {}", s.name()));
     }
     cmd
 }
 
-/// The sweep's series on a device with `usable` motors: steady on 1, 2, 3
-/// and 4 (each at most `usable`, no repeats; 3 is the Ender's X, Y and E),
-/// then reversing on 4 (or all).
+/// The sweep's series on a device with `usable` motors: steady on 1, 2, ...
+/// up to all, then all reversing.
 pub fn series(usable: usize) -> Vec<Series> {
-    let mut out: Vec<Series> = Vec::new();
-    for m in [1, 2, 3, 4] {
-        let m = m.min(usable);
-        if m > 0 && !out.iter().any(|s| s.motors == m) {
-            out.push(Series {
-                motors: m,
-                reverse: false,
-            });
-        }
-    }
-    if usable > 0 {
-        out.push(Series {
-            motors: usable.min(4),
-            reverse: true,
-        });
-    }
-    out
+    let steady = (1..=usable).map(|motors| Series {
+        motors,
+        reverse: false,
+    });
+    let rev = (usable > 0).then_some(Series {
+        motors: usable,
+        reverse: true,
+    });
+    steady.chain(rev).collect()
 }
 
 /// One sweep run's numbers (device ticks).
@@ -2453,6 +2559,108 @@ mod tests {
         sim.stop().unwrap();
     }
 
+    /// The SV08 main board's shape: six motors, 2 to 5 one group, limit 2
+    /// split and 8 joined.
+    fn setup_grouped() -> (Client<CanLink<VirtualCan>>, SimHandle) {
+        let clock = kiseki_time::World::new(5);
+        let (h, d) = can_pair(&clock, 5);
+        let mut limits = [2; 1 << MAX_MOTOR_GROUPS];
+        for (j, l) in limits.iter_mut().enumerate() {
+            if j & 1 != 0 {
+                *l = 8;
+            }
+        }
+        let sim = spawn_virtual(
+            CanLink::with_clock(d, 0x101, 0x100, clock.clone()),
+            SimConfig {
+                bench: true,
+                resources: kiseki_sim::SimResources {
+                    motors: kiseki_sim::SimResources::uart_motors(6),
+                    ..kiseki_sim::SimResources::default()
+                },
+                motor_groups: [0b11_1100, 0, 0, 0],
+                burst_group_limits: Some(limits),
+                ..SimConfig::default()
+            },
+        );
+        (
+            Client::new(CanLink::with_clock(h, 0x100, 0x101, clock)),
+            sim,
+        )
+    }
+
+    /// Split, all six motors run at the split limit; `--joined` runs the
+    /// group as one motor up to the joined limit, its followers stepping
+    /// with it; a later split run splits the group again.
+    #[test]
+    fn sweep_six_motors_split_and_joined() {
+        let (mut c, sim) = setup_grouped();
+        let caps = c.identify().unwrap().caps;
+        assert_eq!((caps.motors, caps.max_steps_per_tick), (6, 2));
+        let mut o = opts("s");
+        o.seconds = 0.2;
+        o.from = 2;
+        o.series = vec!["steady6".into(), "rev6".into()];
+        let split = |c: &mut Client<_>| {
+            let r = main(c, &caps, &o).unwrap();
+            assert_eq!(r[0], "motor groups split; limit 2");
+            for kind in ["steady", "reversing"] {
+                let want = format!("sweep result: {kind} 6 motors: highest clean pass 2 steps");
+                assert!(r.iter().any(|l| l.starts_with(&want)), "{want}: {r:?}");
+            }
+            assert_stopped(c, &caps);
+        };
+        split(&mut c);
+
+        let mut j = o.clone();
+        j.joined = true;
+        j.from = 8;
+        j.series = vec!["steady3".into(), "rev3".into()];
+        let before = sim.outputs().steps.clone();
+        let r = main(&mut c, &caps, &j).unwrap();
+        assert!(
+            r[0].starts_with("motor groups joined: motor 2 leads 3, 4, 5; limit 8;"),
+            "{}",
+            r[0]
+        );
+        for kind in ["steady", "reversing"] {
+            let want = format!("sweep result: {kind} 3 motors: highest clean pass 8 steps");
+            assert!(r.iter().any(|l| l.starts_with(&want)), "{want}: {r:?}");
+        }
+        assert!(
+            r.iter().any(|l| l.contains("motors [0, 1, 2] at 8")),
+            "{r:?}"
+        );
+        let after = sim.outputs().steps.clone();
+        let moved: Vec<_> = (2..6).map(|m| after[m] - before[m]).collect();
+        assert!(
+            moved[0] != 0 && moved.iter().all(|d| *d == moved[0]),
+            "{moved:?}"
+        );
+        assert_stopped(&mut c, &caps);
+
+        split(&mut c);
+        drop(c);
+        sim.stop().unwrap();
+    }
+
+    /// `--joined` is refused without a motor group, and with the recorded
+    /// profiles; the continue command keeps it.
+    #[test]
+    fn joined_refusals_and_the_continue_command() {
+        let (mut c, sim) = setup(true);
+        let caps = c.identify().unwrap().caps;
+        let args: Vec<String> = ["--profile", "s", "--joined"].map(String::from).to_vec();
+        let o = Opts::parse(&args).unwrap();
+        let e = main(&mut c, &caps, &o).unwrap_err().to_string();
+        assert!(e.contains("no motor groups"), "{e}");
+        drop(c);
+        sim.stop().unwrap();
+        assert!(resume_command(&o, &series(1)).contains(" --joined --series steady1"));
+        let e = Opts::parse(&["--joined".into()]).unwrap_err();
+        assert!(e.contains("profiles a, c and s only"), "{e}");
+    }
+
     /// `--series` selects series by name (repeatable, deduplicated,
     /// unknown names refused) and a name the device has no series for is
     /// refused when the sweep starts (hardware test #73 finding: a guard
@@ -2672,7 +2880,13 @@ mod tests {
         };
         let five = [(1, false), (2, false), (3, false), (4, false), (4, true)];
         assert_eq!(f(4), five);
-        assert_eq!(f(8), five);
+        let six = f(6);
+        assert_eq!(six.len(), 7);
+        assert_eq!(six[4..], [(5, false), (6, false), (6, true)]);
+        // Every name a device's sweep can have is one `--series` takes.
+        for s in series(8) {
+            assert!(SERIES_NAMES.contains(&s.name().as_str()), "{}", s.name());
+        }
         assert_eq!(f(1), [(1, false), (1, true)]);
         assert_eq!(f(3), [(1, false), (2, false), (3, false), (3, true)]);
         assert!(f(0).is_empty());

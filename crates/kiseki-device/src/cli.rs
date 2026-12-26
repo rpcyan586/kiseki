@@ -597,12 +597,15 @@ pub struct BenchArgs {
     /// First step count of the sweep, in every series run (default 1).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..))]
     pub from: Option<u8>,
-    /// A sweep series to run (repeatable; default all): steady1 .. steady4, rev4.
+    /// A sweep series to run (repeatable; default all): steady1, steady2, ... up to all motors, and all reversing (rev6 with six).
     #[arg(long, value_name = "NAME", value_parser = parse_series)]
     pub series: Vec<String>,
     /// Run the chosen profiles this many times in a row (1 to 100).
     #[arg(long, value_name = "K", value_parser = clap::value_parser!(u32).range(1..=100))]
     pub repeat: Option<u32>,
+    /// Join every motor group first, and sweep up to the joined step limit (profiles a, c, s).
+    #[arg(long)]
+    pub joined: bool,
 }
 
 /// The profiles of `--profile` (a newtype: clap would read a `Vec` as several values).

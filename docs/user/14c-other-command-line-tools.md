@@ -572,13 +572,20 @@ ks-device --sim tick-bench --profile b --seconds 2 \
 |---|---|
 | `a` | one motor at 1000 steps/s |
 | `b` | every motor of a printer's first device, replaying a print |
-| `c` | up to four motors at the step limit, reversing every 20 ms |
+| `c` | every motor at the step limit, reversing every 20 ms |
 | `d` | one motor replaying that print's extruder |
-| `s` | a sweep of step counts over 1 to 4 motors, pass or fail per run |
+| `s` | a sweep of step counts over 1, 2, ... up to all motors, pass or fail per run |
 
 `--profile` takes one profile, several separated by commas, or `all`,
 which means `a` to `d` and is the default. `--seconds` is the streaming
 time per profile, up to 3600; default 20.
+
+On an image with motor groups, `--joined` joins them first. A group then
+counts as one motor, and the limit is that of the joined groups. Without
+it the groups are split. It works with profiles `a`, `c` and `s`. The
+first line of the output names the grouping. A joined pass covers the
+time that all the motors took, but not that each motor of a group stepped:
+the device reports their position from the first one's.
 
 Profiles `b` and `d` replay a print, so they need a G-code file
 (`--gcode`, no default) and a printer config. `--config` is looked up as

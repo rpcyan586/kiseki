@@ -2132,8 +2132,8 @@ precise-dma with `step-edges "both"`, 25 on the others) advertises N steps per m
 warning; refused without `--features bench-stream`. The image's build hash includes N
 (`kiseki_board::build_options::steps_per_tick_limit_hash`), so a printer config's bring-up refuses it
 (board hash mismatch) and never plans to the hand-set limit. With N = 25,
-`ks-device tick-bench --profile s` sweeps steady stepping on 1, 2, 3 and
-4 motors and then profile c, each from 1 step per tick upward, and prints a
+`ks-device tick-bench --profile s` sweeps steady stepping on 1, 2, ... up
+to all motors and then profile c, each from 1 step per tick upward, and prints a
 table for the refit of the (unvalidated) cost model (hardware test #73).
 On precise-dma and precise-ring (K-697) the option replaces the
 advertised fitted limit (`h7_dma`, `g0_ring`, `h7_ring`) the same way (`full/zero-main-precise-dma-limit.kdl`, N = 25);
