@@ -421,7 +421,9 @@ export function resourcesOfKind(r: BoardResources, kind: string): Resource[] {
     case 'heater':
       return r.heaters;
     case 'thermistor':
-      return [...r.thermistors, ...r.rtds];
+      return r.thermistors;
+    case 'rtd':
+      return r.rtds;
     case 'pwm-output':
       return r.pwm_outputs;
     case 'neopixel':

@@ -108,6 +108,18 @@ function socketOptions(ctx: PickContext, kinds: string[], withHeaders: boolean):
   return { options, note };
 }
 
+/** The config's `rtd` nodes as sensors, with who reads each. */
+function rtdOptions(ctx: PickContext): PickOption[] {
+  const reads = (n: string) => ctx.merged.find((m) => m.name !== 'rtd' && `${m.name} ${m.arg}` !== ctx.self && m.node.props.some((p) => p.key === 'sensor' && p.value === n));
+  return ctx.merged
+    .filter((m) => m.name === 'rtd' && m.arg !== null)
+    .map((m) => {
+      const by = reads(m.arg!);
+      const at = m.node.props.find((p) => p.key === 'from' || p.key === 'cs')?.value;
+      return { value: m.arg!, label: m.arg!, group: 'RTD converters', used: by ? `${by.name} ${by.arg}` : null, detail: typeof at === 'string' ? at : null };
+    });
+}
+
 /** Node types a `ref` field of `kind` names. */
 const REF_NODE: Record<string, string> = {
   stepper: 'stepper',
@@ -132,7 +144,9 @@ export function pickerFor(field: Field, chain: string[], ctx: PickContext): Pick
       return { kind: 'socket', multi, options, note };
     }
     const { options, note } = socketOptions(ctx, [field.kind], false);
-    return { kind: 'socket', multi, options, note };
+    // A temperature sensor is a board's thermistor or an `rtd` node by name.
+    if (field.kind === 'thermistor') options.push(...rtdOptions(ctx));
+    return { kind: 'socket', multi, options, note: options.length ? null : note };
   }
   // An endstop input: a board input or a header pin.
   if (types.includes('pin') && chain[chain.length - 1] === 'endstop') {

@@ -54,6 +54,21 @@ describe('pickers', () => {
     expect(pickerFor(field(['fan'], 'output'), ['fan'], ctx(null))!.options.map((o) => o.label)).toEqual(['FAN0', 'FAN1', 'FAN2']);
   });
 
+  it('a sensor is a board thermistor or an rtd node, never a bare board rtd', () => {
+    const tool = { ...skr, id: 'tool', thermistors: [], rtds: [{ name: 'PT100' }] } as unknown as BoardResources;
+    const c = ctx(null, new Map([['main', skr], ['tool', tool]]));
+    const text = `${TEXT}device "tool" board="btt-ebb36-v1.2" { link "can" id="b"; }
+rtd "nozzle" from="tool:PT100" bus="b" { wires 2; }
+temperature-sensor "t" sensor="nozzle" { sensor-type "pt100"; }
+`;
+    c.merged = mergeLayers(schema, [{ from: null, nodes: outline(text) }]);
+    const p = pickerFor(field(['heater'], 'sensor'), ['heater'], c)!;
+    expect(p.options.map((o) => o.value)).toEqual(['main:TH0', 'main:THB', 'nozzle']);
+    expect(p.options[2]).toMatchObject({ group: 'RTD converters', used: 'temperature-sensor t', detail: 'tool:PT100' });
+    expect(pickerFor(field(['heater'], 'sensor'), ['heater'], { ...c, self: 'temperature-sensor t' })!.options[2].used).toBeNull();
+    expect(pickerFor(field(['rtd'], 'from'), ['rtd'], c)!.options.map((o) => o.value)).toEqual(['tool:PT100']);
+  });
+
   it('an endstop input: board inputs, then header pins in their own groups', () => {
     const p = pickerFor(field(['axis', 'endstop'], 'input'), ['axis', 'endstop'], ctx('axis x'))!;
     expect(p.options[0]).toMatchObject({ value: 'main:X-STOP', used: null });

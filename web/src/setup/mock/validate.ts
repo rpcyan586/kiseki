@@ -118,7 +118,7 @@ function mergeNodes(base: OutlineNode[], over: OutlineNode[]): OutlineNode[] {
 const SOCKET_KINDS: Record<string, string[]> = {
   motor: ['stepper'],
   output: ['heater', 'pwm-output', 'output', 'led', 'neopixel'],
-  sensor: ['thermistor', 'rtd'],
+  sensor: ['thermistor'],
   endstop: ['input'],
 };
 
@@ -224,6 +224,11 @@ function semantic(own: OutlineNode[], merged: OutlineNode[], look: Lookup, d: Di
       const kinds = SOCKET_KINDS[r.key];
       if (!kinds || typeof r.value !== 'string') continue;
       const m = /^([^:]+):(.+)$/.exec(r.value);
+      if (!m && r.key === 'sensor') {
+        const rtds = merged.filter((x) => x.name === 'rtd').map((x) => argStr(x));
+        if (!rtds.includes(r.value)) d.at(r.at, 'error', `unknown rtd \`${r.value}\``, `rtds: ${rtds.join(', ') || 'none'}; or a board thermistor, \`device:NAME\``);
+        continue;
+      }
       if (!m) {
         d.at(r.at, 'error', `\`${r.value}\` is not a socket: write \`device:NAME\``);
         continue;

@@ -47,6 +47,21 @@ describe('mock daemon', () => {
     }
   });
 
+  it('takes an rtd node as a sensor, by its name', async () => {
+    const m = mock('ok');
+    const base = (await m.read('printer')).text;
+    const errors = async (sensor: string) => {
+      const text = `${base}
+spi-bus "sb" from="main:SPI1-BUS"
+rtd "bay" kind="max31865" cs="main:@PD9" bus="sb" { wires 2; reference-ohm 430; }
+temperature-sensor "t" sensor="${sensor}" { sensor-type "pt100"; }
+`;
+      return (await m.validate('printer', { printer: text })).diagnostics.filter((d) => d.severity === 'error').map((d) => d.message);
+    };
+    expect(await errors('bay')).toEqual([]);
+    expect(await errors('nope')).toEqual(['unknown rtd `nope`']);
+  });
+
   it('writes with optimistic concurrency, backups and refusals', async () => {
     const m = mock('ok');
     const r = await m.read('printer');
