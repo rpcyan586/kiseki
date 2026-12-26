@@ -17,6 +17,7 @@ fn machine_configs_load() {
     };
     for name in [
         "bigfoot",
+        "buzzard",
         "clawcar",
         "crankyfrank",
         "deadender",

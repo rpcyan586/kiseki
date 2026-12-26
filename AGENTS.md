@@ -64,8 +64,9 @@ Elsewhere:
 - `web/`: the web front end (Svelte 5, TypeScript).
 - `configs/`: `boards/`; `printers/` (representative, pinned by tests);
   `machines/` (the owner's printers: `bigfoot` Trident, `deadender`
-  Ender 3, `crankyfrank` Sovol Zero; hardware tests run with these, their
-  tuning goes here, saved data is git-ignored); `sim/`.
+  Ender 3, `crankyfrank` Sovol Zero, `buzzard` Sovol SV08; hardware tests
+  run with these, their tuning goes here, saved data is git-ignored);
+  `sim/`.
 - `examples/plugins/`, `data/test-data/` (G-code), `scripts/`,
   `.claude/agents/` (agent roles).
 

@@ -1,0 +1,170 @@
+// buzzard: the owner's Sovol SV08, first stage: the main board alone.
+//
+// The printer: CoreXY on a fixed 350 mm bed, the gantry hung from four Z
+// belts. The main board (STM32F103VE, on USB to the H616 host of the same
+// PCB) drives X, Y, the four Z motors, the bed, the enclosure fans and the
+// light: all of it is here. Left out, because Kiseki cannot run them yet:
+//   * the toolhead, a Mellow Fly SHT36 V3 Max on CAN: its hotend is a
+//     PT1000 on the MAX31865, and the RP2040 firmware has no SPI (K-1256).
+//     So there is no hotend, extruder or part fan;
+//   * the Z probe, a Cartographer V3 on CAN: there is no STM32F042 firmware
+//     (K-1264). So Z has no endstop: it cannot be homed, and there is no
+//     quad gantry level.
+// This config moves motors, homes X and Y and heats the bed. It cannot
+// print.
+//
+// Moving Z: `G1 Z` is refused (Z is never homed) and `FORCE_MOVE` checks no
+// travel limit in either direction. Homing X and Y does not lift the nozzle
+// first, so with the corners checked (below) raise it with `FORCE_MOVE Z=5`,
+// then home with `G28 X Y`: a bare `G28` fails at Z.
+//
+// The printer facts come from the owner's stock-firmware configuration,
+// read 2026-12-26. Nothing here has run on hardware with Kiseki.
+//
+// Run: ks-printer serve --config configs/machines/buzzard.kdl
+// Image: cargo fw build --config configs/machines/buzzard.kdl --device main
+format-version 1
+
+device "main" board="sovol-sv08-main" {
+    // The id the image presents as its USB serial. Katapult at 8 KiB.
+    link "usb" id="buzzard-main"
+}
+
+// Motors and heaters off after 20 minutes without use, as the printer ran.
+machine {
+    idle-timeout 1200
+}
+
+// The printer ran 700 mm/s and 15 100 mm/s^2. These are first values, low on
+// purpose. The board's step limit with all six motors is an estimate until
+// hwtests 488 and 489 (K-1231, K-1239) have measured it.
+kinematics "corexy" {
+    max-velocity 200
+    max-accel 3000
+    square-corner-velocity 5
+    a "belt-a"
+    b "belt-b"
+    z "z-front-left" "z-back-left" "z-back-right" "z-front-right"
+}
+
+// X/Y: 40 mm per rotation, 1.8 degree motors, 1.061 A. The printer ran 64
+// microsteps without interpolation. 16 (80 steps/mm) keeps the step rate
+// within the board's estimated limit with the four Z motors joined.
+// `invert-direction` follows the DIR inversion of the owner's configuration
+// on every motor of this file. UNVERIFIED until each one is jogged.
+stepper "belt-a" motor="main:X" {
+    rotation-distance 40
+    microsteps 16
+    run-current 1.061
+    max-current 1.2                 // UNVERIFIED: the motor's rating
+    driver-mode "spreadcycle"
+    invert-direction #true
+}
+stepper "belt-b" motor="main:Y" {
+    rotation-distance 40
+    microsteps 16
+    run-current 1.061
+    max-current 1.2                 // UNVERIFIED: the motor's rating
+    driver-mode "spreadcycle"
+    invert-direction #true
+}
+
+// Z: 40 mm per pulley rotation through 80:12, so 6 mm per motor rotation;
+// + lifts the gantry. The corners follow the order of the owner's gantry
+// level points. UNVERIFIED: identify each motor with `STEPPER_BUZZ
+// STEPPER=<name>` before any move of all four, or the gantry can rack. The
+// motors carry the gantry at rest, so they hold at the full current, as
+// the printer ran.
+stepper "z-front-left" motor="main:Z3" {
+    rotation-distance 6
+    microsteps 16
+    run-current 0.566
+    hold-fraction 1
+    max-current 0.6                 // UNVERIFIED: the motor's rating
+    driver-mode "stealthchop"
+}
+stepper "z-back-left" motor="main:Z1" {
+    rotation-distance 6
+    microsteps 16
+    run-current 0.566
+    hold-fraction 1
+    max-current 0.6                 // UNVERIFIED: the motor's rating
+    driver-mode "stealthchop"
+    invert-direction #true
+}
+stepper "z-back-right" motor="main:Z2" {
+    rotation-distance 6
+    microsteps 16
+    run-current 0.566
+    hold-fraction 1
+    max-current 0.6                 // UNVERIFIED: the motor's rating
+    driver-mode "stealthchop"
+}
+stepper "z-front-right" motor="main:Z4" {
+    rotation-distance 6
+    microsteps 16
+    run-current 0.566
+    hold-fraction 1
+    max-current 0.6                 // UNVERIFIED: the motor's rating
+    driver-mode "stealthchop"
+    invert-direction #true
+}
+
+// X and Y home to max without switches. The thresholds are the ones the
+// owner tuned in the stock firmware at 50 mm/s: starting points, to be tuned
+// again with `STALLGUARD_TUNE`.
+axis "x" {
+    position-min 0
+    position-max 355
+    endstop stall="belt-a" threshold=75
+    homing {
+        direction "max"
+        speed 50
+        second-approach #false
+        retract 5
+    }
+}
+axis "y" {
+    position-min 0
+    position-max 364
+    endstop stall="belt-b" threshold=90
+    homing {
+        direction "max"
+        speed 50
+        second-approach #false
+        retract 5
+    }
+}
+// No endstop: the probe is not supported yet (above).
+axis "z" {
+    position-min 0
+    position-max 337
+    max-velocity 10                 // the printer ran 20
+    max-accel 200                   // the printer ran 500
+}
+
+// The bed. The three points of the stock thermistor curve fit no NTC, and
+// the Sovol Zero's, nearly the same, were measured to be wrong (see
+// configs/printers/sovol-zero.kdl); its bed follows this curve. It reads
+// higher than the stock points up to about 122 °C, the safe side, if the
+// board's pull-up is the 4.7K its file assumes. With a smaller one the bed
+// reads cold: at 2.2K a 105 °C target would be about 136 °C.
+// Before the first heating: hwtest 482 steps 5 and 6 (the bed stays off
+// through Katapult and a reset; the pull-up measured), and a reading that
+// agrees with a thermometer at room temperature. Then check it at a 50 °C
+// target before going hotter.
+heater "bed" output="main:BED" sensor="main:TB" {
+    sensor-type "ntc-100k-3950"
+    max-temp 115
+    max-target 105
+    control "bang-bang" { hysteresis 1; }
+}
+
+// The electronics fan, on while a motor is enabled and 5 minutes after. The
+// printer ran it with the bed too, which a fan here cannot do as well:
+// enable the motors (`M17`) while testing the bed alone.
+fan "electronics" output="main:FAN1" {
+    with-motors { off-delay 300; }
+}
+fan "exhaust" output="main:EXHAUST-FAN"
+led "light" output="main:LED" { default 1; }

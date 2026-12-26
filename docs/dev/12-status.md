@@ -74,7 +74,8 @@ the burst step output on core 1; a `motors-only` bench image drives the
 motors only. What is not built on the RP2040 is listed in
 [`docs/rp2040.md`](../rp2040.md) "What the image drives".
 
-The SV08 and SHT36 V3 boards have board files and no printer config.
+The SV08 and SHT36 V3 boards have board files. The only printer config is
+the owner's, for the SV08 main board alone (`configs/machines/buzzard.kdl`).
 The SV08 toolhead's image builds from its board file (the STM32F103CB on
 USB, its extruder's driver on the USART3 single wire). The SV08 main
 board's STM32F103VE is a build target with its six driver lines

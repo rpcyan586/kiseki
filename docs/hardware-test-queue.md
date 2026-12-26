@@ -56,7 +56,8 @@ the `firmware` node; with both sensors and logging on, add
 **Sovol SV08 and Mellow Fly SHT36 V3**: board files
 `configs/boards/sovol-sv08-main.board.kdl` (STM32F103VE),
 `sovol-sv08-toolhead.board.kdl` (STM32F103CB) and
-`mellow-fly-sht36-v3.board.kdl` (RP2040), no printer config. Images: the
+`mellow-fly-sht36-v3.board.kdl` (RP2040). The owner's printer is
+`configs/machines/buzzard.kdl`, so far the main board alone. Images: the
 toolhead `cargo fw build --board sovol-sv08-toolhead`, the main board
 `fw/test-configs/sv08-main.kdl`, the SHT36 `cargo fw build --board
 mellow-fly-sht36-v3` (for CAN with `--config-node 'link "can"'`). The
@@ -137,9 +138,10 @@ instead.
 
 **Run hardware tests with the owner's machine configs**:
 `configs/machines/bigfoot.kdl` (the Trident),
-`configs/machines/deadender.kdl` (the Ender 3) and
-`configs/machines/crankyfrank.kdl` (the Sovol Zero). Each includes the tested,
-representative config in `configs/printers/` and replaces the nodes that
+`configs/machines/deadender.kdl` (the Ender 3),
+`configs/machines/crankyfrank.kdl` (the Sovol Zero) and
+`configs/machines/buzzard.kdl` (the Sovol SV08, complete in itself). Each of
+the others includes the tested, representative config in `configs/printers/` and replaces the nodes that
 belong to that one machine; a test that names
 `configs/printers/trident-manta-ebb36.kdl`, `ender3-skr-mini-eddy.kdl` or
 `sovol-zero.kdl` runs with the machine config instead (same images: the overrides change no
