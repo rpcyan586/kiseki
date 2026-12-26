@@ -1471,8 +1471,8 @@ export interface Methods {
   /** Console lines as one queued command with lookahead across them; stops at the first failing line (in the result). */
   'gcode.batch': { params: { lines: string[]; stats: boolean }; result: BatchResult };
   'machine.home': { params: { axes: string[] }; result: OutputResult };
-  /** Relative distances in mm (absent: that axis stays); homed or not, no limit check; moved axes unhomed. */
-  'machine.force_move': { params: { x?: number; y?: number; z?: number; speed?: number }; result: OutputResult };
+  /** Relative distances in mm (absent: that axis stays), or one `stepper` alone by `distance`; homed or not, no limit check; moved axes unhomed. */
+  'machine.force_move': { params: { x?: number; y?: number; z?: number; speed?: number; stepper?: string; distance?: number }; result: OutputResult };
   'machine.enable': { params: Empty; result: OutputResult };
   'machine.disable': { params: Empty; result: OutputResult };
   'machine.recover': { params: Empty; result: OutputResult };

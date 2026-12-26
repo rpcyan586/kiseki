@@ -73,6 +73,7 @@ state:
 
 | method | params | does |
 |---|---|---|
+| `machine.force_move` | `x`, `y`, `z` (mm, relative), `speed` (mm/s); or `stepper` (a name), `distance` (mm), `speed` | A move without limit checks, homed or not, of the axes or of one motor by itself. The moved axes become unhomed. The two forms in one call are a bad request. The same as `FORCE_MOVE`. |
 | `machine.jog` | `x`, `y`, `z`, `e` (mm, relative), `speed` (mm/s) | One move in machine coordinates. Only homed axes, only inside the limits, E only when the hotend is hot. Refused during a job. |
 | `heater.set_target` | `heater`, `target` (°C) | As `SET_HEATER_TEMPERATURE`, at once. See below. |
 | `heater.off_all` | none | As `TURN_OFF_HEATERS`, only while the printer is idle. See below. |

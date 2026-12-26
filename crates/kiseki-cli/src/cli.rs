@@ -116,10 +116,10 @@ error. The whole file is one request; a file over the daemon's request limit is 
     /// Relative move, homed or not, with no limit check; every moved axis becomes unhomed.
     #[command(
         allow_negative_numbers = true,
-        after_help = "Example:\n  ks force-move z=-0.5 speed=5"
+        after_help = "Examples:\n  ks force-move z=-0.5 speed=5\n  ks force-move stepper=z1 distance=1"
     )]
     ForceMove {
-        /// x=MM, y=MM, z=MM (at least one) and speed=MM/S.
+        /// x=MM, y=MM, z=MM (at least one), or stepper=NAME distance=MM for one motor alone; and speed=MM/S.
         #[arg(value_name = "KEY=VALUE", required = true)]
         moves: Vec<String>,
     },

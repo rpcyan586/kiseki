@@ -5834,16 +5834,38 @@ impl CommandThread {
                 s.respond(client, Some(id), r);
             }
             Call::MachineForceMove(p) => {
-                let r = if p.x.is_none() && p.y.is_none() && p.z.is_none() {
+                let axes = p.x.is_some() || p.y.is_some() || p.z.is_some();
+                let one = p.stepper.is_some() || p.distance.is_some();
+                let r = if axes && one {
                     Err(ApiError::new(
                         ErrorCode::BadRequest,
-                        "machine.force_move: no distance given (x, y, z in mm)",
+                        "machine.force_move: move axes (x, y, z) or one stepper (stepper, distance), not both",
+                    ))
+                } else if !axes && !one {
+                    Err(ApiError::new(
+                        ErrorCode::BadRequest,
+                        "machine.force_move: no distance given (x, y, z in mm, or stepper and distance)",
                     ))
                 } else if p.speed.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
                     Err(ApiError::new(
                         ErrorCode::BadRequest,
                         "machine.force_move: speed must be finite and above 0 (mm/s)",
                     ))
+                } else if one {
+                    match (p.stepper, p.distance) {
+                        (Some(stepper), Some(distance)) => self.typed(
+                            &m,
+                            Command::ForceMoveStepper {
+                                stepper,
+                                distance,
+                                speed: p.speed,
+                            },
+                        ),
+                        _ => Err(ApiError::new(
+                            ErrorCode::BadRequest,
+                            "machine.force_move: stepper and distance go together",
+                        )),
+                    }
                 } else {
                     self.typed(&m, Command::ForceMove([p.x, p.y, p.z], p.speed))
                 };

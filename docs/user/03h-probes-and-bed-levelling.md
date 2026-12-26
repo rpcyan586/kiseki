@@ -218,9 +218,9 @@ same coordinates as the nozzle's X and Y. They may lie outside the bed.
 Measure them to within a few millimetres.
 
 The next four lines name the Z stepper at each corner. Front is where Y is
-lowest, left is where X is lowest. Check them on the printer before the
-first run: a config that has two motors exchanged makes the gantry worse
-with each correction. Kiseki notices, undoes the correction and stops.
+lowest, left is where X is lowest. Before the first homing, run
+`STEPPER_BUZZ STEPPER=z1` for each of the four: that motor's own corner
+must go up first, then down.
 
 The probe measures near each corner of the bed, 15 mm inside
 [`bed-bounds`](03f-motion.md#bed-bounds). `margin` changes that distance.

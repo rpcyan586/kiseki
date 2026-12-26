@@ -233,8 +233,8 @@ Press the front end's "motors off", or send `M84`, before you walk away.
   `neopixel` strip works.
 * **The force-move buttons do not work.** They send Klipper's
   `FORCE_MOVE STEPPER=... DISTANCE=... VELOCITY=...`. Kiseki's
-  `FORCE_MOVE` takes `X=`, `Y=`, `Z=` and `SPEED=`; send that form from
-  the console.
+  `FORCE_MOVE` takes `SPEED=` in place of `VELOCITY=`, and does not move a
+  CoreXY belt motor by itself. Send it from the console.
 * **The move panel says "cartesian"** whatever the printer is, because
   the daemon does not publish which kinematics the config uses.
 * **Some figures stand still.** Filament used reads 0, in the history

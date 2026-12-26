@@ -169,7 +169,7 @@ Image sizes and their budgets are in "Size" in
 | quad gantry level (four Z motors), with a switch probe, load cell or eddy probe | built | `docs/host-architecture.md` |
 | bed mesh, whole bed or the print's region | tested | `docs/host-architecture.md` |
 | bed mesh scanned while moving, with the eddy probe | tested | `docs/eddy-probe.md` |
-| `force-move` | tested | `docs/host-architecture.md` |
+| `force-move` | tested; built for one motor by itself | `docs/host-architecture.md` |
 
 ## Thermal
 

@@ -205,6 +205,32 @@ fn sv08_quad_gantry_level_on_the_console() {
     assert!(e.contains("too far out of level"), "{e}");
 }
 
+/// One motor by itself, as typed.
+#[test]
+fn one_motor_by_itself() {
+    let cfg = load("sovol-sv08-burst-groups.kdl");
+    let so = kiseki_machine::sim::SimOptions {
+        clock: Some(kiseki_time::World::new(1)),
+        motor_groups: true,
+        start: Some([175.0, 150.0, 8.0]),
+        ..Default::default()
+    };
+    let file =
+        b"M17\nFORCE_MOVE STEPPER=z2 DISTANCE=1\nFORCE_MOVE STEPPER=z2 DISTANCE=-1 SPEED=4\nSTEPPER_BUZZ STEPPER=z2\nM84\nSTEPPER_BUZZ STEPPER=z3\n";
+    let r = kiseki_gcode::sim::run(&cfg, &so, file.as_slice()).unwrap();
+    let out = r.output.join("\n");
+    println!("{out}");
+    assert!(r.stats.error.is_none(), "{:?}", r.stats.error);
+    for want in [
+        "force-move: `z2` alone +1.000 mm; Z is unhomed",
+        "force-move: `z2` alone -1.000 mm; Z is unhomed",
+        "stepper-buzz: `z2` alone moved +1 mm and back, 5 times\n",
+        "stepper-buzz: `z3` alone moved +1 mm and back, 5 times; the motors were off: they were turned on and stay on",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+}
+
 #[test]
 fn ender_home_mesh_and_a_heated_print() {
     let cfg = load("ender3-skr-mini-test-fixture.kdl");

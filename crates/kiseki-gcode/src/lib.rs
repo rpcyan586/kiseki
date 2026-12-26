@@ -42,6 +42,8 @@
 //! | `SET_LED [LED=<name>] BRIGHTNESS=<0..1>` | brightness of an `led` of the config (0 off, 1 on; `LED` may be left out with one led); queued state | `queue_led` |
 //! | `SET_TMC_FIELD STEPPER=<name> FIELD=toff VALUE=<0..15>` | one field of a stepper's TMC2209/TMC5160 (only `toff`, `CHOPCONF.TOFF`; 0: bridges off, the motor unpowered while its steps still run) after queued motion; homing kept, except that TOFF from 0 back to non-zero unhomes the stepper's axes | `set_tmc_field` |
 //! | `FORCE_MOVE [X=<mm>] [Y=<mm>] [Z=<mm>] [SPEED=<mm/s>]` | relative move (default 5 mm/s, capped by the axis limits) of the named axes, homed or not, no limit checks; every moved axis becomes unhomed (its offset resets); flushes the queue | `force_move` |
+//! | `FORCE_MOVE STEPPER=<name> DISTANCE=<mm> [SPEED=<mm/s>]` | one motor by itself (default 2 mm/s; at most 5 mm where its axis has other motors), + in the axis's + direction, homed or not; the axis becomes unhomed (its offset resets); flushes the queue | `force_move_stepper` |
+//! | `STEPPER_BUZZ STEPPER=<name>` | one motor 1 mm in its + direction and back, five times, to see which it is and which way it turns; motors that are off are switched on (`Machine::stepper_buzz`); not during a print |
 //! | `Z_TILT_ADJUST` | level the Z motors from probed heights (`z-tilt` in the config), then home Z again; flushes the queue; resets the Z offset | `z_tilt_adjust` |
 //! | `QUAD_GANTRY_LEVEL [TOLERANCE=<mm>] [RETRIES=<n>] [MAX_CORRECTION=<mm>] [TRAVEL_HEIGHT=<mm>]` | level a gantry on four Z motors from probed heights (`quad-gantry-level` in the config; the parameters replace its values for this run), then home Z again; flushes the queue; resets the Z offset | `quad_gantry_level` |
 //! | `BED_MESH_CALIBRATE`, `G29` | measure the bed mesh (`bed-mesh` in the config) and apply it to later moves; flushes the queue; prints the mesh. `BED_MESH_CALIBRATE MESH_MIN=x,y MESH_MAX=x,y`: only that area; `ADAPTIVE=1 [ADAPTIVE_MARGIN=mm]`: only the running job's print area, grown by the margin or by 10 % ([`extents`]); `METHOD=scan` or `static` on any of them: how it is measured (default the config's `method`) | `bed_mesh_calibrate_with` |
@@ -228,6 +230,17 @@ pub enum Command {
     EmergencyStop,
     /// FORCE_MOVE X= Y= Z= SPEED=: relative distances, mm; speed, mm/s.
     ForceMove([Option<f64>; 3], Option<f64>),
+    /// STEPPER_BUZZ STEPPER=: one motor there and back, five times.
+    StepperBuzz(String),
+    /// FORCE_MOVE STEPPER= DISTANCE= SPEED=: one motor by itself.
+    ForceMoveStepper {
+        /// `STEPPER=`.
+        stepper: String,
+        /// `DISTANCE=`, mm.
+        distance: f64,
+        /// `SPEED=`, mm/s.
+        speed: Option<f64>,
+    },
     /// Z_TILT_ADJUST.
     ZTiltAdjust,
     /// QUAD_GANTRY_LEVEL, with what it changes for this run.
@@ -1646,11 +1659,25 @@ pub fn format_tmc_field(r: &kiseki_machine::TmcFieldSet) -> String {
     out
 }
 
+fn parse_stepper_buzz(args: &[Arg]) -> Result<Command, String> {
+    const USAGE: &str = "STEPPER_BUZZ STEPPER=<name>";
+    match &kv("STEPPER_BUZZ", args, &["STEPPER"], USAGE)?[..] {
+        [(k, v)] if k.eq_ignore_ascii_case("STEPPER") && !v.is_empty() => {
+            Ok(Command::StepperBuzz(v.clone()))
+        }
+        _ => Err(format!(
+            "STEPPER_BUZZ: one stepper and nothing else ({USAGE})"
+        )),
+    }
+}
+
 fn parse_force_move(args: &[Arg]) -> Result<Command, String> {
-    const USAGE: &str = "FORCE_MOVE [X=<mm>] [Y=<mm>] [Z=<mm>] [SPEED=<mm/s>]";
+    const USAGE: &str = "FORCE_MOVE [X=<mm>] [Y=<mm>] [Z=<mm>] [SPEED=<mm/s>], or FORCE_MOVE STEPPER=<name> DISTANCE=<mm> [SPEED=<mm/s>]";
+    let mut stepper: Option<String> = None;
+    let mut distance: Option<f64> = None;
     let mut d: [Option<f64>; 3] = [None; 3];
     let mut speed: Option<f64> = None;
-    for (k, v) in &kv("FORCE_MOVE", args, &[], USAGE)? {
+    for (k, v) in &kv("FORCE_MOVE", args, &["STEPPER"], USAGE)? {
         let tok = format!("{k}={v}");
         let i = match k.to_ascii_uppercase().as_str() {
             "X" => 0,
@@ -1668,6 +1695,24 @@ fn parse_force_move(args: &[Arg]) -> Result<Command, String> {
                 speed = Some(s);
                 continue;
             }
+            "STEPPER" => {
+                if v.is_empty() {
+                    return Err(format!("FORCE_MOVE: STEPPER is empty ({USAGE})"));
+                }
+                if stepper.replace(v.clone()).is_some() {
+                    return Err(format!("FORCE_MOVE: `{k}` given twice"));
+                }
+                continue;
+            }
+            "DISTANCE" => {
+                let x = finite(v, || {
+                    format!("FORCE_MOVE: DISTANCE must be a distance in mm, got `{v}`")
+                })?;
+                if distance.replace(x).is_some() {
+                    return Err(format!("FORCE_MOVE: `{k}` given twice"));
+                }
+                continue;
+            }
             _ => return Err(format!("FORCE_MOVE: unexpected `{tok}` ({USAGE})")),
         };
         if d[i].is_some() {
@@ -1677,6 +1722,23 @@ fn parse_force_move(args: &[Arg]) -> Result<Command, String> {
             format!("FORCE_MOVE: {k} must be a distance in mm, got `{v}`")
         })?;
         d[i] = Some(x);
+    }
+    if stepper.is_some() || distance.is_some() {
+        if d.iter().any(Option::is_some) {
+            return Err(format!(
+                "FORCE_MOVE: move an axis or one stepper, not both in one line ({USAGE})"
+            ));
+        }
+        let (Some(stepper), Some(distance)) = (stepper, distance) else {
+            return Err(format!(
+                "FORCE_MOVE: STEPPER and DISTANCE go together ({USAGE})"
+            ));
+        };
+        return Ok(Command::ForceMoveStepper {
+            stepper,
+            distance,
+            speed,
+        });
     }
     if d.iter().all(Option::is_none) {
         return Err(format!("FORCE_MOVE: no distance given ({USAGE})"));
@@ -1796,6 +1858,7 @@ pub fn parse_call(name: &str, args: &[Arg]) -> Result<Command, String> {
             Ok(Command::SetGcodeOffset { change, move_now })
         }
         "FORCE_MOVE" => parse_force_move(args),
+        "STEPPER_BUZZ" => parse_stepper_buzz(args),
         "SET_TMC_FIELD" => parse_set_tmc_field(args),
         "STALLGUARD_TUNE" => parse_stallguard_tune(args),
         "LOAD_CELL_READ" => parse_load_cell_read(args),
@@ -2593,6 +2656,43 @@ impl Interpreter {
                 return Ok(Some(format!(
                     "force-move: {:.3} mm; moved axes are unhomed",
                     r.distance
+                )));
+            }
+            Command::ForceMoveStepper {
+                stepper,
+                distance,
+                speed,
+            } => {
+                let was = m.homed();
+                let r = m.force_move_stepper(&stepper, distance, speed);
+                // As above: a refusal never started, and a fault unhomes
+                // every axis.
+                let commanded = match &r {
+                    Ok((axis, _)) => Axis::ALL.map(|a| a == *axis),
+                    Err(e) => [matches!(e, MachineError::Faulted(_)); 3],
+                };
+                self.clear_unhomed(was, m.homed(), commanded, false);
+                let (axis, d) = r?;
+                return Ok(Some(format!(
+                    "force-move: `{stepper}` alone {d:+.3} mm; {axis} is unhomed"
+                )));
+            }
+            Command::StepperBuzz(stepper) => {
+                if self.in_job {
+                    return Err(MachineError::Refused(
+                        "STEPPER_BUZZ: not during a print or while paused".into(),
+                    ));
+                }
+                let was = m.homed();
+                let r = m.stepper_buzz(&stepper);
+                self.clear_unhomed(was, m.homed(), [false; 3], false);
+                let on = if r? {
+                    "; the motors were off: they were turned on and stay on"
+                } else {
+                    ""
+                };
+                return Ok(Some(format!(
+                    "stepper-buzz: `{stepper}` alone moved +1 mm and back, 5 times{on}"
                 )));
             }
             Command::SetTmcField {
@@ -4475,7 +4575,30 @@ mod tests {
             parse_line("force_move z=-1 Speed=2.5").unwrap(),
             Some(Command::ForceMove([None, None, Some(-1.0)], Some(2.5)))
         );
+        assert_eq!(
+            parse_line("force_move Stepper=z1 distance=-1 SPEED=3").unwrap(),
+            Some(Command::ForceMoveStepper {
+                stepper: "z1".into(),
+                distance: -1.0,
+                speed: Some(3.0),
+            })
+        );
         for bad in [
+            "STEPPER_BUZZ",
+            "STEPPER_BUZZ z1",
+            "STEPPER_BUZZ STEPPER=",
+            "STEPPER_BUZZ STEPPER=z1 STEPPER=z2",
+            "STEPPER_BUZZ STEPPER=z1 DISTANCE=2",
+            "FORCE_MOVE STEPPER=z1",
+            "FORCE_MOVE DISTANCE=1",
+            "FORCE_MOVE STEPPER=z1 DISTANCE=1 Z=1",
+            "FORCE_MOVE STEPPER=z1 Z=1",
+            "FORCE_MOVE STEPPER= DISTANCE=1",
+            "FORCE_MOVE STEPPER=z1 STEPPER=z2 DISTANCE=1",
+            "FORCE_MOVE STEPPER=z1 DISTANCE=1 DISTANCE=1",
+            "FORCE_MOVE STEPPER=z1 DISTANCE=nan",
+            "FORCE_MOVE STEPPER=z1 DISTANCE=1 SPEED=0",
+            "FORCE_MOVE STEPPER=z1 DISTANCE=1 VELOCITY=5",
             "FORCE_MOVE Z=1 SPEED=0",
             "FORCE_MOVE Z=1 SPEED=-1",
             "FORCE_MOVE Z=1 SPEED=nan",

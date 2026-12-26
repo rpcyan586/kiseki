@@ -135,9 +135,13 @@ on the [Dashboard](07-web-interface.md#the-dashboard).
    switch down and press **Read** beside **Endstops**: only that one must
    say `triggered`. Repeat for each switch.
 3. **Motor directions.** Put the toolhead in the middle of its travel by
-   hand. Type `M17` in the Console panel to turn the motors on, then
-   `FORCE_MOVE X=5 SPEED=5`, and the same with `Y` and `Z`. The nozzle must
-   move right, back, and away from the bed.
+   hand. If Z has several motors, first type `STEPPER_BUZZ STEPPER=z1` in
+   the Console panel, with the name of each Z stepper in turn. It moves that
+   motor alone, five times there and back. The gap between nozzle and bed
+   must grow first and then shrink, at that motor's own corner or side.
+   Then type `M17` to turn the motors on and `FORCE_MOVE X=5 SPEED=5`, and
+   the same with `Y` and `Z`. The nozzle must move right, back, and away
+   from the bed.
    [When a motor turns the wrong way](02a-migrating-from-klipper.md#when-a-motor-turns-the-wrong-way)
    says what to change.
 4. **Homing.** Home X, then Y, with the buttons in the same **Advanced**

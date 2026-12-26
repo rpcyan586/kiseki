@@ -179,6 +179,11 @@ and a target outside the axis limits. The exception is a *force-move*
 (`Machine::force_move`, G-code `FORCE_MOVE`): a relative X/Y/Z move,
 homed or not, with no limit check, which unhomes every axis it moves. It
 is how Z is brought down to the bed for the eddy calibration.
+`Machine::force_move_stepper` (`FORCE_MOVE STEPPER= DISTANCE=`) moves one
+motor by itself, at most `STEPPER_MOVE_MAX` where its axis has several.
+`Machine::stepper_buzz` (`STEPPER_BUZZ STEPPER=`) moves any one motor 1 mm
+there and back, five times. It is how the direction and the corner of each
+Z motor are seen before Z is homed for the first time.
 
 Toolhead velocity and acceleration can be lowered at run time for later
 moves (`Machine::set_toolhead_limits`, G-code `SET_VELOCITY_LIMIT`), up

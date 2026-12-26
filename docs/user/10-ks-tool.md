@@ -291,6 +291,7 @@ counters.
 | `gcode LINE...` | Run one console line. Returns when its motion has ended. |
 | `batch FILE\|- [--stats]` | Run a file's lines as console G-code, with lookahead across them and no job. Stops at the first failure. At most 1 MiB; for a larger file use `upload` and `print`. `-` reads standard input, not in the console. |
 | `force-move [x=MM] [y=MM] [z=MM] [speed=MM/S]` | A relative move without limits, homed or not. The axes moved become unhomed. |
+| `force-move stepper=NAME distance=MM [speed=MM/S]` | Move one motor by itself, at most 5 mm where its axis has several. Its axis becomes unhomed. |
 | `offset [z+MM\|z-MM ...]`, `offset [z=MM ...]` | Adjust or set the live G-code offset; x, y and z all work. With no argument, show it. Works while a print runs. |
 
 **Printing**

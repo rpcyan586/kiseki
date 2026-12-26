@@ -2011,15 +2011,24 @@ pub fn upload_progress(
 }
 
 /// `force-move` arguments: `x=MM`, `y=MM`, `z=MM`, each at most once, at
-/// least one.
+/// least one, or `stepper=NAME distance=MM`.
 fn parse_force_move<S: AsRef<str>>(rest: &[S]) -> Result<ForceMoveParams, String> {
-    const U: &str = "force-move [x=MM] [y=MM] [z=MM] [speed=MM/S]";
+    const U: &str = "force-move [x=MM] [y=MM] [z=MM] [speed=MM/S], or force-move stepper=NAME distance=MM [speed=MM/S]";
     let mut p = ForceMoveParams::default();
     for a in rest {
         let a = a.as_ref();
         let (k, v) = a
             .split_once('=')
             .ok_or_else(|| format!("`{a}` is not AXIS=MM ({U})"))?;
+        if k.eq_ignore_ascii_case("stepper") {
+            if v.is_empty() {
+                return Err(format!("`{a}`: no name ({U})"));
+            }
+            if p.stepper.replace(v.into()).is_some() {
+                return Err(format!("`{k}` given twice ({U})"));
+            }
+            continue;
+        }
         let speed = k.eq_ignore_ascii_case("speed");
         let v: f64 = v
             .parse()
@@ -2037,16 +2046,24 @@ fn parse_force_move<S: AsRef<str>>(rest: &[S]) -> Result<ForceMoveParams, String
             "y" => &mut p.y,
             "z" => &mut p.z,
             "speed" => &mut p.speed,
-            _ => return Err(format!("`{a}`: the key is x, y, z or speed ({U})")),
+            "distance" => &mut p.distance,
+            _ => {
+                return Err(format!(
+                    "`{a}`: the key is x, y, z, stepper, distance or speed ({U})"
+                ));
+            }
         };
         if slot.replace(v).is_some() {
             return Err(format!("`{k}` given twice ({U})"));
         }
     }
-    if p.x.is_none() && p.y.is_none() && p.z.is_none() {
-        return Err(format!("no distance given ({U})"));
+    let axes = p.x.is_some() || p.y.is_some() || p.z.is_some();
+    match (axes, p.stepper.is_some(), p.distance.is_some()) {
+        (true, false, false) | (false, true, true) => Ok(p),
+        (false, false, false) => Err(format!("no distance given ({U})")),
+        (true, _, _) => Err(format!("move axes or one stepper, not both ({U})")),
+        _ => Err(format!("stepper and distance go together ({U})")),
     }
-    Ok(p)
 }
 
 /// The open calibration session's id from the state.
@@ -2593,6 +2610,8 @@ mod tests {
         let p = parse_force_move(&["z=-120", "X=5"]).unwrap();
         assert_eq!((p.x, p.y, p.z), (Some(5.0), None, Some(-120.0)));
         assert_eq!(p.speed, None);
+        let p = parse_force_move(&["stepper=z1", "distance=-0.5"]).unwrap();
+        assert_eq!((p.stepper.as_deref(), p.distance), (Some("z1"), Some(-0.5)));
         let p = parse_force_move(&["z=-1", "SPEED=2.5"]).unwrap();
         assert_eq!(p.speed, Some(2.5));
         for bad in [
@@ -2607,6 +2626,11 @@ mod tests {
             &["z=1", "speed=nan"],
             &["z=1", "speed=1", "speed=2"],
             &["speed=5"],
+            &["stepper=z1"],
+            &["distance=1"],
+            &["stepper=z1", "distance=1", "z=1"],
+            &["stepper=", "distance=1"],
+            &["stepper=z1", "stepper=z2", "distance=1"],
         ] {
             assert!(parse_force_move(bad).is_err(), "{bad:?}");
         }

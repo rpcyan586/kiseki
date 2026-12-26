@@ -1981,6 +1981,8 @@ pub(crate) fn flushes(c: &Command) -> bool {
             | Command::Enable
             | Command::Disable
             | Command::ForceMove(..)
+            | Command::ForceMoveStepper { .. }
+            | Command::StepperBuzz(_)
             | Command::Plugin { still: false, .. }
             | Command::SetTmcField { .. }
             | Command::ZTiltAdjust
@@ -2011,7 +2013,8 @@ fn command_name(c: &Command) -> String {
         Command::Disable => "M18/M84".into(),
         Command::WaitIdle => "M400".into(),
         Command::Recover => "M999".into(),
-        Command::ForceMove(..) => "FORCE_MOVE".into(),
+        Command::ForceMove(..) | Command::ForceMoveStepper { .. } => "FORCE_MOVE".into(),
+        Command::StepperBuzz(_) => "STEPPER_BUZZ".into(),
         Command::SetTmcField { .. } => "SET_TMC_FIELD".into(),
         Command::ZTiltAdjust => "Z_TILT_ADJUST".into(),
         Command::QuadGantryLevel(_) => "QUAD_GANTRY_LEVEL".into(),

@@ -300,6 +300,7 @@ fn jobs_console_and_pause() {
     give("SET_GCODE_OFFSET Z_ADJUST=-0.05");
     give("SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1");
     give("GET_GCODE_OFFSET");
+    give("STEPPER_BUZZ STEPPER=x");
     let mut paused = false;
     let mut resumed = false;
     let r = j.run(&m, |st| {
@@ -310,6 +311,7 @@ fn jobs_console_and_pause() {
         if st.state == JobState::Paused && !resumed {
             resumed = true;
             give("SET_GCODE_OFFSET Z_ADJUST=0.1");
+            give("STEPPER_BUZZ STEPPER=x");
             h.resume();
         }
     });
@@ -325,7 +327,28 @@ fn jobs_console_and_pause() {
         a[2].1.as_ref().unwrap(),
         &["gcode offset X:0.0000 Y:0.0000 Z:0.1500"]
     );
-    assert!(paused && a.len() >= 4, "{a:?}");
+    let buzz: Vec<_> = a.iter().filter(|a| a.0.starts_with("STEPPER")).collect();
+    assert_eq!(buzz.len(), 2);
+    for b in buzz {
+        assert!(
+            matches!(&b.1, Err(InjectError::Refused(e)) if e.contains("while a job prints")),
+            "{b:?}"
+        );
+    }
+    assert!(paused && a.len() >= 5, "{a:?}");
+    drop(a);
+    // Nor as a line of the file.
+    let r = job(
+        "STEPPER_BUZZ STEPPER=x\n",
+        &cell,
+        r.interpreter.offset_applied,
+    )
+    .run(&m, |_| {});
+    assert!(
+        matches!(&r.status.state, JobState::Failed(e) if e.contains("not during a print")),
+        "{:?}",
+        r.status.state
+    );
     // 0.2 - 0.05 + 0.1, applied by the moves after resume.
     assert!(near(cell.get()[2], 0.25));
     assert!(near(z(&m), 3.25), "{}", z(&m));

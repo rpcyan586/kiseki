@@ -412,15 +412,15 @@ interface has buttons for most of them; the table gives what to type.
 | `SET_PRESSURE_ADVANCE EXTRUDER= ADVANCE=` | the same without `EXTRUDER=` |
 | `SET_RETRACTION` | none; change the config |
 | `SET_TMC_CURRENT` | none; change `run-current` in the config |
-| `FORCE_MOVE STEPPER= DISTANCE= VELOCITY=` | `FORCE_MOVE X= SPEED=`, for an axis and not for one motor |
+| `FORCE_MOVE STEPPER= DISTANCE= VELOCITY=` | `FORCE_MOVE STEPPER= DISTANCE= SPEED=` for one motor, at most 5 mm at a time where its axis has several; `FORCE_MOVE X= SPEED=` for an axis |
+| `STEPPER_BUZZ STEPPER=stepper_z` | the same, with the name the stepper has in the Kiseki config, such as `STEPPER=z1` |
 | `SET_KINEMATIC_POSITION` | none; use `FORCE_MOVE` to move an axis that is not homed |
 | `TUNING_TOWER` | the tower macros in [Macros](12-macros.md#pressure-advance-tower) |
 
 `G28`, `Z_TILT_ADJUST`, `QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`,
-`BED_MESH_CLEAR`,
-`SET_GCODE_OFFSET`, `SET_VELOCITY_LIMIT`, `SET_HEATER_TEMPERATURE`,
-`TURN_OFF_HEATERS`, `SET_FAN_SPEED`, `SET_LED` and `EXCLUDE_OBJECT` keep
-their names.
+`BED_MESH_CLEAR`, `SET_GCODE_OFFSET`, `SET_VELOCITY_LIMIT`,
+`SET_HEATER_TEMPERATURE`, `TURN_OFF_HEATERS`, `SET_FAN_SPEED`, `SET_LED`
+and `EXCLUDE_OBJECT` keep their names.
 [Supported G-code](14b-supported-gcode.md) lists every command and its
 parameters.
 

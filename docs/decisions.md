@@ -132,7 +132,10 @@ representative and machine configs, `PROTOCOL_VERSION`).
   anything moved changes nothing (user, 2026-12-06).
 - Force-move accepts any relative X/Y/Z distance, homed or not, with no
   limit or direction check; every moved axis becomes unhomed (user,
-  2026-12-02).
+  2026-12-02). One motor of several on an axis, moved alone, goes at most
+  5 mm.
+- No protection against a Z motor that runs backwards: it is noticed at
+  setup, for which `STEPPER_BUZZ` exists (user, 2026-12-25).
 - Resonance measurement: a ringing tower and an accelerometer sweep. The
   sweep may exceed the kinematics `max-accel` only up to `resonance-test
   max-accel` (default: the kinematics value). It starts from the daemon

@@ -565,8 +565,9 @@ pub struct LogGetParams {
 }
 
 /// `machine.force_move` parameters: relative distances, mm (absent: the
-/// axis does not move; at least one given). Homed or not, no limit check;
-/// every moved axis becomes unhomed (user decision 2026-12-02).
+/// axis does not move; at least one given), or one stepper by itself
+/// (`stepper` and `distance`, never with an axis). Homed or not, no limit
+/// check; every moved axis becomes unhomed (user decision 2026-12-02).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ForceMoveParams {
     /// X distance, mm.
@@ -578,10 +579,17 @@ pub struct ForceMoveParams {
     /// Z distance, mm (negative: down).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f64>,
-    /// Speed, mm/s (finite, above 0; absent: 5 mm/s), still capped by the
-    /// configured axis limits.
+    /// Speed, mm/s (finite, above 0; absent: 5 mm/s, or 2 mm/s for one
+    /// stepper), still capped by the configured axis limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// The stepper to move by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepper: Option<String>,
+    /// How far, mm (+: the axis's + direction); at most 5 either way where
+    /// the axis has other motors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f64>,
 }
 
 /// `machine.jog` parameters: relative distances in machine coordinates,
@@ -3717,6 +3725,7 @@ mod tests {
                 y: None,
                 z: Some(-0.05),
                 speed: Some(2.5),
+                ..Default::default()
             }),
             Call::GcodeBatch(GcodeBatchParams {
                 lines: vec!["G28".into(), "M114".into()],

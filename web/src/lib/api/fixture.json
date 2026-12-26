@@ -1020,7 +1020,9 @@
       "id": 28,
       "method": "machine.force_move",
       "params": {
+        "distance": -0.5,
         "speed": 2.5,
+        "stepper": "z1",
         "x": -10.0,
         "y": 5.0,
         "z": -0.05

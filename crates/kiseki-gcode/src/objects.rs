@@ -776,6 +776,8 @@ impl Interpreter {
                 | Command::ReportPosition
                 | Command::Home(_)
                 | Command::ForceMove(..)
+                | Command::ForceMoveStepper { .. }
+                | Command::StepperBuzz(_)
                 | Command::ZTiltAdjust
                 | Command::QuadGantryLevel(_)
                 | Command::BedMeshCalibrate { .. }
@@ -860,10 +862,14 @@ impl Interpreter {
             {
                 self.rejoin(m, None, Leave::Park)
             }
+            // Refused in a job: nothing moves first.
+            Command::StepperBuzz(_) if self.in_job => Ok(Gate::Run),
             // Partial homing, probing and the like: the machine is made
             // consistent first (the file's X/Y/Z), then the command runs.
             Command::Home(_)
             | Command::ForceMove(..)
+            | Command::ForceMoveStepper { .. }
+            | Command::StepperBuzz(_)
             | Command::ZTiltAdjust
             | Command::QuadGantryLevel(_)
             | Command::BedMeshCalibrate { .. }

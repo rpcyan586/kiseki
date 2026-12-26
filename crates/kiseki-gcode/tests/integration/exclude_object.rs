@@ -1710,3 +1710,34 @@ fn off_arc_exit() {
         assert!((off.it.e - r.it.e).abs() < 1e-12);
     }
 }
+
+/// `STEPPER_BUZZ` as a job's line after an excluded object is refused
+/// before the travel to the skipped object is queued.
+#[test]
+fn a_refused_stepper_buzz_does_not_rejoin() {
+    let (m, sim) = up(&config(None));
+    let cell = ObjectCell::default();
+    let mut it = Interpreter {
+        objects: Some(cell.clone()),
+        in_job: true,
+        ..Interpreter::default()
+    };
+    let text = "G28\nG90\nM83\nG1 Z1 F600\nG1 X10 Y10 F6000\n\
+                EXCLUDE_OBJECT_DEFINE NAME=a\nEXCLUDE_OBJECT_DEFINE NAME=b\n\
+                EXCLUDE_OBJECT_START NAME=a\nG1 X50 Y40 E1";
+    for (i, l) in text.lines().enumerate() {
+        if l.starts_with("EXCLUDE_OBJECT_START") {
+            cell.exclude("a").unwrap();
+        }
+        it.run_line(&m, l, i + 1).unwrap();
+    }
+    let e = it.run_line(&m, "STEPPER_BUZZ STEPPER=x", 99).unwrap_err();
+    assert!(e.to_string().contains("not during a print"), "{e}");
+    assert!(it.stretch.is_some());
+    let p = m.queued_pose().unwrap();
+    assert!(
+        (p[0] - 10.0).abs() < 1e-9 && (p[1] - 10.0).abs() < 1e-9,
+        "{p:?}"
+    );
+    down(m, sim);
+}

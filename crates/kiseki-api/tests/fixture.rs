@@ -878,11 +878,14 @@ fn fixture() -> Value {
             session: 4_503_599_627_370_495,
         }),
         Call::EddyAbort,
+        // Every field, for the shape: the daemon takes axes or a stepper.
         Call::MachineForceMove(ForceMoveParams {
             x: Some(-10.0),
             y: Some(5.0),
             z: Some(-0.05),
             speed: Some(2.5),
+            stepper: Some("z1".into()),
+            distance: Some(-0.5),
         }),
         Call::GcodeBatch(GcodeBatchParams {
             lines: vec!["G28".into(), "G1 X10 F6000".into(), "G1 X9999".into()],

@@ -115,9 +115,25 @@ both. The settings are the extruder's `retraction` block
 | `M18`, `M84` | | Release every motor after the queued moves. Homing is lost. |
 | `M999` | | Recover from a fault. It does not clear an emergency stop; use `recover`. |
 | `FORCE_MOVE` | `X=` `Y=` `Z=` (mm, relative; at least one), `SPEED=` (mm/s, default 5) | Wait for queued moves, then move without any limit check, homed or not. The moved axes become unhomed. |
+| `FORCE_MOVE` | `STEPPER=<name>`, `DISTANCE=<mm>`, `SPEED=` (mm/s, default 2) | Move one motor by itself, homed or not. A positive distance is the + direction of its axis, which for Z is up. The axis becomes unhomed. |
+| `STEPPER_BUZZ` | `STEPPER=<name>` | Show which motor this is and which way it turns: move it alone 1 mm forward and 1 mm back, five times, with a short rest after each. For a Z motor, forward is up. |
 
 > **Warning:** `FORCE_MOVE` moves exactly as far as you say, with no
 > limit and no endstop. It exists to bring an unhomed Z down to the bed.
+
+The two forms of `FORCE_MOVE` cannot be mixed in one line. When an axis
+has several motors, moving one of them racks the mechanics, so one command
+moves it by at most 5 mm. Repeated commands add up. Levelling counts what
+a Z motor was moved this way, so a corner moved up and back down leaves
+nothing behind. A belt motor of a CoreXY printer drives X and Y together
+and is refused.
+
+`STEPPER_BUZZ` takes any stepper of the config, the belt motors of a
+CoreXY printer and the extruder's motor too, cold as well. Motors that are
+off are all turned on first, and stay on. The motor ends exactly where it
+started, so a homed axis stays homed. It checks no limits, and it is
+refused during a print. An unknown name is answered with the list of
+steppers.
 
 ### Emergency stop
 

@@ -167,10 +167,8 @@ fn session(c: &LocalClient) -> u64 {
 
 fn fz_call(mm: f64) -> Call {
     Call::MachineForceMove(ForceMoveParams {
-        x: None,
-        y: None,
         z: Some(mm),
-        speed: None,
+        ..Default::default()
     })
 }
 
@@ -384,7 +382,14 @@ fn xy_motion_is_refused_during_a_session() {
     let (r, c) = Rig::up(7);
     open(&c);
     let steps = r.motor_steps();
-    for line in ["G1 X10 F3000", "G0 Y40", "G28 X", "G28"] {
+    for line in [
+        "G1 X10 F3000",
+        "G0 Y40",
+        "G28 X",
+        "G28",
+        "FORCE_MOVE STEPPER=stepper-z DISTANCE=1",
+        "STEPPER_BUZZ STEPPER=stepper-z",
+    ] {
         let e = gcode(&c, line).unwrap_err();
         assert_eq!(e.code, ErrorCode::Refused, "{line}: {e}");
         assert!(e.message.contains("X/Y must stay"), "{line}: {e}");
@@ -394,15 +399,12 @@ fn xy_motion_is_refused_during_a_session() {
     for p in [
         ForceMoveParams {
             x: Some(1.0),
-            y: None,
-            z: None,
-            speed: None,
+            ..Default::default()
         },
         ForceMoveParams {
-            x: None,
             y: Some(-1.0),
             z: Some(-0.1),
-            speed: None,
+            ..Default::default()
         },
     ] {
         let e = c.call(Call::MachineForceMove(p)).unwrap_err();
@@ -551,13 +553,33 @@ fn force_move_without_a_distance_is_a_bad_request() {
     home(&c, &["x", "y"]).unwrap();
     c.call(Call::MachineForceMove(ForceMoveParams {
         x: Some(5.0),
-        y: None,
         z: Some(2.0),
-        speed: None,
+        ..Default::default()
     }))
     .unwrap();
     let h = c.state().unwrap().machine.unwrap().homed;
     assert_eq!(h, [false, true, false]);
+    // One stepper: never with an axis, never half of the pair; what the
+    // machine refuses is a refusal.
+    let steps = r.motor_steps();
+    let one = |stepper: Option<&str>, distance, z| {
+        c.call(Call::MachineForceMove(ForceMoveParams {
+            stepper: stepper.map(Into::into),
+            distance,
+            z,
+            ..Default::default()
+        }))
+    };
+    for bad in [
+        one(Some("z"), Some(1.0), Some(1.0)),
+        one(Some("z"), None, None),
+        one(None, Some(1.0), None),
+    ] {
+        assert_eq!(bad.unwrap_err().code, ErrorCode::BadRequest);
+    }
+    let e = one(Some("nosuch"), Some(1.0), None).unwrap_err();
+    assert!(e.to_string().contains("no stepper `nosuch`"), "{e}");
+    assert_eq!(r.motor_steps(), steps);
     // A speed that is not above 0 or not finite is a bad request (the
     // JSON transport cannot carry NaN; 0 and negatives it can).
     let steps = r.motor_steps();
