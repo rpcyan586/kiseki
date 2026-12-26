@@ -2464,6 +2464,10 @@ impl DeviceIdentity for BoardLink {
     fn unique_id(&self) -> &[u8] {
         &self.uid
     }
+    // Not inlined: with a configured id, its text copies and fallbacks add
+    // 250 bytes to the boot step of the board halves (1 696 on the six-motor
+    // SV08 main board, over the STM32F103's frame budget).
+    #[inline(never)]
     fn device_id(&self) -> DeviceId {
         // The build script validated the override; matching the const
         // directly (no fallback after a failed parse) lets a baked id

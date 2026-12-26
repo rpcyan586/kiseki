@@ -1254,8 +1254,10 @@ task's poll frame (1.1 KiB above `install`). Now:
   second (`SPLIT_HALVES`): the board half grows with the motor count, and
   on the six-motor SV08 main board (STM32F103VE) the halves with the
   second step's logging took 1.7 KiB in one frame. Its frames there are
-  now at most 1 416 bytes (the halves' step; the second step 592,
-  `MotionStore::init` and the link side's `store` 1 136 each). A one-motor
+  now at most 1 448 bytes (the halves' step, with the Z motor group; the
+  second step 592, `MotionStore::init` and the link side's `store` 1 136
+  each). `BoardLink::device_id` is not inlined for the same reason: a
+  configured device id took 250 bytes in the halves' step. A one-motor
   image keeps the halves inline: the extra step boundary costs about 350
   bytes of flash, which the F103 toolhead images at their size budget
   cannot spare.

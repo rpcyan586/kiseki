@@ -6,8 +6,11 @@
 // one motor group: all six motors (STEP on ports E, B, D, C; the Z
 // group's members on D and C, their DIR pins on D and E), the six TMC2209
 // lines, the Z group Z1+Z2+Z3+Z4 (the burst fan-out at the flush, the
-// limit per grouping: 2 steps per tick split, 8 joined, ESTIMATES).
+// limit per grouping: 2 steps per tick split, 8 joined, ESTIMATES). With a
+// device id, as every printer config's image has one: its code counts in
+// the boot step nearest the frame budget (fw/README.md "Boot stack").
 test-build board="sovol-sv08-main" {
     clippy
 }
+link "usb" id="sv08-main"
 firmware { motor-groups "Z1+Z2+Z3+Z4"; }

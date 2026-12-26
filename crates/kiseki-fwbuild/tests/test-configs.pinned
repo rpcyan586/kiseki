@@ -619,6 +619,7 @@
 [sv08-main-groups] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve hash=0x00f40544c513db27
     board "sovol-sv08-main"
     link "usb"
+    device-id "sv08-main"
     motor-groups "Z1+Z2+Z3+Z4"
     neopixel "off"
     log "on"
