@@ -25,7 +25,7 @@ Currently verified with:
 | Sovol SV06 ACE main board | GD32F425 | tested |
 | Sovol SV06 ACE toolhead | STM32F103CB | tested |
 | Sovol SV06 ACE Linux SPI | Linux | tested |
-| BTT EBB36 CAN V1.2 | STM32G0B1 | not tested |
+| BTT EBB36 CAN V1.2 | STM32G0B1 | tested |
 | BTT Octopus V1.1 | STM32H723 | not tested |
 | BTT Octopus V1.1 | STM32F407, F446, F429 | not tested; F407 and F429 crystal unverified |
 | BTT SKR Pico V1.0 | RP2040 | not tested |
@@ -65,7 +65,7 @@ file yet.
 | cartesian and CoreXY printers | tested |
 | TMC2209 drivers | tested |
 | TMC5160 drivers, soldered to the board | tested |
-| TMC5160 and TMC2209 modules in driver sockets (Manta, Octopus) | not tested |
+| TMC5160 and TMC2209 modules in driver sockets (Manta, Octopus) | tested |
 | `SET_TMC_FIELD` (driver bridges off while steps run) | tested |
 | Driver registers read or written by a program (`driver.reg.read`, `driver.reg.write`) | not tested |
 | `burst` step output | tested |
@@ -101,7 +101,7 @@ file yet.
 | model-based control, `heater calibrate` | tested |
 | PID control, `heater calibrate --pid` | tested |
 | addressable LEDs | not tested |
-| thermal faults | not tested |
+| thermal faults | tested |
 
 Thermal faults are how the firmware protects a heater: it turns the
 heater off when a sensor fails, a temperature leaves its limits or the
