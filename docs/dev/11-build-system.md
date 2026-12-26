@@ -315,6 +315,8 @@ The build hash is checked in three places:
   config and refuses a device that reports another. An image built with
   other options than the config asks for is therefore refused.
   `ks-printer --allow-firmware-mismatch` overrides this, with a warning.
+  With an RTD converter in the config or the image the warning adds that
+  the sensor channels may differ (`docs/thermal.md` "RTD converters").
 * **Before flashing a prebuilt image**, `cargo fw flash --elf` reads
   `IMAGE_BUILD_HASH` from the ELF's symbol table and checks it against
   the config.

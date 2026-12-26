@@ -100,6 +100,7 @@ file yet.
 | feature | state |
 |---|---|
 | thermistors, heaters, bang-bang control | tested |
+| PT100 or PT1000 on a MAX31865 | not tested |
 | fans, LEDs | tested |
 | model-based control, `heater calibrate` | tested |
 | PID control, `heater calibrate --pid` | tested |

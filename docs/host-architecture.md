@@ -122,7 +122,8 @@ any fault, `recover`, final Shutdown). What the transitions check:
   (`PrinterConfig::expected_build`, `kiseki_board::build_word`). Any
   difference refuses with "device `D` must be reflashed", the decoded
   cause and the rebuild command; `--allow-firmware-mismatch` makes it a
-  warning.
+  warning (with an RTD converter in the config or the image it adds that the
+  sensor channels may differ).
 * **Configure** releases leftover enabled motors and sets up every driver
   (verified); a silent driver is `DriverSetup { stepper }` and the machine
   stays Connected. It configures the eddy probe and every load cell; a

@@ -58,7 +58,7 @@ and two Z motors level the gantry. Its config is
 | BTT SKR Pico V1.0 | RP2040 | USB | built |
 | Sovol SV08 main board | STM32F103VE | USB | built: all six motors on four STEP ports and their driver lines; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
 | Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater and fan polarity, thermistor pull-up, driver values) are placeholders |
-| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | partly built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only) and LDC1612; not its accelerometer and MAX31865 (no SPI) |
+| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | partly built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only), LDC1612 and MAX31865; not its accelerometer |
 
 The two SV06 ACE boards have board files and a printer config. The main
 board's image builds from that config: its GD32F425 as part of the
@@ -178,6 +178,7 @@ Image sizes and their budgets are in "Size" in
 | feature | state | read |
 |---|---|---|
 | thermistors | tested | `docs/thermal.md` |
+| PT100 and PT1000 on a MAX31865 (every chip family) | built | `docs/thermal.md` "RTD converters" |
 | bang-bang control | tested | `docs/thermal.md` |
 | model-based control, `heater calibrate` | tested | `docs/thermal.md` |
 | PID control, `heater calibrate --pid` | tested | `docs/thermal.md` "Calibration (PID)" |
@@ -298,7 +299,7 @@ the complete list under the label `bug`.
 | K-994 | A UART has no session signal: each start, reload or reconnect of `ks-printer` waits the UART board's host-loss timeout plus 2 s (7 s by default) before bring-up, and with `host-loss-timeout "off"` a new host meets the old session. |
 | K-954 | The STM32F4 does not measure its crystal; a wrong `hse-hz` shows only as a wrong tick rate. |
 | K-74, K-76, K-120 | The H723 has no CAN device link, no eddy probe bus and no addressable-LED driver. |
-| K-77 | A device has at most 4 heaters, 4 thermistors, and 4 PWM outputs that its fans and single-colour LEDs share (`MAX_WIRE_HEATERS`, `MAX_WIRE_ADC`, `MAX_PWM_OUTPUTS`). |
+| K-77 | A device has at most 4 heaters, 4 temperature sensors (thermistors and RTD converters), and 4 PWM outputs that its fans and single-colour LEDs share (`MAX_WIRE_HEATERS`, `MAX_WIRE_ADC`, `MAX_PWM_OUTPUTS`). |
 
 **Host**
 

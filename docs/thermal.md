@@ -16,7 +16,8 @@ that must not depend on the host on the device.
 **Device** (fw-core, HAL-independent: the simulator and the STM32 run the
 same code):
 
-* **Sampling**: every ADC channel (board `thermistor`s in order) is read
+* **Sampling**: every ADC channel (board `thermistor`s in order; beside an
+  RTD converter only the ones the config uses, "RTD converters" below) is read
   16 times per report period from the board's latest conversion
   (`Thermal::adc_read`), every `tick_rate / 64` device ticks (15.625 ms);
   the **raw value** is the sum of the 16 conversions (12-bit ADC: 0..65 520).
@@ -703,38 +704,92 @@ A module wired to the board is
 `wires` and `mains-hz` are built into the image; `reference-ohm` is the
 host's and needs no new image.
 
-**Channels.** The converters follow the board's thermistor inputs in the
-thermal report, which has four channels. A board with four or more
-thermistor inputs, used or not, has none left and refuses an `rtd` (the
-Octopus and the Manta M8P have five).
+A converter feeds one heater or one `temperature-sensor`, as a thermistor
+input does; a second node that names it is refused. So are two `rtd` nodes
+on one converter or one chip select.
+
+**Channels.** The thermal report has four channels. On a device with an
+`rtd` they are the thermistor inputs the config uses, in the board file's
+order, then the converters in config order; more than four is refused with
+their names. An input nothing uses takes no channel, so the Octopus and the
+Manta M8P, with five inputs, can have a converter. The selection is built
+into the image (build option `thermistors`): using another thermistor on
+such a device, or no longer using one, needs a new image, and the host
+refuses the old one. With `--allow-firmware-mismatch` it goes on, and a
+heater may then be regulated and limited by another sensor: the warning says
+so when the config or the image has a converter. A channel the image does
+not have is an error all the same. An image with a converter reports a
+firmware version that ends in `-rtd`. A device without an `rtd` reads all its thermistor
+inputs, in the board file's order.
 
 **The bus.** It is bit-banged on the wires of the board bus, or on three
 pins (`sck=`, `miso=`, `mosi=`). A device has one bus for its rtds beside
 its other `spi-bus`, and the two share no wire. A bus whose wires also reach
 the driver of a motor in use is refused, whatever driver that is: on many
-boards the socket SPI lines are the address pins of a TMC2209 module.
+boards the socket SPI lines are the address pins of a TMC2209 module. On an Octopus
+all sockets share one set of wires, so a module goes on the pins of its SPI
+header (`sck="main:SPI.8" miso="main:SPI.7" mosi="main:SPI.2"`), and on the
+sockets' bus only when the board drives no motor.
+
+The chip select of every other chip on the wires (an accelerometer, an SD
+card, an unused driver or its socket) is driven high from the first
+instructions of the firmware on, with the converters' own, so none of them
+answers in a converter's place. A fault that forces the outputs safe leaves
+these pins alone.
+
+The core clocks each bit, at 1 MHz at most, in a task beside the ADC's. The
+wait between edges is a loop whose length depends on the core, so on a
+Cortex-M0+ or M4 the clock is about a third of that.
+Motion interrupts it; it never delays motion. The firmware reads converters
+on every chip family it runs on.
 
 **Sensor types.** `pt100`, `pt1000`, or `points` whose resistance rises. The
 sensor's resistance at `max-temp` + 40 °C (a `temperature-sensor`: at
 `max-temp`) stays below 98 % of the reference.
 
 **Faults.** The device checks a converter's readings with the same rules as
-an ADC channel's. The driver reads the chip's settings back with every
-conversion and publishes nothing when they are wrong; it publishes the end
-of the scale when the chip's fault bits stand in two cycles in a row. A
-cycle is under 83 ms.
+an ADC channel's. The driver publishes a reading only when the chip's
+settings read back as written and two writes of the same cycle have shown in
+the chip's registers: the start of the fault detection before the
+conversion, and a changed pair of fault thresholds after it. Otherwise it
+publishes nothing. It publishes the end of the scale when the chip's fault
+bits stand in two cycles in a row, and a report with such a value in it
+carries that value, not a mean. A cycle is under 83 ms.
 
 | Converter | Fault | On the simulator | Bound |
 |---|---|---|---|
-| open sensor, broken lead | `SensorRange` | 0.38 s | 0.75 s |
-| shorted sensor | `SensorRange` | 0.38 s | 0.75 s |
-| silent (no power, a broken bus wire) | `SensorStale` | 0.71 s | 0.75 s |
+| open sensor, broken lead | `SensorRange` | 0.41 s | 0.75 s |
+| shorted sensor | `SensorRange` | 0.41 s | 0.75 s |
+| silent (no power, any bus wire dead, MOSI included) | `SensorStale` | 0.74 s | 0.75 s |
 
-The bounds are three cycles or three reports of 250 ms. After a start or a
+The bounds are three cycles or three reports of 250 ms, from the fault to
+the heater output going off. After a start or a
 reset the chip sits out one cycle while its bias settles. A reset in the
 middle of a cycle leaves at most three cycles (0.25 s) between two readings;
 `SensorStale` needs two reports in a row without one, so neither a start nor
 a reset raises it.
+
+These cases get past the checks:
+
+* **Chip selects shorted together** (a solder bridge, or a second module
+  wired to the first one's pin). Both converters take every write, so their
+  settings read back right, and both channels publish the same mixture of
+  the two readings, which can be colder than either sensor. A heater on one
+  of them then overheats, and its limits read the same wrong value.
+  `SensorJump` or a runaway rule may act, but neither is sure to. Two
+  converters on one bus must show different temperatures when only one of
+  them is warmed: check it by hand before the first heating. A single
+  converter is not affected.
+* **An intermittent MOSI wire.** Each time only the write that starts a
+  conversion is lost and the writes around it arrive, that cycle publishes
+  the chip's last reading again. This can happen in several cycles in a row,
+  and after cycles that published nothing the reading can be older than one
+  cycle. The chip's 1-shot bit, read back during the conversion, would show
+  it, but only one of the two data sheets says that the bit stays set that
+  long, so the driver does not rely on it.
+* **A chip that no longer converts** but answers and takes every write. It
+  repeats its last reading until `SensorStuck` (a `stuck-time` with the
+  heater on) or a runaway rule acts.
 
 ## LEDs on PWM outputs (`led`)
 

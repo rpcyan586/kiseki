@@ -96,6 +96,7 @@ endstop and a `homing` block in each axis.
 | `heater "name" output="..." sensor="..."` | A heater output joined to a thermistor: the sensor's type, the temperature limits, the control method and the runaway rules. | [Heaters](03g-heaters-fans-and-lights.md#heaters) |
 | `fan "name" output="..."` | A fan on a PWM output. Set by G-code, or bound to a heater, to the motors or to a temperature. | [Fans](03g-heaters-fans-and-lights.md#fans) |
 | `temperature-sensor "name" sensor="..."` | A thermistor without a heater, for a chamber or an electronics bay. | [Temperature sensors](13f-temperature-sensors.md) |
+| `rtd "name" bus="..."` | A MAX31865 converter, which a heater or temperature sensor names as its sensor. | [Temperature sensors](13f-temperature-sensors.md#a-pt100-or-pt1000-on-a-max31865) |
 | `led "name" output="..."` | A single-colour light on a PWM output. | [Lights](03g-heaters-fans-and-lights.md#lights) |
 | `neopixel "name" output="..."` | A chain of addressable LEDs. | [Lights](03g-heaters-fans-and-lights.md#lights) |
 
@@ -183,6 +184,7 @@ whole file, and the format is described in full in
 | `input "name"` | A digital input, with the pull resistor fitted on the board. | `endstop "main:X-STOP"` |
 | `header "name"` | A connector of plain pins, numbered. | any pin reference, as `main:EXP1.4` |
 | `neopixel "name"` | The data output for addressable LEDs. | `neopixel ... output="main:Neopixel1"` |
+| `rtd "name"` | A MAX31865 converter soldered to the board. | `rtd ... from="tool:PT100"` |
 | `eddy-probe "name"` | An eddy-current sensor soldered to the board. | `eddy-probe ... from="eddy:LDC"` |
 | `accelerometer "name"` | An accelerometer soldered to the board. | `accelerometer ... from="tool:ADXL345"` |
 | `jumper "name"` | A jumper, and the two things it connects. | `jumper "X-DIAG" off` inside the `device` |
@@ -197,5 +199,5 @@ refer to them.
 |---|---|
 | `output "name"` | A plain digital output, such as a power-supply control pin. |
 | `led "name"` | The board's status LED. |
-| `eeprom "name"`, `sd-card "name"`, `rtd "name"` | Other devices soldered to the board. |
+| `eeprom "name"`, `sd-card "name"` | Other devices soldered to the board. |
 | `shared "name"` | Two things that share one pin without a jumper between them. |

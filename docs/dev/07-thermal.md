@@ -43,15 +43,22 @@ sequenceDiagram
    (`fw/kiseki-fw-stm32/src/adc.rs`, shared with the RP2040 image)
    converts every board thermistor once a millisecond and publishes the
    latest value of each channel with a sequence number. The conversion
-   never runs in the motion interrupt.
+   never runs in the motion interrupt. RTD converters have a task beside it
+   (`rtd.rs`, shared the same way, around the driver in
+   `fw/kiseki-fw-support/src/max31865.rs`), about 13 readings a second each.
+   Their channels follow the thermistors'
+   (`kiseki_board::rtd::Channels`).
 2. **Check and report.** The thermal chore is part of the housekeeping
    core H (`crates/kiseki-fw-core/src/house.rs`, `ThermalCore` in
    `thermal.rs`), which runs in the motion interrupt's rotation of
    housekeeping chores. It reads the latest value of each channel 64
    times a second and sums 16 of them. Four times a second it checks
    every configured heater against its limits and, while a host is
-   listening, publishes a `ThermalReport`. A value the chore has already
-   taken counts as missing, so a stalled ADC task shows up as a stale
+   listening, publishes a `ThermalReport`. For a converter's channel
+   (`Thermal::adc_paced`) it reports the mean of the readings that came in
+   the period, which the driver already puts on the scale of the sum, or a
+   fault value (0 or full scale) if there was one. A value the chore has
+   already taken counts as missing, so a stalled ADC task shows up as a stale
    sensor.
 3. **Control.** The host (`kiseki_machine::heater`, driven by
    `kiseki_machine::peripherals`) converts each sum to degrees and runs

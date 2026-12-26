@@ -62,7 +62,12 @@ practice:
 * Moving a board to a different config, or changing anything in the
   config that shapes the image, means building and flashing again.
 * `ks-printer serve --allow-firmware-mismatch` brings the printer up
-  anyway, with a warning for each device. Use it for tests only.
+  anyway, with a warning for each device. Use it for tests only. When the
+  config or the image has an
+  [RTD converter](13f-temperature-sensors.md#a-pt100-or-pt1000-on-a-max31865),
+  the two can disagree on which sensor belongs to a heater, and the warning
+  says so. A heater can then follow another sensor and get too hot: build
+  and flash the image for the config before you heat.
 
 After the link, `ks-fw` also writes an *image id* into the image and
 prints it, as `image id: 5d03b7f1`. The image id is a hash of everything

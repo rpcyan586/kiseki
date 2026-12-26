@@ -197,7 +197,7 @@ lists them.
 | `--unknown POLICY` | What to do with unknown G-code: `harmless` (the default: skip the harmless ones, refuse the rest), `error`, `warn` (skip all; unsafe on a real printer) or `ignore=M201,...`. A tool change `T<n>` is not skipped unless `ignore=` names it. See [Supported G-code](14b-supported-gcode.md). |
 | `--stop-at-corners` | Stop at every junction: lookahead off. |
 | `--merge-tolerance U` | The segment merge tolerance of every motor, in microsteps, 0 to 1. Default: each device's `merge-tolerance` in the config. |
-| `--allow-firmware-mismatch` | Bring a device up although its firmware was not built for this config (other options, board, link or chip), with a warning for each. For development. |
+| `--allow-firmware-mismatch` | Bring a device up although its firmware was not built for this config (other options, board, link or chip), with a warning for each. With an RTD converter in the config or the image, a heater may then follow another sensor. For development. |
 | `--force-can-reset` | Reset the CAN node ids although another host seems active, and do not wait for the boards' previous host to time out. Needed after a restart when a CAN device has `host-loss-timeout "off"`. Not with `--sim`. |
 | `--board-dir DIR`, `--include-dir DIR` | Further search directories. Repeatable. |
 | `--no-rt` | Do not ask for real-time thread priority. |

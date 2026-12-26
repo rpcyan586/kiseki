@@ -1,17 +1,18 @@
 # 13f. Temperature sensors
 
 Kiseki reads thermistors and PT1000 sensors on the analogue inputs of the
-printer's boards. A sensor either belongs to a heater, which cannot run
+printer's boards, and PT100 and PT1000 sensors through a MAX31865 converter
+chip. A sensor either belongs to a heater, which cannot run
 without one, or stands alone and only measures: a chamber, an electronics
 bay, a motor.
 
 ## What you need
 
 A thermistor or a PT1000 on an input that the board file lists as a
-`thermistor`. A board reports at most its first four. Sensors with a
-converter chip of their own, such as a thermocouple or an RTD on a
-MAX31865, are not supported, and neither is the temperature of a board's
-own chip.
+`thermistor`, of which a board reports at most its first four; or a PT100 or
+PT1000 on a MAX31865 ([below](#a-pt100-or-pt1000-on-a-max31865)).
+Thermocouples are not supported, and neither is the temperature of a
+board's own chip.
 
 ## A heater's sensor
 
@@ -56,7 +57,8 @@ bound the readings that are believed, −20 and 150 °C by default.
 | `"epcos-b57560g104f"` | EPCOS (TDK) B57560G104F, 100 kΩ. |
 | `"semitec-104nt-4-r025h42g"` | Semitec 104NT-4-R025H42G. |
 | `"semitec-104nt-4-r025h43g"` | Semitec 104NT-4-R025H43G. |
-| `"pt1000"` | A PT1000 wired straight to the input. |
+| `"pt1000"` | A PT1000, straight on the input or on a MAX31865. |
+| `"pt100"` | A PT100 on a MAX31865. |
 | `"beta" r25=100000 beta=3950` | A thermistor of which you know the resistance at 25 °C and the beta. |
 | `"steinhart-hart" a= b= c=` | A thermistor of which you know the three coefficients. |
 | `"points" { ... }` | Any sensor of which you know three temperatures and resistances. |
@@ -80,6 +82,47 @@ extrapolated, and the check warns about a `max-temp` up there.
 For a PT1000, some boards have a jumper that changes the input's pull-up
 resistor. State its position in the config with
 [`jumper`](03e-devices-and-links.md#jumpers), or the readings are wrong.
+
+## A PT100 or PT1000 on a MAX31865
+
+Some toolhead boards, the BTT EBB36 and the Mellow SHT36 V3 among them, have
+a MAX31865 for a platinum sensor. Declare the bus it is on and the
+converter, then name the converter as the sensor:
+
+```kdl
+spi-bus "rtd" from="tool:SPI1-BUS"
+rtd "nozzle" from="tool:PT100" bus="rtd" { wires 2; }
+heater "hotend" output="tool:HE0" sensor="nozzle" {
+    sensor-type "pt100"
+    min-temp 0
+    max-temp 300
+    max-target 285
+    control "bang-bang" { hysteresis 2; }
+}
+```
+
+`wires` is how the sensor is connected: 2, 3 or 4. The switches or jumpers
+beside the chip must be set for the same number. If your mains is 60 Hz, add
+`mains-hz 60`.
+
+A module works on any board with four free pins. Name its chip select pin
+and the reference resistor printed on it, `430` for most PT100 modules and
+`4300` for PT1000 ones:
+
+```kdl
+spi-bus "rtd" sck="main:SPI.8" miso="main:SPI.7" mosi="main:SPI.2"
+rtd "chamber-rtd" kind="max31865" cs="main:SPI.3" bus="rtd" { wires 3; reference-ohm 430; }
+temperature-sensor "chamber" sensor="chamber-rtd" { sensor-type "pt100"; }
+```
+
+* The converter needs a new firmware image. So does using another
+  thermistor of the same board later, or no longer using one.
+* A converter feeds one heater or one temperature sensor, as a thermistor
+  input does.
+* A board with a converter reports four temperatures, counting only the
+  thermistors the config uses.
+* The pins must not be shared with the driver of a motor in use. The driver
+  sockets of a mainboard often share one SPI bus: use other pins.
 
 ## Commands
 

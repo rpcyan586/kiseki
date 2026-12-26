@@ -23,7 +23,7 @@ Kiseki.
 | Z motors | one or several; levelling with two or more, or a gantry on four | |
 | Z probe | LDC1612 eddy probe, HX711 load cell, a switch | BLTouch and other probes that deploy |
 | stepper drivers | TMC2209 and TMC5160; any other as a plain driver, whose current you set on the module itself | settings of other TMC drivers |
-| temperature sensors | thermistors and PT1000 on an analogue input | thermocouples, MAX31865 |
+| temperature sensors | thermistors and PT1000 on an analogue input, PT100 and PT1000 on a MAX31865 | thermocouples |
 | filament | | runout and motion sensors, `M600` |
 | heater control | on/off, PID, or a model of the heater | |
 
