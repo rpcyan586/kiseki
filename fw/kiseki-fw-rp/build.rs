@@ -813,7 +813,7 @@ fn motor_tables(
         }
         m
     };
-    // Bench images only: a limit set by hand (1..=25) to find the real one
+    // Bench images only: a limit set by hand to find the real one
     // on the bench (`ks-device tick-bench --profile s`), as on the STM32
     // images. The overrun monitor and guard stay in force.
     let (max_steps, why) = match opts.get(OptionKey::StepsPerTickLimit) {
@@ -835,12 +835,18 @@ fn motor_tables(
                     board.id
                 ));
             }
+            // The top is the step output's own.
+            let cap = if precise_pio {
+                kiseki_fw_support::step::PIO_STEP_CAP
+            } else {
+                kiseki_fw_support::step::BURST_STEP_CAP
+            };
             let n: u32 = v
                 .trim()
                 .parse()
                 .ok()
-                .filter(|n| (1..=kiseki_fw_support::step::MAX_STEPS_PER_TICK).contains(n))
-                .unwrap_or_else(|| fail(format!("--set steps-per-tick-limit={v}: 1..=25")));
+                .filter(|n| (1..=cap).contains(n))
+                .unwrap_or_else(|| fail(format!("--set steps-per-tick-limit={v}: 1..={cap}")));
             println!(
                 "cargo::warning=--set steps-per-tick-limit={n}: bench image advertises {n} steps/tick instead of the build's {max_steps}"
             );

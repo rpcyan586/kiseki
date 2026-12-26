@@ -435,7 +435,7 @@ fn limit_tables_pinned() {
         0b1111,
         &[0b0011, 0b1100, 0, 0],
     );
-    assert_eq!(&g0[..4], &[12, 23, 23, 25]);
+    assert_eq!(&g0[..4], &[12, 23, 23, 31]);
     // H7 burst: the slot loop decides, whatever the grouping.
     let h7 = burst_grouping_limits(
         BurstModel::Slot(H7_SLOT_COST.limit(3)),

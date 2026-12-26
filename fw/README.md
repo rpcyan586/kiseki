@@ -195,8 +195,8 @@ in the hwtest beans (`beans list -S hwtest`).
   **Limit per motor and tick** from the burst cost model fitted by
   hardware test #73 (`kiseki_fw_support::step::G0_BURST_COST`,
   `docs/motion.md` "Burst cost model"), for the driven motors and STEP
-  ports: SKR (four) **12 = 120 000 steps/s per motor**, EBB36 (one) 25
-  = 250 000 (PROPOSED, pending hardware test #186; cap 25); a larger
+  ports: SKR (four) **12 = 120 000 steps/s per motor**, EBB36 (one) 40
+  = 400 000 (an estimate: the sweep went to 25; 40 is burst's cap); a larger
   sample is emitted in full (position stays right) and then raises a `Late` / `StopMotion` fault on
   that motor (detail = step count).
 * Tick overrun: a motion interrupt body longer than its period (G0 burst
@@ -271,8 +271,8 @@ in the hwtest beans (`beans list -S hwtest`).
   write one BSRR per port that has a pulse; the build derives the step
   limit from the chip and the number of STEP ports
   (`board::MAX_STEPS_PER_TICK`, logged at boot and reported in identify):
-  G0B1 one port only, 25 per tick (a multi-port G0 board is refused;
-  25 is known too high for several motors together, hardware test #73);
+  G0B1 on one port 40, 34, 24 and 12 per tick for one to four motors
+  (above 25 an estimate);
   H723 20 / 19 / 17 / 16 for 1 / 2 / 3 / 4 ports (Octopus: 16 = 320 000
   steps/s per motor; upper-end estimates until hardware test 118).
   `unused-motors "MOTOR7,..."` makes named steppers inert slots:
@@ -2125,8 +2125,8 @@ the sensor. The firmware drives nothing else on those pins.
 **Steps-per-tick limit by hand** (bench images only, every step output,
 the RP2040's burst output too;
 named `burst-limit` before K-697, which is now refused with this name):
-`--set steps-per-tick-limit=N` (1..=25) advertises N steps per motor per tick
-instead of the build's own (25 on the G0), with a build
+`--set steps-per-tick-limit=N` (1 to the step output's cap: 40 on burst, 25 on
+the others) advertises N steps per motor per tick instead of the build's own, with a build
 warning; refused without `--features bench-stream`. The image's build hash includes N
 (`kiseki_board::build_options::steps_per_tick_limit_hash`), so a printer config's bring-up refuses it
 (board hash mismatch) and never plans to the hand-set limit. With N = 25,
@@ -3859,7 +3859,7 @@ cargo fw build --board btt-skr-pico-v1.0 --set motors-only=1            # the mo
 cargo fw build --test-config fw/test-configs/full/skr-pico-log-off.kdl  # the most complete image with logging off
 cargo fw build --test-config fw/test-configs/full/skr-pico-mirror.kdl   # motors-only, analyser mirrors on GPIO29 (marker), GPIO0 (X STEP), GPIO1 (X DIR)
 cargo fw build --test-config fw/test-configs/full/skr-pico-software-pwm.kdl  # fans on software PWM, no watchdog, marker on GPIO29
-cargo fw build --test-config fw/test-configs/skr-pico-bench.kdl         # bench-stream on motors-only, steps-per-tick-limit 25 (the tick-bench sweep image), with clippy
+cargo fw build --test-config fw/test-configs/skr-pico-bench.kdl         # bench-stream on motors-only, steps-per-tick-limit 40 (the tick-bench sweep image), with clippy
 cargo fw build --test-config fw/test-configs/skr-pico-precise-pio.kdl   # step-output "precise-pio", the most complete image of it (the LED chain, log on), with clippy
 cargo fw build --test-config fw/test-configs/skr-pico-precise-pio-bench.kdl  # its bench image (the halt's self-test, `ks-device halt-test`), with clippy
 cargo fw build --test-config fw/test-configs/full/skr-pico-precise-pio-bench-mirror.kdl  # its bench image with the PIO1 analyser mirrors
@@ -3891,7 +3891,7 @@ bytes of core 0's stack (16 384 the floor); the flash image ends at 0x1001_fd00
 of statics. Logging off: 118 000 bytes of code, 111 872 of stack. The
 budgets were not changed. `fw/check-rp-ram.sh` also checks
 the step pulse wait's instructions (`docs/rp2040.md` "Step pulse
-timing"). Step limit 25 per motor per tick (the cap of every build; the fitted
+timing"). Step limit 40 per motor per tick (burst's cap; the fitted
 cost model alone allows 46 to 64; `docs/rp2040.md` "Burst cost model").
 
 Probe bus: the clock and the internal pull-ups are set at run time from
@@ -4449,7 +4449,7 @@ without a document for those variants, and nothing measures it (below).
   (the device tick) and TIM3 (the time driver) against the values
   written (`TICK_CLOCK` on either).
 * **Motion tick** 10 kHz, burst step output on any number of STEP ports,
-  25 steps per motor per tick from an estimated slot cost
+  25 steps per motor per tick (the F4's own cap) on one to four ports, from an estimated slot cost
   (`kiseki_fw_support::step::F4_SLOT_COST`, not measured).
 * **IWDG** 500 ms (LSI 17..47 kHz: 340..941 ms), frozen in debug halt with
   TIM2. **Reset cause** from RCC_CSR, `pin` only alone (the F4 drives NRST

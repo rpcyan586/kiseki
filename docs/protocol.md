@@ -288,8 +288,8 @@ The stop-group relay uses topics so it is fire-and-forget; semantics,
 - `max_steps_per_tick`: the most microsteps one motor may emit in one
   motion tick; above it the device emits the steps and raises a `Late`
   `StopMotion` fault. STM32 firmware reports its build's limit
-  (`board::MAX_STEPS_PER_TICK`, capped at 25 by
-  `kiseki_fw_support::step::MAX_STEPS_PER_TICK`; derivation in
+  (`board::MAX_STEPS_PER_TICK`, at most the step output's cap, 40 for
+  burst: `kiseki_fw_support::step::BURST_STEP_CAP`; derivation in
   [motion.md](motion.md) "Step-rate limit"), the simulator the firmware's
   limit for its board (`kiseki_sim::firmware_step_limit`, 25 for others).
   The planner stays 0.05 below it; bring-up refuses an axis whose

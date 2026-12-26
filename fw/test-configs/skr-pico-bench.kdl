@@ -5,7 +5,7 @@
 // SKR Pico bench sweep image: `bench-stream` on the `motors-only` image
 // (driver enables held inactive, no driver register traffic, STEP and DIR
 // written; the motion tick's statistics on `kiseki/system/timing`) with
-// `steps-per-tick-limit` 25 (the derived limit, kept explicit so the
+// `steps-per-tick-limit` 40 (the derived limit, kept explicit so the
 // sweep does not follow a later change of the model), so `ks-device
 // tick-bench --profile s` sweeps up to it. Runs on the bare board over
 // USB. Hardware test 431 part B.
@@ -13,5 +13,5 @@ test-build board="btt-skr-pico-v1.0" {
     clippy
     features "bench-stream"
     set "motors-only" 1
-    set "steps-per-tick-limit" 25
+    set "steps-per-tick-limit" 40
 }

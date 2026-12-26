@@ -2409,7 +2409,7 @@ const _: () = {
     assert!(t[0] as u32 == board::MAX_STEPS_PER_TICK);
     let mut j = 0;
     while j < t.len() {
-        assert!(t[j] >= 1 && t[j] as u32 <= step::MAX_STEPS_PER_TICK);
+        assert!(t[j] >= 1 && t[j] as u32 <= step::BURST_STEP_CAP);
         let mut g = 0;
         while g < kiseki_proto::MAX_MOTOR_GROUPS {
             if board::MOTOR_GROUPS[g] != 0 {

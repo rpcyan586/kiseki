@@ -228,7 +228,8 @@ cost models, `max_steps_per_tick`; host-tested), `fw/kiseki-fw-stm32/src/hal.rs`
   and F103 precise-ring 5 kHz, H7 and F4 precise-ring 10 kHz. The
   simulator takes the board's firmware tick
   (`kiseki_sim::firmware_burst_motion_tick_ticks`).
-- **Limit**: `MAX_STEPS_PER_TICK` = 25 caps every build. A build's own
+- **Limit**: each step output has a cap (`step::BURST_STEP_CAP` = 40,
+  `step::PIO_STEP_CAP` = 25). A build's own
   limit is `step::max_steps_per_tick(chip, STEP ports, driven motors)`,
   generated as `board::MAX_STEPS_PER_TICK` and reported as
   `Capabilities::max_steps_per_tick`; a build that would advertise 0 is
@@ -326,8 +327,9 @@ entry up to one period late is worked off in at most two catch-up ticks,
 below the `Late` rule's three overrunning ticks. The **advertised** limit
 (`BurstCost::advertised`) keeps the modelled typical tick at or below 3/4
 of the period (600) and both catch-up ticks within 1200: SKR (four motors)
-12 steps per tick (the reversal tick decides), EBB36 (one motor) 25. The
-F103 toolheads (one motor, one port) 25. The model predicts running
+12 steps per tick (the reversal tick decides), EBB36 (one motor) 40, the
+cap. The F103 toolheads (one motor, one port) 29. Limits above 25 are
+estimates: the bench sweep went to 25 steps per tick. The model predicts running
 means; single ticks carrying the thermal chore run about 190 device
 ticks longer, which the guard's window and three-in-a-row rules
 tolerate.
@@ -412,8 +414,8 @@ several-port loop is inlined into `emit_pending` in RAM; there is no
 which bounds `emit_pending` on these images and fails it if it calls
 anything).
 
-F103 limits, one to six motors: one port 25, 22, 16, 8, 3, 2 (the
-toolheads' one motor 25, the SV08 port D image's three 16); two ports 23,
+F103 limits, one to six motors: one port 29, 22, 16, 8, 3, 2 (the
+toolheads' one motor 29, the SV08 port D image's three 16); two ports 23,
 18, 13, 6, 3, 2; four ports 17, 13, 9, 5, 3, 2. The SV08 main board's
 six motors get 2 steps per tick (20 000 steps/s per motor, 250 mm/s at
 80 steps/mm). The reversal catch-up tick decides at 1 196 of its 1 200
@@ -424,8 +426,10 @@ estimate that hardware test 489 checks. The H7 limit comes from
 `step::H7_SLOT_COST`
 (estimates, upper end: a TIM2 read 40 cycles, 30 per port and edge, settle
 45; budget 35 us of the 50 us tick): 1 port 20, 2 19, 3 17, 4 (Octopus)
-16 steps per tick, 8 ports 12. Until the loop is measured these limits
-only go down. The H7 catch-up tick is not modelled.
+16 steps per tick, 8 ports 12; the F4's (`step::F4_SLOT_COST`) is an
+estimate too, with a cap of 25, its limit on one to four ports. Until the
+loop is measured these limits only go down. The catch-up tick of the H7 and
+the reversal catch-up tick of the F4 are not modelled.
 
 ### Motor groups on burst
 
@@ -435,7 +439,7 @@ groups") runs a joined group as one schedule. Code:
 `fw/kiseki-fw-stm32/src/hal.rs` under `cfg(burst_groups)`, and on the
 RP2040 `fw/kiseki-fw-rp/src/stepper.rs` under `cfg(motor_groups)` (the
 same fan-out before its SIO bank's `emit_sio`, the same switch rule; the
-table from `RP2040_BURST_COST`, 25 for every grouping of the SKR Pico's
+table from `RP2040_BURST_COST`, 40 for every grouping of the SKR Pico's
 four motors).
 
 - **Fan-out at the flush.** fw-core evaluates a joined group's stream
@@ -473,7 +477,7 @@ four motors).
   every entry is the same. ESTIMATES (the cost terms they use are
   estimates on the F103): SV08 main board (F103, four ports, six motors,
   Z1 to Z4 a group) 2 split, 8 joined; a G0 with four motors in two
-  pairs: 12 split, 23 with one pair joined, 25 with both; the Manta
+  pairs: 12 split, 23 with one pair joined, 31 with both; the Manta
   (H723, three ports) 17 for every grouping.
 
 ### Tick overrun

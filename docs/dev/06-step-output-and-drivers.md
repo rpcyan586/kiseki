@@ -155,13 +155,17 @@ evaluator's count. The motor then raises the fault `Late`.
 | output | board | motion tick | steps per tick | steps per second per motor |
 |---|---|---|---|---|
 | `burst` | SKR Mini E3 V3.0 (four motors, one STEP port) | 10 kHz | 12 | 120 000 |
-| `burst` | EBB36 (one motor) | 10 kHz | 25 | 250 000 |
+| `burst` | EBB36 (one motor) | 10 kHz | 40 (estimate) | 400 000 |
 | `burst` | Sovol SV08 main board (STM32F103VE, six motors, four STEP ports) | 10 kHz | 2 (estimate) | 20 000 |
 | `burst` | Sovol Zero main board (three STEP ports) | 20 kHz | 17 | 340 000 |
 | `burst` | Octopus V1.1 H723 (four STEP ports) | 20 kHz | 16 | 320 000 |
-| `burst` | SKR Pico V1.0 (RP2040, four motors) | 10 kHz | 25 | 250 000 |
+| `burst` | SKR Pico V1.0 (RP2040, four motors) | 10 kHz | 40 (estimate) | 400 000 |
+| `burst` | F103 toolheads (one motor) | 10 kHz | 29 (estimate) | 290 000 |
+| `burst` | Sovol SV06 ACE main board (GD32F425, two STEP ports) | 10 kHz | 25 (estimate) | 250 000 |
+| `burst` | Octopus V1.1 F446 (four STEP ports) | 10 kHz | 25 (estimate) | 250 000 |
+| `precise-pio` | SKR Pico V1.0 | 10 kHz | 25 | 250 000 |
 | `precise-ring` | SKR Mini E3 V3.0 | 5 kHz | 5 | 25 000 |
-| `precise-ring` | EBB36 | 5 kHz | 26 | 130 000 |
+| `precise-ring` | EBB36 | 5 kHz | 26 (estimate) | 130 000 |
 | `precise-ring` | Sovol Zero main board | 10 kHz | 14 | 140 000 |
 | `precise-ring` | Octopus H723, eight motors | 10 kHz | 1 | 10 000 |
 | `precise-ring` | Octopus F446, eight motors (estimate) | 10 kHz | 1 | 10 000 |
@@ -169,6 +173,15 @@ evaluator's count. The motor then raises the fault `Late`.
 | `precise-ring` | Sovol SV08 main board (STM32F103VE, six motors, four STEP ports; estimate) | 5 kHz | 2 | 10 000 |
 | `precise-dma` | Sovol Zero main board | 20 kHz | 21 | 420 000 |
 | `precise-dma` | a board with every motor's DIR on its STEP's port | 20 kHz | 24 | 480 000 |
+
+A `burst` limit above 25 is an estimate: the bench sweeps behind the models
+went to 25 steps per tick, and the models extend their lines above it.
+
+No limit passes the cap of its step output, one constant each in
+`kiseki_fw_support::step`: `BURST_STEP_CAP` (40) and `PIO_STEP_CAP` (25),
+the limit itself where the model has room above it. The `precise-dma` and
+`precise-ring` limits come from their own rules; `DMA_STEP_CAP` and
+`RING_STEP_CAP` (25) only bound a bench image's `steps-per-tick-limit`.
 
 The models and their limits:
 
@@ -190,8 +203,13 @@ The models and their limits:
 * **`burst` on the RP2040** (`step::RP2040_BURST_COST`) is fitted
   to a bench sweep on the SKR Pico, except `plan`, `run` and `dir`, which
   stay estimates ("Burst cost model" in `docs/rp2040.md`). Its limit is
-  25 for one to four motors, the cap of every build
-  (`step::MAX_STEPS_PER_TICK`; `step::rp2040_max_steps_per_tick`, the simulator's limit too).
+  40 for one to four motors, burst's cap
+  (`step::rp2040_max_steps_per_tick`, the simulator's limit too); the
+  sweep went to 25 steps per tick, and the model extends its line above.
+* **`burst` on the F4** (`step::F4_SLOT_COST`) is an estimate like the
+  H7's. It covers the slot loop only and not a reversal catch-up tick, so
+  its limit has a cap of its own: 25 steps per tick, with one to four STEP
+  ports.
 * **`precise-ring`** (`step_event_ring::g0_ring`, `h7_ring`, `f4_ring`
   and `f1_ring`: one `RingFamily` per chip family) adds the merge in the
   motion tick and the player's events. Its costs are mostly estimates; on

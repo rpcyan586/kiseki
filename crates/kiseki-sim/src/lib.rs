@@ -51,18 +51,23 @@ pub const SIM_QUEUE_SHALLOW: usize = 64;
 /// Pin schedule depth.
 pub const SIM_PIN_SLOTS: usize = 8;
 /// Most microsteps per motor per motion tick the simulated step generator
-/// takes (as the STM32 firmware's `MAX_STEPS_PER_TICK`); more raises a
-/// `Late` `StopMotion` fault after the sample, like the firmware.
+/// takes, for a device with no firmware limit of its own (a board only the
+/// simulator has); more raises a `Late` `StopMotion` fault after the
+/// sample, like the firmware.
 pub const SIM_MAX_STEPS_PER_TICK: u8 = 25;
+/// The cap of an RP2040 `precise-pio` image
+/// (`kiseki_fw_support::step::PIO_STEP_CAP`), which the simulator runs
+/// burst-shaped.
+pub const PIO_STEP_CAP: u8 = kiseki_fw_support::step::PIO_STEP_CAP as u8;
 
 /// The step limit the STM32 firmware advertises for `device` with the
 /// motors in `unavailable` (bit i = motor i) not driven, for step output
 /// `output`. Burst: `kiseki_fw_support::step::max_steps_per_tick`, as the
 /// firmware's build script computes it from the STEP ports and the count
 /// of the driven motors: G0 from the measured burst cost model at 10 kHz
-/// (SKR with four motors 12, one motor 25; hardware test #73) for a board
+/// (SKR with four motors 12, one motor 40; hardware test #73) for a board
 /// with one STEP port (a G0 board with several, only the simulator's own
-/// mainboard: `None`), H7 from the slot estimate. Precise-dma: STM32H7 only,
+/// mainboard: `None`), H7 and F4 from the slot estimate. Precise-dma: STM32H7 only,
 /// `kiseki_fw_support::step_ring::h7_dma` for the driven motors and
 /// whether one has DIR on another port than STEP (21 on the real Sovol
 /// Zero, whose X is cross-port, and on its simulator board, whose Z is;
@@ -72,10 +77,11 @@ pub const SIM_MAX_STEPS_PER_TICK: u8 = 25;
 /// and the driven motors' STEP ports (SKR with four: 5; the Sovol Zero:
 /// 14). RP2040: burst only,
 /// `kiseki_fw_support::step::rp2040_max_steps_per_tick` for the driven
-/// motors (25 for one to four), 0 with no motor. A `precise-pio` printer
+/// motors (40 for one to four), 0 with no motor. A `precise-pio` printer
 /// runs burst-shaped here (the simulator does not model its timing yet);
-/// its firmware limit (`step::rp2040_pio_max_steps_per_tick`) equals
-/// burst's for one to four motors, which a test pins. The simulator
+/// its firmware limit (`step::rp2040_pio_max_steps_per_tick`) is burst's
+/// lowered to `step::PIO_STEP_CAP`, which a test pins and the simulated
+/// printer applies. The simulator
 /// follows the firmware's value; its burst device counts each sample's
 /// steps and runs none of the firmware's slot loops (`step::emit`, the
 /// F103's one-load waits and every-port stores), which fw-support's host
@@ -364,8 +370,9 @@ pub fn firmware_grouping_limits(
 /// The burst cost model of the STM32 firmware for `device` with the motors
 /// of `unavailable` not driven, and the driven motors 0..8 (mask), as its
 /// build computes them: the G0 (one STEP port) and the F103 from their
-/// whole-tick models at the STEP ports of the driven motors, the H7 from
-/// its slot estimate; the RP2040 from its burst model. `None`: an F4, a chip the firmware does not build, or a G0 board with STEP on
+/// whole-tick models at the STEP ports of the driven motors, the H7
+/// and F4 from their slot estimates; the RP2040 from its burst model.
+/// `None`: a chip the firmware does not build, or a G0 board with STEP on
 /// several ports (only the simulator's own mainboard; the simulated
 /// printers on it keep the simulator's limit).
 fn burst_model(
@@ -377,9 +384,9 @@ fn burst_model(
     let family = build_target(&device.mcu.chip)?.family;
     if family == ChipFamily::Rp2040 {
         // The RP2040's burst: one cost model for any pins (its SIO bank).
-        // A precise-pio image's table is the same for the boards the
-        // firmware builds (a test pins it): the simulator runs it
-        // burst-shaped.
+        // A precise-pio image's table is this one lowered to its cap for
+        // the boards the firmware builds (a test pins it): the simulator
+        // runs it burst-shaped.
         let driven = (0..device.board.steppers().count().min(8))
             .filter(|&i| unavailable & (1 << i) == 0)
             .fold(0u8, |a, i| a | (1 << i));
@@ -409,6 +416,7 @@ fn burst_model(
     }
     let model = match family {
         ChipFamily::H7 => BurstModel::Slot(kiseki_fw_support::step::H7_SLOT_COST.limit(n.max(1))),
+        ChipFamily::F4 => BurstModel::Slot(kiseki_fw_support::step::F4_SLOT_COST.limit(n.max(1))),
         ChipFamily::G0 if n <= 1 => {
             BurstModel::Cost(kiseki_fw_support::step::G0_BURST_COST.at_ports(n))
         }
@@ -4224,7 +4232,7 @@ mod tests {
 
     /// The simulated device takes the firmware's burst step limit of its
     /// board: SKR 12 with its four motors (24 with three), EBB36 and the
-    /// Zero tool stand-in 25 (one motor), Octopus H723 16 (four STEP ports,
+    /// Zero tool stand-in 40 (one motor), Octopus H723 16 (four STEP ports,
     /// estimate), the Zero main stand-in H723 20 (one port, estimate); the
     /// simulator-only seven-motor G0 board has its STEP pins on three
     /// ports (the firmware's limit for all seven is 0, a build it
@@ -4279,25 +4287,27 @@ mod tests {
             firmware_step_limit(&d, unused, SimStepOutput::PreciseDma(SimDmaSpec::H7))
         };
         assert_eq!(dma("configs/boards/sovol-zero-main.board.kdl", 0), Some(21));
-        // RP2040: burst only, the fitted model's 25 for the SKR Pico
+        // RP2040: burst only, the cap, 40, for the SKR Pico
         // whatever the driven motors; the Eddy USB (no motor) 0; a
         // precise output asked for runs as burst.
         let pico = "configs/boards/btt-skr-pico-v1.0.board.kdl";
-        assert_eq!(lim(pico, 0), Some(25));
-        assert_eq!(lim(pico, 0b1110), Some(25));
+        assert_eq!(lim(pico, 0), Some(40));
+        assert_eq!(lim(pico, 0b1110), Some(40));
         // A precise-pio printer runs burst-shaped here: its firmware
-        // limit must be burst's, or the simulator would advertise another
-        // limit than the device.
+        // limit must be burst's lowered to its cap, or the simulator would
+        // advertise another limit than the device.
         for m in 1..=4 {
             assert_eq!(
                 kiseki_fw_support::step::rp2040_pio_max_steps_per_tick(m),
-                kiseki_fw_support::step::rp2040_max_steps_per_tick(m),
+                kiseki_fw_support::step::rp2040_max_steps_per_tick(m)
+                    .min(kiseki_fw_support::step::PIO_STEP_CAP),
             );
         }
         assert_eq!(dma(pico, 0), None);
         // A motor group on the SKR Pico: burst's table (the simulator's,
-        // for both RP2040 outputs) equals the precise-pio image's
-        // (`pio_group::pio_grouping_limits`) for every grouping.
+        // for both RP2040 outputs), lowered to its cap, equals the
+        // precise-pio image's (`pio_group::pio_grouping_limits`) for every
+        // grouping.
         {
             let p = format!("{}/../../{pico}", env!("CARGO_MANIFEST_DIR"));
             let b = kiseki_board::Board::load(&p).unwrap();
@@ -4311,11 +4321,11 @@ mod tests {
                 let t = firmware_grouping_limits(&d, unused, SimStepOutput::Burst, groups).unwrap();
                 let driven = 0b1111 & !unused;
                 assert_eq!(
-                    t,
+                    t.map(|n| n.min(PIO_STEP_CAP)),
                     kiseki_fw_support::pio_group::pio_grouping_limits(driven, &groups),
                     "{groups:?}"
                 );
-                assert_eq!(t[0], 25);
+                assert_eq!(t[0], 40);
             }
         }
         assert_eq!(lim("configs/boards/btt-eddy-usb.board.kdl", 0), Some(0));
@@ -4412,10 +4422,10 @@ mod tests {
             lim("configs/boards/btt-skr-mini-e3-v3.0.board.kdl", 0b1000),
             Some(24)
         );
-        assert_eq!(lim("configs/boards/btt-ebb36-v1.2.board.kdl", 0), Some(25));
+        assert_eq!(lim("configs/boards/btt-ebb36-v1.2.board.kdl", 0), Some(40));
         assert_eq!(
             lim("configs/sim/sovol-zero-sim-tool.board.kdl", 0),
-            Some(25)
+            Some(40)
         );
         assert_eq!(
             lim("configs/boards/btt-octopus-v1.1-h723.board.kdl", 0),

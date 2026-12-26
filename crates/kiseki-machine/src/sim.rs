@@ -1051,8 +1051,8 @@ impl SimPrinter {
             // STM32H7 only, precise-ring on an STM32G0, STM32H7 or STM32F4
             // (with that family's model), burst on the others.
             let output = kiseki_sim::firmware_step_output(&resolved, opts.step_output);
-            // The firmware's own limit for this board (burst: G0 25, H7 slot
-            // estimate; precise-dma: `step_ring::h7_dma`; precise-ring:
+            // The firmware's own limit for this board (burst: the chip's cost
+            // model; precise-dma: `step_ring::h7_dma`; precise-ring:
             // the family's `step_event_ring::RingFamily`), unless the
             // options set one: a limit set from the bench later reaches the
             // simulator through `kiseki_sim::firmware_step_limit`.
@@ -1060,6 +1060,16 @@ impl SimPrinter {
             // An RP2040 device advertises its firmware's limit: 0 for a
             // probe-only device (it drives no motor), the burst
             // model's limit for one with motors.
+            // A precise-pio image runs burst-shaped here, with its own cap.
+            let pio = d
+                .firmware
+                .step_output
+                .as_ref()
+                .is_some_and(|s| s.value == "precise-pio");
+            let pio_cap = |n: u8| match pio {
+                true => n.min(kiseki_sim::PIO_STEP_CAP),
+                false => n,
+            };
             let max_steps_per_tick = opts.max_steps_per_tick.unwrap_or_else(|| {
                 if rp.is_some() {
                     return kiseki_sim::firmware_step_limit(
@@ -1067,7 +1077,7 @@ impl SimPrinter {
                         res.unavailable_motors,
                         output,
                     )
-                    .unwrap_or(0);
+                    .map_or(0, pio_cap);
                 }
                 kiseki_sim::firmware_step_limit(&resolved, res.unavailable_motors, output)
                     .filter(|n| *n > 0)
@@ -1260,7 +1270,8 @@ impl SimPrinter {
                     unavailable,
                     output,
                     sc.motor_groups,
-                );
+                )
+                .map(|t| t.map(pio_cap));
             }
             kiseki_sim::check_step_output(&sc).map_err(|e| format!("device `{}`: {e}", d.name))?;
             reported_ids.push(sc.reported_device_id().to_string());

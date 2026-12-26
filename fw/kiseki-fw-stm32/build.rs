@@ -1364,7 +1364,7 @@ fn main() {
             "/// The step limit of every grouping of this burst motor group image (entry j: the groups of mask j joined; `kiseki_fw_support::burst_group::burst_grouping_limits`, ESTIMATES).\npub const BURST_GROUP_LIMITS: [u8; 16] = {t:?};"
         );
     }
-    // Bench images only: a steps-per-tick limit set by hand (1..=25) for
+    // Bench images only: a steps-per-tick limit set by hand for
     // any step output, to find the real limit on hardware (`tick-bench
     // --profile s`, hardware test #73; K-697: where the overrun guard
     // trips above the fitted limit, which stays in force). Never in a
@@ -1383,11 +1383,20 @@ fn main() {
                     "`steps-per-tick-limit` with `motor-groups`: a motor group image's limit follows the grouping in force (its build-time table); build the bench image without groups",
                 );
             }
+            // The top is the step output's own.
+            use kiseki_fw_support::step;
+            let cap = if precise_ring {
+                step::RING_STEP_CAP
+            } else if precise_dma {
+                step::DMA_STEP_CAP
+            } else {
+                step::BURST_STEP_CAP
+            };
             let n: u32 = v
                 .parse()
                 .ok()
-                .filter(|n| (1..=kiseki_fw_support::step::MAX_STEPS_PER_TICK).contains(n))
-                .unwrap_or_else(|| fail(format!("--set steps-per-tick-limit={v}: 1..=25")));
+                .filter(|n| (1..=cap).contains(n))
+                .unwrap_or_else(|| fail(format!("--set steps-per-tick-limit={v}: 1..={cap}")));
             println!(
                 "cargo::warning=--set steps-per-tick-limit={n}: bench image advertises {n} steps/tick instead of the build's {max_steps}"
             );

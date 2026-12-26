@@ -41,24 +41,27 @@ pub const STEP_LOW_NS: u32 = 250;
 /// at the start of a burst, at least [`STEP_LOW_NS`] after the last edge.
 pub const DIR_SETUP_NS: u32 = 250;
 
-/// Most whole steps one motor may take in one motion tick on a board whose
-/// STEP pins share one GPIO port, and the cap of every build (and of a
-/// bench image's `steps-per-tick-limit`). PROPOSED 25: 250 000 steps/s per
-/// motor at the G0 burst build's 10 kHz (500 000 on the H723 at 20 kHz). All motors step in parallel, so the burst costs
-/// `max(count)` slots however many motors move. One slot is the two waits
-/// (3 + 3 device ticks at 8 MHz, at least 250 ns each) plus the pin writes,
-/// counter reads and loop: about 73 core cycles at 64 MHz by cycle count of
-/// the single-port loop (`pulse_run_one`, 1.1 us; not measured; 78 before
-/// ksk-kv0j; hardware test #73 fitted 8 device ticks = 1 us per slot), so
-/// the slot loop alone is about 25-29 us.
-///
-/// This cap is the slot loop only; the whole interrupt also pays `emit`
-/// setup and the evaluation of every motor. A G0 burst build advertises
-/// [`G0_BURST_COST`]'s [`BurstCost::advertised`] for its driven motors
-/// (hardware test #73 measured that four motors at 20 kHz cannot step on
-/// every tick at all). A build's own limit is [`max_steps_per_tick`]
-/// (`board::MAX_STEPS_PER_TICK`).
-pub const MAX_STEPS_PER_TICK: u32 = 25;
+/// Most whole steps one motor may take in one motion tick of a `burst`
+/// image, whatever its cost model allows, and the top of a bench image's
+/// `steps-per-tick-limit`: 400 000 steps/s per motor at 10 kHz, 800 000 at
+/// the H7's 20 kHz. All motors step in parallel, so a burst costs
+/// `max(count)` slots however many motors move. A build's own limit is
+/// [`max_steps_per_tick`] (`board::MAX_STEPS_PER_TICK`): the chip's cost
+/// model, which on most images decides below this cap.
+pub const BURST_STEP_CAP: u32 = 40;
+
+/// The cap of `precise-pio` ([`PioCost::advertised`]: its tick does not
+/// grow with the steps, so the cap is its limit) and the top of its bench
+/// images' `steps-per-tick-limit`.
+pub const PIO_STEP_CAP: u32 = 25;
+
+/// The top of a `precise-dma` bench image's `steps-per-tick-limit`. The
+/// build's own limit is `step_ring::h7_dma`'s.
+pub const DMA_STEP_CAP: u32 = 25;
+
+/// The top of a `precise-ring` bench image's `steps-per-tick-limit`. The
+/// build's own limit is its `step_event_ring::RingFamily`'s.
+pub const RING_STEP_CAP: u32 = 25;
 
 /// Cost model of one step slot on a chip, for [`max_steps_per_tick`].
 /// Every figure is an ESTIMATE (instruction counts from the release
@@ -83,6 +86,8 @@ pub struct SlotCost {
     /// the interrupt (evaluation of every motor, fw-core, thermal) and a
     /// margin.
     pub budget_ns: u32,
+    /// The most steps per tick, whatever fits the budget.
+    pub cap: u32,
 }
 
 /// STM32H723 at 400 MHz (ESTIMATES, upper end; docs/motion.md "Step
@@ -105,6 +110,7 @@ pub const H7_SLOT_COST: SlotCost = SlotCost {
     settle: 45,
     loop_overhead: 24,
     budget_ns: 35_000,
+    cap: BURST_STEP_CAP,
 };
 
 /// STM32F4 at 144 MHz (`chip/f4.rs`; the STM32F407, F446, F429 and the
@@ -117,8 +123,14 @@ pub const H7_SLOT_COST: SlotCost = SlotCost {
 /// without wait states). Budget 60 us of the 100 us tick: the evaluation
 /// of eight motors and the rest of the tick estimated at 30 us (the G0's
 /// measured 14 us fixed part and 4 us per motor at 64 MHz on an M0+, at
-/// least twice as fast here), 10 us margin. Every STEP port count up to
-/// four reaches [`MAX_STEPS_PER_TICK`].
+/// least twice as fast here), 10 us margin.
+///
+/// Its cap is 25, not [`BURST_STEP_CAP`]: the model has the slot loop only,
+/// not the whole tick. The slots of a catch-up tick (two samples per motor)
+/// fit 3/2 of the period at 25 steps, but a reversal catch-up tick, with
+/// its second burst and the work per motor in both, is not modelled, and by
+/// a rough estimate (K-1470) it already takes longer than that with eight
+/// motors on four ports. Limits 25 for 1..4 STEP ports.
 pub const F4_SLOT_COST: SlotCost = SlotCost {
     core_hz: 144_000_000,
     tick_hz: 8_000_000,
@@ -127,6 +139,7 @@ pub const F4_SLOT_COST: SlotCost = SlotCost {
     settle: 10,
     loop_overhead: 24,
     budget_ns: 60_000,
+    cap: 25,
 };
 
 /// `units` periods of a `hz` clock in ns, rounded up and saturating
@@ -174,11 +187,11 @@ impl SlotCost {
     }
 
     /// Slots that fit the budget after the DIR setup, capped at
-    /// [`MAX_STEPS_PER_TICK`].
+    /// [`SlotCost::cap`].
     pub const fn limit(&self, ports: u32) -> u32 {
         let slot = self.slot_ns(ports);
         if slot == 0 || ports == 0 {
-            return MAX_STEPS_PER_TICK;
+            return self.cap;
         }
         let n = match self
             .budget_ns
@@ -188,11 +201,7 @@ impl SlotCost {
             Some(n) => n,
             None => 0,
         };
-        if n > MAX_STEPS_PER_TICK {
-            MAX_STEPS_PER_TICK
-        } else {
-            n
-        }
+        if n > self.cap { self.cap } else { n }
     }
 }
 
@@ -331,14 +340,14 @@ pub const H7_BURST_PERIOD: u32 = 400;
 /// changed no DIR, so the model is that much pessimistic for it.
 ///
 /// At 800 device ticks it predicts (margin included): one motor 247 + 8 N
-/// (25 steps: 447), two 325 + 8 N (25: 525), three 403 + 8 N (24: 595),
+/// (40 steps: 567), two 325 + 8 N (34: 597), three 403 + 8 N (24: 595),
 /// four 481 + 8 N (14: 593; 25: 681 of the 700 budget). The reversal
 /// catch-up tick of four motors costs 1000 + 16 N from N = 4 (14: 1224,
 /// over 1200; 12: 1192); one motor 421 + 16 N. The advertised limit
 /// ([`BurstCost::advertised`]) keeps the modelled tick at or below 3/4 of
 /// the period (600) and both catch-up ticks within 1200: SKR (four motors)
 /// 12 steps per tick (the reversal tick decides; 14 before ksk-dphk),
-/// EBB36 (one) 25. PROPOSED; #186 measured the old single buffer (five
+/// EBB36 (one) 40, the cap (above 25 an ESTIMATE). PROPOSED; #186 measured the old single buffer (five
 /// bursts, longest tick 1738 at 14, motion ticks lost); hardware tests
 /// #188 and #189 check the two-burst tick.
 pub const G0_BURST_COST: BurstCost = BurstCost {
@@ -450,9 +459,10 @@ pub const RP2040_BURST_PERIOD: u32 = 800;
 ///
 /// Four motors: typical tick 278 + 7 N (453 at 25; measured highest
 /// running mean 368 = 46 us), catch-up 334 + 14 N, reversal catch-up
-/// 545 + 14 N. [`BurstCost::advertised`] reaches [`MAX_STEPS_PER_TICK`]
+/// 545 + 14 N. [`BurstCost::advertised`] reaches [`BURST_STEP_CAP`]
 /// for one to four motors (without that bound the model allows 64, 58, 52
-/// and 46). The catch-up ticks themselves were not measured.
+/// and 46). The sweep measured up to 25 steps per tick: above it the model
+/// extrapolates its line. The catch-up ticks themselves were not measured.
 pub const RP2040_BURST_COST: BurstCost = BurstCost {
     other: 91,
     motor: 14,
@@ -535,9 +545,8 @@ pub struct PioCost {
 /// Four motors: typical tick 416 (52 us) against the 3/4-period budget
 /// (600), segment-start tick 576 (72 us), catch-up tick with every motor's
 /// segment starting 1 008 (126 us) against the 3/2-period budget (1 200).
-/// [`PioCost::advertised`] is [`MAX_STEPS_PER_TICK`] for one to four
-/// motors: the steps cost nothing in the tick, so the cap of every build
-/// decides. The pulse rules alone (a step period of at least 2 us) would
+/// [`PioCost::advertised`] is [`PIO_STEP_CAP`] for one to four
+/// motors: the steps cost nothing in the tick, so that cap decides. The pulse rules alone (a step period of at least 2 us) would
 /// allow 50 steps per 100 us sample.
 pub const RP2040_PIO_COST: PioCost = PioCost {
     other: 176,
@@ -595,7 +604,7 @@ impl PioCost {
         self.period.saturating_add(self.period / 2)
     }
 
-    /// The advertised limit for `motors`: [`MAX_STEPS_PER_TICK`] when the
+    /// The advertised limit for `motors`: [`PIO_STEP_CAP`] when the
     /// typical tick fits 3/4 of the period and the segment-start and
     /// catch-up ticks fit 3/2 of it, else 0 (the step count does not enter
     /// the model).
@@ -607,7 +616,7 @@ impl PioCost {
             && self.segment_cost(motors) <= self.catch_up_budget()
             && self.catch_up_cost(motors) <= self.catch_up_budget()
         {
-            MAX_STEPS_PER_TICK
+            PIO_STEP_CAP
         } else {
             0
         }
@@ -638,7 +647,7 @@ impl PioCost {
             && seg <= self.catch_up_budget()
             && catch <= self.catch_up_budget()
         {
-            MAX_STEPS_PER_TICK
+            PIO_STEP_CAP
         } else {
             0
         }
@@ -827,18 +836,18 @@ impl BurstCost {
     }
 
     /// Most steps per motor per tick that [`BurstCost::fits`] with every
-    /// one of `motors` at the limit, capped at [`MAX_STEPS_PER_TICK`]. 0:
+    /// one of `motors` at the limit, capped at [`BURST_STEP_CAP`]. 0:
     /// not even one step fits.
     pub const fn limit(&self, motors: u32) -> u32 {
         let mut n = 0;
-        while n < MAX_STEPS_PER_TICK && self.fits(motors, n.saturating_add(1)) {
+        while n < BURST_STEP_CAP && self.fits(motors, n.saturating_add(1)) {
             n = n.saturating_add(1);
         }
         n
     }
 
     /// The advertised limit of a build driving `motors`: the most steps per
-    /// motor per tick (capped at [`MAX_STEPS_PER_TICK`]) whose typical tick
+    /// motor per tick (capped at [`BURST_STEP_CAP`]) whose typical tick
     /// costs at most [`BurstCost::advertised_budget`] (3/4 of the period:
     /// a margin of 1/8 of the period below the guard's window budget, on
     /// top of the margin on the ESTIMATED terms) and whose catch-up tick
@@ -855,7 +864,7 @@ impl BurstCost {
     /// [`BurstCost::advertised`].
     pub const fn grouped_advertised(&self, schedules: u32, driven: u32) -> u32 {
         let mut n = 0;
-        while n < MAX_STEPS_PER_TICK
+        while n < BURST_STEP_CAP
             && self.grouped_tick_cost(schedules, driven, n.saturating_add(1))
                 <= self.advertised_budget()
             && self.grouped_worst_catch_up_cost(schedules, driven, n.saturating_add(1))
@@ -1828,26 +1837,26 @@ mod tests {
                     .map(|m| max_steps_per_tick(chip, ports, m).unwrap())
                     .collect()
             };
-            assert_eq!(one_port(BurstChip::G0), [25, 25, 25, 24, 12, 4, 2, 1, 0]);
+            assert_eq!(one_port(BurstChip::G0), [40, 40, 34, 24, 12, 4, 2, 1, 0]);
             // The F103's one-port slot 12 (the count): the toolheads' one
-            // motor 25, the SV08 port D image's three 16.
-            assert_eq!(one_port(BurstChip::F1), [25, 25, 22, 16, 8, 3, 2, 1, 0]);
+            // motor 29, the SV08 port D image's three 16.
+            assert_eq!(one_port(BurstChip::F1), [29, 29, 22, 16, 8, 3, 2, 1, 0]);
         }
         let h7: Vec<u32> = (1..=8)
             .map(|p| max_steps_per_tick(BurstChip::H7, p, 8).unwrap())
             .collect();
         assert_eq!(h7, [20, 19, 17, 16, 15, 14, 13, 12]);
-        for p in 1..=4 {
-            assert_eq!(F4_SLOT_COST.limit(p), 25);
-        }
+        let f4 = |p| F4_SLOT_COST.limit(p);
+        assert_eq!([f4(1), f4(2), f4(3), f4(4)], [25; 4]);
         // Through the build's own path: zero ports maps to one, the port
         // bound refuses.
-        for p in 0..=4 {
-            assert_eq!(max_steps_per_tick(BurstChip::F4, p, 8), Some(25));
+        for p in 0..=4u32 {
+            assert_eq!(max_steps_per_tick(BurstChip::F4, p, 8), Some(f4(p.max(1))));
         }
         assert_eq!(max_steps_per_tick(BurstChip::F4, PORTS as u32 + 1, 8), None);
         for m in 1..=4 {
-            assert_eq!(rp2040_max_steps_per_tick(m), 25);
+            assert_eq!(rp2040_max_steps_per_tick(m), 40);
+            assert_eq!(rp2040_pio_max_steps_per_tick(m), 25);
         }
     }
 
@@ -1905,7 +1914,7 @@ mod tests {
         }
         let f1 = |p, m| max_steps_per_tick(BurstChip::F1, p, m).unwrap();
         let l = |p| (1..=8).map(|m| f1(p, m)).collect::<Vec<u32>>();
-        assert_eq!(l(1), [25, 22, 16, 8, 3, 2, 1, 0]);
+        assert_eq!(l(1), [29, 22, 16, 8, 3, 2, 1, 0]);
         assert_eq!(l(2), [23, 18, 13, 6, 3, 2, 0, 0]);
         assert_eq!(l(3), [20, 16, 11, 5, 3, 2, 0, 0]);
         assert_eq!(l(4), [17, 13, 9, 5, 3, 2, 0, 0]);
@@ -1929,14 +1938,14 @@ mod tests {
         // overhead (73 cycles at 64 MHz per slot) 25 slots are about 29 us.
         let t = StepTiming::for_tick(8_000_000);
         assert_eq!(slot_ticks(8_000_000), 6);
-        let ticks = slot_ticks(8_000_000) * MAX_STEPS_PER_TICK + t.dir_setup_ticks;
+        let ticks = slot_ticks(8_000_000) * 25 + t.dir_setup_ticks;
         assert_eq!(ticks.div_ceil(8), 20); // us, waits only
-        let cycles = 73 * MAX_STEPS_PER_TICK + 8 * t.dir_setup_ticks;
+        let cycles = 73 * 25 + 8 * t.dir_setup_ticks;
         assert_eq!(cycles.div_ceil(64), 29); // us at 64 MHz
         // G0 burst: 10 kHz (100 us); H723: 20 kHz.
         assert_eq!(8_000_000 / G0_BURST_PERIOD, 10_000);
-        assert_eq!(max_step_rate(10_000, MAX_STEPS_PER_TICK), 250_000);
-        assert_eq!(max_step_rate(20_000, MAX_STEPS_PER_TICK), 500_000);
+        assert_eq!(max_step_rate(10_000, BURST_STEP_CAP), 400_000);
+        assert_eq!(max_step_rate(20_000, BURST_STEP_CAP), 800_000);
     }
 
     /// The RP2040's fitted model: four motors' typical, catch-up and
@@ -1960,8 +1969,8 @@ mod tests {
         // Idle-ish tick of four motors: other + 4 motor = 147 (18.4 us).
         assert_eq!(c.other + 4 * c.motor, 147);
         for m in 1..=4 {
-            assert_eq!(c.advertised(m), MAX_STEPS_PER_TICK, "{m} motors");
-            assert_eq!(rp2040_max_steps_per_tick(m), 25);
+            assert_eq!(c.advertised(m), BURST_STEP_CAP, "{m} motors");
+            assert_eq!(rp2040_max_steps_per_tick(m), 40);
             // The budgets hold at the limit by the model: the typical
             // tick within 3/4 of the period, both catch-up ticks within
             // 3/2 of it.
@@ -1971,12 +1980,12 @@ mod tests {
             assert!(c.reversal_cost(m, n) <= c.catch_up_budget(), "{m}");
         }
         // The model alone reaches 46 for four motors (the typical tick
-        // decides); the maximum of the wire caps it at 25.
+        // decides); the cap keeps it at 40.
         assert!(c.tick_cost(4, 46) <= 600);
         assert!(c.tick_cost(4, 47) > 600);
         // A slower slot lowers the limit below the maximum.
         let slow = BurstCost { slot: 80, ..c };
-        assert!(slow.advertised(4) < MAX_STEPS_PER_TICK);
+        assert!(slow.advertised(4) < BURST_STEP_CAP);
     }
 
     /// The precise-pio model: flat in N, the fit's figures, the budgets
@@ -2004,14 +2013,13 @@ mod tests {
         assert!(70 * 8 <= c.segment_cost(4));
         assert!(c.catch_up_cost(4) <= c.catch_up_budget());
         for m in 1..=4 {
-            assert_eq!(rp2040_pio_max_steps_per_tick(m), MAX_STEPS_PER_TICK);
-            assert_eq!(c.advertised(m), rp2040_max_steps_per_tick(m), "{m}");
+            assert_eq!(rp2040_pio_max_steps_per_tick(m), PIO_STEP_CAP);
         }
         assert_eq!(c.advertised(0), 0);
         // A costlier motor term would refuse the motor count, not lower N.
         let slow = PioCost { motor: 120, ..c };
         assert_eq!(slow.advertised(4), 0);
-        assert_eq!(slow.advertised(3), MAX_STEPS_PER_TICK);
+        assert_eq!(slow.advertised(3), PIO_STEP_CAP);
         // The pulse rules alone: a step period of at least 2 us is 50 steps
         // per 100 us sample.
         let r = crate::pio_run::Rules::for_cycles_per_us(125).unwrap();
@@ -2100,11 +2108,11 @@ mod tests {
         assert_eq!(c.tick_cost(3, 24), 403 + 192);
         assert_eq!(c.tick_cost(4, 14), 481 + 112);
         assert_eq!(c.tick_cost(4, 25), 681);
-        // The guard's budget and the catch-up budgets: 25 for one and two
-        // motors, three 24, four 12 (the reversal tick decides both).
+        // The guard's budget and the catch-up budgets: one motor 40 (the
+        // cap), two 36, three 24, four 12 (the reversal tick decides both).
         assert_eq!(
             [c.limit(1), c.limit(2), c.limit(3), c.limit(4)],
-            [25, 25, 24, 12]
+            [40, 36, 24, 12]
         );
         // The reversal catch-up tick (ksk-dphk): four motors 1000 + 16 N,
         // one 421 + 16 N.
@@ -2121,16 +2129,16 @@ mod tests {
         assert_eq!(old, 1589);
         assert_eq!((1738 - old) / 4, c.segment);
         // Advertised (3/4 of the period, catch-up ticks within 1200): SKR
-        // (4 motors) 12 (the reversal tick decides), EBB36 (1) 25.
+        // (4 motors) 12 (the reversal tick decides), EBB36 (1) 40.
         let a: Vec<u32> = (1..=4).map(|m| c.advertised(m)).collect();
-        assert_eq!(a, [25, 25, 24, 12]);
+        assert_eq!(a, [40, 34, 24, 12]);
         assert!(c.tick_cost(4, 15) > 600);
         assert!(c.catch_up_cost(4, 14) <= c.catch_up_budget());
         assert_eq!(c.catch_up_cost(4, 14), 110 + 8 * 33 + 80 + 28 * 8 + 159);
         assert!(c.worst_catch_up_cost(4, 12) <= c.catch_up_budget());
         assert!(c.worst_catch_up_cost(3, 24) <= c.catch_up_budget());
         assert_eq!(max_steps_per_tick(BurstChip::G0, 1, 4), Some(12));
-        assert_eq!(max_steps_per_tick(BurstChip::G0, 1, 1), Some(25));
+        assert_eq!(max_steps_per_tick(BurstChip::G0, 1, 1), Some(40));
         // SKR: 120 000 steps/s per motor = 1500 mm/s at 80 steps/mm.
         assert_eq!(max_step_rate(10_000, 12), 120_000);
         assert_eq!(c.sustained_pct(4, 14), 100);
@@ -3041,8 +3049,8 @@ mod tests {
     #[test]
     fn step_limits_per_chip_and_ports() {
         // G0 and F1: any port count up to `PORTS`.
-        assert_eq!(max_steps_per_tick(BurstChip::G0, 1, 1), Some(25));
-        assert_eq!(max_steps_per_tick(BurstChip::G0, 0, 1), Some(25));
+        assert_eq!(max_steps_per_tick(BurstChip::G0, 1, 1), Some(40));
+        assert_eq!(max_steps_per_tick(BurstChip::G0, 0, 1), Some(40));
         assert!(max_steps_per_tick(BurstChip::G0, 2, 1).is_some());
         assert!(max_steps_per_tick(BurstChip::F1, PORTS as u32, 1).is_some());
         assert_eq!(max_steps_per_tick(BurstChip::F1, PORTS as u32 + 1, 1), None);
@@ -3063,10 +3071,17 @@ mod tests {
             assert!(H7_SLOT_COST.dir_setup_ns() + n * H7_SLOT_COST.slot_ns(p) <= 35_000);
         }
         assert_eq!(max_steps_per_tick(BurstChip::H7, PORTS as u32 + 1, 8), None);
-        // The F4's estimate: 25 (the cap) for one to four STEP ports (the
-        // SV06 ACE has two, the Octopus V1.1 four); a slot within 3 us.
+        // The F4's estimate for one to four STEP ports (the SV06 ACE has
+        // two, the Octopus V1.1 four): a slot within 3 us, and the slots of
+        // a catch-up tick (twice a tick's, with two evaluations of eight
+        // motors at 2 us and the 14 us fixed part) within 3/2 of the 100 us
+        // period. Not in it: the second burst of a reversal catch-up tick.
         for ports in 1..=4 {
-            assert_eq!(F4_SLOT_COST.limit(ports), MAX_STEPS_PER_TICK, "{ports}");
+            let slots = 2 * F4_SLOT_COST.limit(ports) * F4_SLOT_COST.slot_ns(ports);
+            assert!(
+                slots + F4_SLOT_COST.dir_setup_ns() + 46_000 <= 150_000,
+                "{ports}"
+            );
             assert!(F4_SLOT_COST.slot_ns(ports) < 3_000, "{ports}");
         }
     }

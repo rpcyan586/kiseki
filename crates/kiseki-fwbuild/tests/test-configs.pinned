@@ -416,12 +416,12 @@
     neopixel "board"
     log "on"
 
-[skr-pico-bench] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040,bench-stream hash=0x0100144052780e1b
+[skr-pico-bench] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040,bench-stream hash=0x0100144066b23546
     board "btt-skr-pico-v1.0"
     link "usb"
     neopixel "off"
     log "on"
-    steps-per-tick-limit "25"
+    steps-per-tick-limit "40"
     motors-only "1"
 
 [skr-pico-groups] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x01001440e22381c9

@@ -207,8 +207,9 @@ representative and machine configs, `PROTOCOL_VERSION`).
 - CAN on the RP2040 takes at most one PIO block. An image with it has no
   neopixel driver, and `precise-pio` stays usable (user, 2026-12-21).
   `docs/rp2040.md` "CAN link".
-- RP2040 `burst` step cap: 25 steps per tick, up from 16, on the strength
-  of the measured cost model (user, 2026-12-17).
+- The cap on steps per tick is one per step output; `burst`'s is 40 on
+  every chip, the RP2040 included (25 before), and the cost models decide
+  below it (user, 2026-12-25).
 - Step outputs consolidated (user, 2026-12-20), superseding the entry
   below where they differ:
   - `burst` is built on every chip: the most straightforward output.
