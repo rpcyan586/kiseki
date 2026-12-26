@@ -32,18 +32,34 @@
 //! The heights of travel and descent come from [`Level`] alone, and each
 //! point is measured through [`Inner::measure_bed`] with the height set in
 //! its [`BedProbe`].
+//!
+//! **Eddy probe.** The first pass searches for the bed: down from
+//! `travel-height` until the coil reads it ([`Inner::guarded_search`]).
+//! After that the bed is known well enough to arrive at each point with
+//! the coil at `scan-height`, and nothing descends any more. A bed out of
+//! range there is further off than [`limit`] allows, so it is a mismatch;
+//! searching for it would only bring the nozzle nearer to a gantry that
+//! does not do as it is told. Every travel is watched by the guard
+//! ([`crate::guard`]).
 
 use crate::MachineError;
+use crate::guard::{GUARD_LIFT_MARGIN, GuardLift, GuardedTravel, guard_stopped};
 use crate::machine::Inner;
-use crate::probe::{BedProbe, PointProbe, out_of_window};
+use crate::probe::{BedProbe, PointProbe, READS_FAR, out_of_window};
 use kiseki_config::Axis;
+use kiseki_config::eddy_probe::MapHeight;
 use kiseki_config::gantry_level::{
-    CORNERS, DESCENT_CLEARANCE, Gantry, GantryLevelConfig, LevelSettings, covered_depth,
-    first_pass_depth, settings_problems,
+    CORNERS, DESCENT_CLEARANCE, EddyAround, Gantry, GantryLevelConfig, LevelSettings,
+    covered_depth, first_pass_depth, prediction_limit, settings_problems,
 };
+use kiseki_config::probing::{GUARD_CLEARANCE, GUARD_LATENCY_S, GUARD_MARGIN, GuardNeed};
 use kiseki_config::ztilt::LIFT_MARGIN;
 
 const OP: &str = "quad-gantry-level";
+
+/// Eddy probe: a pass read from no further above `scan-height` than this
+/// can end the run, mm.
+const AT_SCAN_HEIGHT: f64 = 0.1;
 
 /// A correction smaller than this is not worth a round, mm.
 const LEAST_CORRECTION: f64 = 0.05;
@@ -135,6 +151,22 @@ struct Level {
     trigger: f64,
     /// [`Gantry::reach`] over everywhere the nozzle and the probe go.
     reach: f64,
+    /// What only an eddy probe needs.
+    eddy: Option<Eddy>,
+}
+
+/// The heights of the coil over the bed that an eddy probe is held to, mm.
+struct Eddy {
+    /// The first pass's search ends here.
+    entry: f64,
+    /// The lowest Z of that search ([`EddyAround::floor`]).
+    floor: f64,
+    /// The highest calibrated height.
+    top: f64,
+    /// The guard height of the first pass ([`EddyAround::first_guard`]).
+    first_guard: f64,
+    /// The half-width of the reading window ([`EddyAround::depth`]).
+    depth: f64,
 }
 
 /// A run's state, kept current for the caller's fault message.
@@ -148,7 +180,8 @@ struct Run {
     first: [f64; 4],
     /// The corner heights measured before the last correction.
     before: [f64; 4],
-    /// The largest move of the last correction, mm.
+    /// The largest move of the last correction, mm; 0 when the last pass
+    /// is repeated without one.
     step: f64,
     /// The error already says what stays applied.
     complete: bool,
@@ -214,9 +247,15 @@ impl Level {
     }
 
     /// The Z of travel at `nozzle` over the predicted `bed` after a
-    /// correction of `step`.
+    /// correction of `step`. An eddy coil goes at the gap over its own bed,
+    /// to read there, and higher only where the nozzle needs it.
     fn over(&self, bed: &[f64; 4], step: f64, nozzle: (f64, f64)) -> f64 {
-        self.top(bed, nozzle) + self.gap(step)
+        let gap = self.gap(step);
+        if self.eddy.is_none() {
+            return self.top(bed, nozzle) + gap;
+        }
+        (self.gantry.height(bed, self.probe_at(nozzle)) + gap)
+            .max(self.gantry.height(bed, nozzle) + self.clear(2.0 * step))
     }
 
     /// Switch probe: does the probe trigger before the nozzle reaches the
@@ -237,10 +276,19 @@ impl Level {
     }
 
     /// Can the probe measure every point after `step` is taken from the
-    /// `corners`? It has to trigger before the nozzle is there
-    /// ([`Level::descents_clear`]).
+    /// `corners`? An eddy probe has to read it, also with the bed as far
+    /// off as the check accepts; a switch probe has to trigger before the
+    /// nozzle is there ([`Level::descents_clear`]).
     fn readable(&self, corners: &[f64; 4], step: &[f64; 4]) -> bool {
-        self.descents_clear(corners, largest(step))
+        let bed = less(corners, step);
+        let most = largest(step);
+        let Some(e) = &self.eddy else {
+            return self.descents_clear(corners, most);
+        };
+        self.nozzles.iter().all(|&n| {
+            let coil = self.over(&bed, most, n) - self.gantry.height(&bed, self.probe_at(n));
+            coil + limit(self, most) <= e.top
+        })
     }
 
     /// The Z at both ends of a straight travel that keeps the height of
@@ -386,12 +434,8 @@ impl Inner {
         let bp = self.bed_probe(None).map_err(|e| err(text(e)))?;
         let trigger = match bp {
             BedProbe::Switch { trigger, .. } => trigger,
-            // Refused at load too; this is for a config built in code.
-            BedProbe::Eddy { .. } => {
-                return Err(err(
-                    "refused: an eddy probe cannot level a gantry yet: only a switch-type probe or a load cell can",
-                ));
-            }
+            // The coil touches nothing.
+            BedProbe::Eddy { .. } => 0.0,
         };
         let c = &q.settings;
         let s = LevelSettings {
@@ -410,6 +454,10 @@ impl Inner {
         if let Some((_, m)) = problem.into_iter().next() {
             return Err(err(format!("refused: {m}")));
         }
+        let eddy = match bp {
+            BedProbe::Eddy { .. } => Some(self.gantry_level_eddy(q, &s)?),
+            BedProbe::Switch { .. } => None,
+        };
         let solver = q
             .gantry
             .solver(&q.points)
@@ -440,7 +488,66 @@ impl Inner {
             offset,
             trigger: trigger.max(0.0),
             reach,
+            eddy,
         })
+    }
+
+    /// The checks of an eddy probe, those of config load with this run's
+    /// settings and the calibration in force, and its heights.
+    fn gantry_level_eddy(
+        &self,
+        q: &GantryLevelConfig,
+        s: &LevelSettings,
+    ) -> Result<Eddy, MachineError> {
+        let probing = &self.cfg.probing;
+        let around = EddyAround {
+            gantry: &q.gantry,
+            probing,
+            offset: self.cfg.probe_xy_offset(),
+            speeds: self.guard_speeds(),
+            // `bed_probe` refused a probe without a calibration.
+            top: self
+                .eddy_probe
+                .as_ref()
+                .and_then(|p| p.map.as_ref())
+                .map_or(0.0, |m| m.h_hi),
+            trigger: self
+                .eddy_probe
+                .as_ref()
+                .map_or(0.0, |p| p.cfg.trigger_height),
+            extra_stop_s: self
+                .eddy_probe
+                .as_ref()
+                .map_or(0.0, |p| p.cfg.extra_trigger_s()),
+        };
+        let scan = probing.height.z();
+        let depth = around.depth(s);
+        let name = format!("{depth:.2} mm (what the bed may be off after a correction)");
+        let problem = kiseki_config::probing::eddy_window_problem(scan, depth, &name, around.top)
+            .or_else(|| {
+                kiseki_config::probing::guard_problem(
+                    probing,
+                    around.offset,
+                    around.speeds,
+                    (depth, &format!("the depth {depth:.2}")),
+                    around.top,
+                )
+                .map(|(m, help)| format!("{m}: {help}"))
+            })
+            .or_else(|| {
+                let first = around.problems(s, q.max_depth).into_iter().next();
+                first.map(|(_, m, help)| format!("{m}: {help}"))
+            });
+        match problem {
+            Some(m) => Err(err(format!("refused: {m}"))),
+            None => Ok(Eddy {
+                entry: around.entry(),
+                floor: around.floor(q.max_depth),
+                top: around.top,
+                first_guard: around.first_guard(s),
+                depth,
+            }),
+        }
     }
 
     /// Probe and correct until the four heights agree.
@@ -459,6 +566,8 @@ impl Inner {
         let mut last = [0.0; 4];
         loop {
             let mut points: [Option<PointProbe>; 4] = Default::default();
+            // An eddy probe has read the bed from `scan-height` all along.
+            let mut close = bed.is_some();
             // The first reading that a correction does not explain. The
             // travels are clear of the bed whichever motor is where, so the
             // pass goes on, to tell which motor it is.
@@ -468,12 +577,15 @@ impl Inner {
                 let p = match self.gantry_level_point(l, run, bed.as_ref(), i) {
                     Ok(p) => p,
                     Err(e @ MachineError::Faulted(_)) => return Err(e),
-                    Err(e) if bed.is_none() => {
+                    // Nothing was corrected since the bed was last measured.
+                    Err(e) if run.step == 0.0 => {
                         let m = format!("{corner}: {}", text(e));
                         return Err(self.gantry_level_fail(l, run, m));
                     }
                     Err(e) => {
+                        let stopped = guard_stopped(&e);
                         let missed = out_of_window(&e) || not_triggered(&e);
+                        let far = text_of(&e).contains(READS_FAR);
                         let first = wrong.is_none();
                         let why = wrong.take().unwrap_or_else(|| {
                             format!(
@@ -486,10 +598,14 @@ impl Inner {
                             wrong = Some(why);
                             continue;
                         }
-                        let why = if first {
-                            why
-                        } else {
+                        let why = if stopped || !first {
                             format!("{why}; {}", l.suspects(&run.before, &last, &points))
+                        } else if far {
+                            format!(
+                                "{why}: check the probe; or the corner moved the wrong way. {MOVE_ONE_MOTOR}"
+                            )
+                        } else {
+                            why
                         };
                         return Err(self.gantry_level_undo(l, run, why));
                     }
@@ -501,6 +617,13 @@ impl Inner {
                     let was = l.gantry.height(&run.before, p.probe);
                     let off = (p.z - predicted).abs();
                     let limit = self::limit(l, run.step);
+                    if off > limit && run.step == 0.0 {
+                        let m = format!(
+                            "{corner} reads {:.4} mm from scan-height and read {was:.4} mm in the pass before, with nothing moved in between (more than {limit:.4} apart): check the probe, its calibration and what is loose",
+                            p.z
+                        );
+                        return Err(self.gantry_level_fail(l, run, m));
+                    }
                     // Higher than any wiring of the motors explains: the
                     // heights of the next travel do not hold.
                     let beyond = p.z - was > l.reach * run.step + limit;
@@ -517,6 +640,8 @@ impl Inner {
                     if beyond {
                         break;
                     }
+                    close &=
+                        run.step == 0.0 || self.toolhead()?[2] - z <= l.gap(0.0) + AT_SCAN_HEIGHT;
                 } else {
                     points[i] = Some(p);
                 }
@@ -541,7 +666,16 @@ impl Inner {
                 run.first = corners;
             }
             if spread <= l.s.tolerance {
-                return Ok(());
+                if close || l.eddy.is_none() {
+                    return Ok(());
+                }
+                // Level, but read from further away than the probe is good
+                // for: once more from `scan-height`, nothing moved.
+                run.before = corners;
+                run.step = 0.0;
+                last = [0.0; 4];
+                bed = Some(corners);
+                continue;
             }
             let c = need(&corners);
             if run.round >= l.s.retries as usize {
@@ -571,11 +705,16 @@ impl Inner {
             }
             let mut scale = (l.s.max_correction / most).min(1.0);
             let mut limit = (scale < 1.0).then_some(CorrectionLimit::MaxCorrection);
-            // A tilt that brings the nozzle nearer to the bed than the probe
-            // leaves the descents less.
+            // A tilt that lifts the coil further off the bed than the
+            // nozzle leaves an eddy probe less range for the clearance, and
+            // one that brings the nozzle nearer than a switch probe leaves
+            // its descents less.
             while !l.readable(&corners, &c.map(|d| d * scale)) {
                 scale *= 0.8;
-                limit = Some(CorrectionLimit::NozzleClear);
+                limit = Some(match l.eddy {
+                    Some(_) => CorrectionLimit::CoilRange,
+                    None => CorrectionLimit::NozzleClear,
+                });
                 if scale * most < LEAST_CORRECTION {
                     let m = format!(
                         "the gantry is so far out of level that the nozzle cannot clear the bed where the probe measures it: it needs {}; level it by hand first",
@@ -604,8 +743,9 @@ impl Inner {
 
     /// Measure one point. The first pass (`bed` `None`) travels at
     /// `travel-height` and searches `max-depth` below the bed Z was homed
-    /// on. Later passes follow the predicted bed and search no deeper than
-    /// a reading the check would accept.
+    /// on. Later passes follow the predicted bed: a switch searches no
+    /// deeper than a reading the check would accept, an eddy probe reads
+    /// where it arrives.
     fn gantry_level_point(
         &mut self,
         l: &Level,
@@ -615,6 +755,7 @@ impl Inner {
     ) -> Result<PointProbe, MachineError> {
         let to = l.nozzles[i];
         let (z, depth) = match bed {
+            None if let Some(e) = &l.eddy => return self.gantry_level_search(l, e, to),
             None => {
                 let z = l.s.travel_height;
                 let p =
@@ -639,6 +780,9 @@ impl Inner {
                         max: zc.max,
                     });
                 }
+                if let Some(e) = &l.eddy {
+                    return self.gantry_level_read(l, e, bed, run.step, to, end);
+                }
                 let from = self.toolhead()?;
                 let speed = self.cfg.probing.speed;
                 self.move_toolhead(from, [to.0, to.1, end], speed, None, [true, true, false])?;
@@ -648,6 +792,144 @@ impl Inner {
             }
         };
         self.measure_bed(&l.bp.at_travel_z(z), OP, to, depth)
+    }
+
+    /// Eddy probe, first pass: travel to `to` at `travel-height`, and
+    /// unless the bed reads from there go down until it does, but no lower
+    /// than where a bed `max-depth` below the expected one comes into
+    /// range.
+    fn gantry_level_search(
+        &mut self,
+        l: &Level,
+        e: &Eddy,
+        to: (f64, f64),
+    ) -> Result<PointProbe, MachineError> {
+        let r = self
+            .eddy_hold()
+            .and_then(|()| self.gantry_level_search_held(l, e, to));
+        self.eddy_release();
+        r.map_err(|e| match e {
+            MachineError::Probe(m) => {
+                let tail = self.probe_safe_lift(l.s.travel_height);
+                MachineError::Probe(format!("{m}{tail}"))
+            }
+            e => e,
+        })
+    }
+
+    fn gantry_level_search_held(
+        &mut self,
+        l: &Level,
+        e: &Eddy,
+        to: (f64, f64),
+    ) -> Result<PointProbe, MachineError> {
+        let guard = (!self.cfg.probing.guard.off).then_some(e.first_guard);
+        let here = self.toolhead()?;
+        if here[2] < l.s.travel_height {
+            self.probe_move_z(l.s.travel_height)?;
+        } else {
+            self.gantry_level_travel(l, [here[0], here[1], l.s.travel_height], guard)?;
+        }
+        self.probe_abort_point(OP)?;
+        let z = self.toolhead()?[2];
+        self.gantry_level_travel(l, [to.0, to.1, z], guard)?;
+        self.probe_abort_point(OP)?;
+        let t = &self.cfg.probing;
+        let (settle, dwell) = (t.settle_ms / 1000.0, t.dwell_ms / 1000.0);
+        self.wait_serviced(std::time::Duration::from_secs_f64(settle))?;
+        let far = match self.eddy_probe_measure(std::time::Duration::from_secs_f64(dwell)) {
+            Ok(m) => m.errors == 0 && m.height == Some(MapHeight::AboveRange),
+            Err(e @ MachineError::Faulted(_)) => return Err(e),
+            // The measurement below fails the same way and says how.
+            Err(_) => false,
+        };
+        let here = self.toolhead()?;
+        if far && here[2] > e.floor {
+            let speed = self.guard_speeds().descent;
+            let to = [here[0], here[1], e.floor];
+            let found = self.guarded_search(OP, to, speed, e.entry)?;
+            self.probe_abort_point(OP)?;
+            if !found {
+                return Err(MachineError::Probe(format!(
+                    "the coil found no bed down to Z{:.2}, so the bed there is more than {:.2} mm lower than at the homing point, or the probe sees nothing: level the gantry by hand first (lower it at that corner), and check the probe",
+                    e.floor,
+                    e.top - e.floor
+                )));
+            }
+        }
+        let z = self.toolhead()?[2];
+        let p = self.measure_bed(&l.bp.at_travel_z(z), OP, to, e.depth)?;
+        not_too_high(l, p)
+    }
+
+    /// Eddy probe, later passes: travel to `to` at `z`, where the coil is
+    /// at the gap over the predicted `bed`, and read there.
+    fn gantry_level_read(
+        &mut self,
+        l: &Level,
+        e: &Eddy,
+        bed: &[f64; 4],
+        step: f64,
+        to: (f64, f64),
+        z: f64,
+    ) -> Result<PointProbe, MachineError> {
+        let here = self.toolhead()?;
+        // What the move loses of its height while it stops.
+        let (across, down) = ((to.0 - here[0]).hypot(to.1 - here[1]), here[2] - z);
+        let speeds = self.guard_speeds();
+        let sink = if across < 1.0 {
+            speeds.descent
+        } else {
+            (speeds.travel * down.max(0.0) / across).min(self.cfg.axis(Axis::Z).max_velocity)
+        };
+        let need = GuardNeed {
+            drop: sink * GUARD_LATENCY_S,
+            ..GuardNeed::xy_travel(l.offset, speeds.travel)
+        };
+        // The predicted bed says how much nearer the nozzle is than the
+        // coil. The guard never stops over a bed the check accepts.
+        let nearer = l.nozzles.iter().fold(0.0, |a: f64, &n| {
+            a.max(l.gantry.height(bed, n) - l.gantry.height(bed, l.probe_at(n)))
+        });
+        let guard = self.travel_guard_height(need, e.depth).map(|g| {
+            g.max(nearer + need.drop + GUARD_CLEARANCE)
+                .min(l.gap(step) - limit(l, step) - GUARD_MARGIN)
+        });
+        let r = self
+            .eddy_hold()
+            .and_then(|()| self.gantry_level_travel(l, [to.0, to.1, z], guard))
+            .and_then(|()| self.probe_abort_point(OP))
+            .and_then(|()| self.toolhead())
+            .and_then(|t| self.measure_bed(&l.bp.at_travel_z(t[2]), OP, to, e.depth));
+        self.eddy_release();
+        r
+    }
+
+    /// One straight travel with the eddy probe, watched at the guard height
+    /// `guard` unless the guard is off.
+    fn gantry_level_travel(
+        &mut self,
+        l: &Level,
+        to: [f64; 3],
+        guard: Option<f64>,
+    ) -> Result<(), MachineError> {
+        let from = self.toolhead()?;
+        let speeds = self.guard_speeds();
+        let (kind, speed) = if (to[0] - from[0]).hypot(to[1] - from[1]) < 1.0 {
+            (GuardedTravel::Descent, speeds.descent)
+        } else {
+            (GuardedTravel::Travel, speeds.travel)
+        };
+        let Some(g) = guard else {
+            return self
+                .move_toolhead(from, to, speed, None, [true, true, false])
+                .map(|_| ());
+        };
+        let lift = GuardLift {
+            by: (self.cfg.probing.height.z() - g).max(0.0) + GUARD_LIFT_MARGIN,
+            z_known: true,
+        };
+        self.guarded_travel(OP, kind, to, speed, None, l.offset, g, lift)
     }
 
     /// Move the four motors by `step` where the toolhead stands, over the
@@ -770,7 +1052,12 @@ impl Inner {
         run: &Run,
     ) -> Result<crate::HomingReport, MachineError> {
         let home = self.cfg.axis(Axis::Z).homing.as_ref().and_then(|h| h.xy);
-        let shift = home.map_or(0.0, |xy| l.gantry.height(&run.total, l.probe_at(xy)));
+        // Homing brings an eddy probe's coil to `xy-position`, and the
+        // nozzle for every other probe.
+        let shift = home.map_or(0.0, |xy| {
+            let probe = if l.eddy.is_some() { xy } else { l.probe_at(xy) };
+            l.gantry.height(&run.total, probe)
+        });
         let r = (|| {
             if shift != 0.0 {
                 let z = self.toolhead()?[2];
@@ -823,10 +1110,9 @@ fn not_too_high(l: &Level, p: PointProbe) -> Result<PointProbe, MachineError> {
 }
 
 /// How far a reading may be from the prediction after a correction of
-/// `step`: a quarter of it, for corners given a little wrong, plus the
-/// noise of the two readings compared.
+/// `step` ([`prediction_limit`]).
 fn limit(l: &Level, step: f64) -> f64 {
-    0.25 * step + 2.0 * l.sample_tolerance
+    prediction_limit(step, l.sample_tolerance, l.eddy.is_some())
 }
 
 #[cfg(test)]
@@ -863,6 +1149,7 @@ mod tests {
             offset: (0.0, 25.0),
             trigger: 2.0,
             reach: 1.0,
+            eddy: None,
         }
     }
 

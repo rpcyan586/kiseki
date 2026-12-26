@@ -257,7 +257,17 @@ prints it. Such a probe also needs its
 [trigger height](13c-endstops-and-switch-probes.md#setting-the-trigger-height),
 the `position` of the Z homing, before it can level.
 
-A switch probe or a load cell is needed. Levelling a gantry with an eddy
-probe is not available. How to run it:
+A switch probe, a load cell or an eddy probe can level a gantry. An eddy
+probe takes less time. It goes down to look for the bed once at each
+point. After that it follows the bed at `scan-height` and reads each point
+as it arrives.
+
+With an eddy probe the probe points are where the coil goes. When the coil
+is far from the nozzle, a large `retries`, `max-correction` or
+`travel-height` is refused when the config is loaded: on a gantry that far
+out of level the nozzle could reach the bed before the coil sees it. The
+message says which setting to lower.
+
+How to run it:
 [Quad gantry level](11-calibration.md#quad-gantry-level). Every rule is
 under "Quad gantry level" in [`docs/config.md`](../config.md).

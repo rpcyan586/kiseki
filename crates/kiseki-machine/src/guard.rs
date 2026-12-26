@@ -279,6 +279,15 @@ pub(crate) struct Planned {
     pub(crate) members: Vec<usize>,
 }
 
+/// A guarded move that the coil ended.
+struct GuardHit {
+    plan: Planned,
+    rep: TriggeredReport,
+    members: Vec<usize>,
+    /// The bed was already that close when the move was armed.
+    at_start: bool,
+}
+
 impl Inner {
     /// The guard height of a travel with `need` (its kind and speed,
     /// [`GuardNeed`]) for a procedure of reading-window half-width `depth`:
@@ -360,8 +369,41 @@ impl Inner {
         offset: (f64, f64),
         g: f64,
         lift: GuardLift,
-        mut scan: Option<&mut crate::scan::RowScan>,
+        scan: Option<&mut crate::scan::RowScan>,
     ) -> Result<(), MachineError> {
+        match self.guarded_run(op, to, speed, accel, g, scan)? {
+            None => Ok(()),
+            Some(hit) => Err(self.guard_stop_handle(op, kind, &hit, offset, g, lift)),
+        }
+    }
+
+    /// Move straight to `to` until the coil reads a bed at height `g` or
+    /// closer, which is what the move is for: `true` when it did, with the
+    /// toolhead where the motors stopped (or where it was, when the coil
+    /// read that at the start), `false` when it arrived at `to` first. No
+    /// lift, no record, no unhoming. Errors as [`Inner::guarded_travel`].
+    pub(crate) fn guarded_search(
+        &mut self,
+        op: &str,
+        to: [f64; 3],
+        speed: f64,
+        g: f64,
+    ) -> Result<bool, MachineError> {
+        self.guarded_run(op, to, speed, None, g, None)
+            .map(|hit| hit.is_some())
+    }
+
+    /// The triggered move of [`Inner::guarded_travel_scanned`] and
+    /// [`Inner::guarded_search`]: `None` when it reached `to`.
+    fn guarded_run(
+        &mut self,
+        op: &str,
+        to: [f64; 3],
+        speed: f64,
+        accel: Option<f64>,
+        g: f64,
+        mut scan: Option<&mut crate::scan::RowScan>,
+    ) -> Result<Option<GuardHit>, MachineError> {
         let p = self
             .eddy_probe
             .as_ref()
@@ -384,7 +426,7 @@ impl Inner {
         };
         let sensor = p.cfg.device;
         let Some(plan) = self.plan_guarded(to, speed, accel)? else {
-            return Ok(());
+            return Ok(None);
         };
         // Every member must stand where the host thinks it is before
         // anything is armed or sent, as `prepare` checks before a plain
@@ -480,8 +522,8 @@ impl Inner {
             }
             Outcome::NotTriggered if !Self::ended_early(&rep) => {
                 return match scan {
-                    Some(s) => self.place_samples(&plan, &rep, s),
-                    None => Ok(()),
+                    Some(s) => self.place_samples(&plan, &rep, s).map(|()| None),
+                    None => Ok(None),
                 };
             }
             Outcome::NotTriggered => {
@@ -505,7 +547,12 @@ impl Inner {
                 return Err(MachineError::Faulted(msg));
             }
         };
-        Err(self.guard_stop_handle(op, kind, &plan, &rep, &members, !stopped, offset, g, lift))
+        Ok(Some(GuardHit {
+            plan,
+            rep,
+            members,
+            at_start: !stopped,
+        }))
     }
 
     /// Plan the guarded travel to `to`: `None` when no motor changes its
@@ -623,19 +670,22 @@ impl Inner {
 
     /// Everything after a guard stop (module docs, steps 2-6): returns the
     /// refusal, or the fault when the machine faulted on the way.
-    #[allow(clippy::too_many_arguments)]
     fn guard_stop_handle(
         &mut self,
         op: &str,
         kind: GuardedTravel,
-        plan: &Planned,
-        rep: &TriggeredReport,
-        members: &[usize],
-        at_start: bool,
+        hit: &GuardHit,
         offset: (f64, f64),
         g: f64,
         lift: GuardLift,
     ) -> MachineError {
+        let GuardHit {
+            plan,
+            rep,
+            members,
+            at_start,
+        } = hit;
+        let at_start = *at_start;
         let mut at: Vec<f64> = self.motors.iter().map(crate::machine::Motor::mm).collect();
         for (r, &i) in rep.motors.iter().zip(members) {
             // No trigger tick (already past at arm): nothing moved.

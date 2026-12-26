@@ -776,7 +776,7 @@ happens only before arming and after the stop.
 
 ### Probe at a point
 
-`probe.rs`: the one measurement Z tilt, the bed mesh and
+`probe.rs`: the one measurement Z tilt, the quad gantry level, the bed mesh and
 `Machine::probe_point` (`ks probe-at X Y`, API `probe.at`) use; settings
 from the shared `probing` node ([config.md](config.md) "Probing").
 `Inner::bed_probe` resolves the probe once per procedure and makes every
@@ -1113,9 +1113,60 @@ has the 1 mm margin.
 They do not hold for a motor that turns the wrong way in every move. That
 is checked once, by hand, before the first homing.
 
-A probe that reads without descending needs another gap (`Level::gap`),
-the travel guard on its legs (`Inner::probe_travel`), and its own depth.
-An eddy probe is refused at load.
+**With the eddy probe.** `T` is 0, because the coil touches nothing.
+Undo and correction are as above. The passes differ:
+
+* *First pass* (`Inner::gantry_level_search`). At each point the coil
+  first reads from `travel-height`. When it sees no bed there, Z goes down
+  in one triggered move (`Inner::guarded_search`) that ends when the coil
+  reads the range entry height, the one at which the far move of eddy Z
+  homing ends (`range_entry`, 4 mm with the default calibration). The move
+  goes no lower than the Z where a bed `max-depth` below the expected one
+  comes into range, and never below the floor of a homed eddy approach
+  (`EddyAround::floor`: `home-trigger-height` less 1.5 mm, at least
+  0.3 mm). With the defaults that is Z 0.5, so a bed is found down to
+  4.5 mm low. A coil that sees nothing stops at the floor too, above the
+  expected bed. A bed that reads more than `max-depth` above the expected
+  one ends the run.
+* *Later passes* (`Inner::gantry_level_read`). Z follows the predicted bed
+  and nothing descends to search. The coil goes at the gap over its own
+  bed, `scan-height` or `2 R s + 1 mm`. The nozzle keeps `2 R s + 1 mm`
+  over the bed under it, and Z is higher than the coil needs only where
+  that asks for it (`Level::over`). A correction that would leave a point
+  out of range for this reason is made smaller (`Level::readable`). At the
+  first point of a pass, where the toolhead already stands, Z moves
+  straight to that height.
+* *Out of range.* A bed that does not read at the predicted height is
+  further off than the prediction check allows. It is treated as a
+  mismatch and undone. A search would only confirm that, and would bring
+  the nozzle nearer to a gantry that does not do as it is told.
+* *The end of a run.* Readings from the first pass, or from more than
+  0.1 mm above `scan-height`, drive corrections but never end the run.
+  When they agree within the tolerance, the pass is repeated from
+  `scan-height` with nothing moved. A repeat that differs from them by
+  more than the check allows is an error.
+* *Prediction check.* The limit is 0.1 mm wider, because the two readings
+  compared may come from different heights.
+* *Homing Z again.* The coil goes to `xy-position`, so the reference is
+  shifted by the corrections' effect there. The approach floor of a homed
+  Z then holds.
+
+The travel guard watches every travel across and every move down, also
+where Z changes along the way, except the motors' own corrections. In the
+first pass (`EddyAround::first_guard`) its height covers a bed that rises
+over the gantry, on each axis, by twice `retries` times `max-correction`
+or twice `travel-height`, whichever is more, between the coil and the
+nozzle and over the stop path, with one conversion more for each trigger
+sample after the first. A steeper gantry is not covered: with the defaults
+that is more than 20 mm across. The search ends far enough above the bed
+for the same slope, so the nozzle clears a bed that is higher under it
+than under the coil. In a later pass the guard height is that of
+`probing`, or more when the predicted bed is nearer to the nozzle than to
+the coil, and it stays 0.25 mm below any bed the check accepts. A guard
+stop lifts Z and unhomes axes as in every guarded travel. After a
+correction the run undoes its corrections. With `guard-height "off"` the
+travels are plain moves, and the clearances above still hold. The first
+pass still stops on the coil.
 
 The simulator moves the four corners independently (`SimGantry`), with
 start heights (`SimOptions::gantry_corners`) and a motor that takes

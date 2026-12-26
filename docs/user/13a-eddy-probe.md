@@ -197,6 +197,10 @@ With an eddy probe, [Z tilt](11-calibration.md#z-tilt),
 each point at `scan-height` and read there without coming down. All
 three need an `xy-position` in the Z axis's `homing`.
 
+[The quad gantry level](11-calibration.md#quad-gantry-level) does the same
+once it knows how the gantry hangs. In its first pass it travels higher and
+comes down at each point until the coil reads the bed.
+
 The bed mesh can also be read while the toolhead moves, one row at a time:
 [Scanning the bed](11-calibration.md#scanning-the-bed). A scan needs the
 travel guard below.
@@ -269,6 +273,7 @@ that has moved since homing.
 | `G28 Z`, `ks home z` | Homes Z on the probe. |
 | `ks probe-at X Y` | Measures the bed at one point. |
 | `Z_TILT_ADJUST` | Levels the bed with the Z motors. |
+| `QUAD_GANTRY_LEVEL` | Levels a gantry on four Z motors. |
 | `BED_MESH_CALIBRATE` | Measures the bed mesh; with `METHOD=scan`, while moving. |
 
 ## When something goes wrong

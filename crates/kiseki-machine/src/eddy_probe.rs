@@ -54,11 +54,9 @@ pub const REARM_LIFT_MARGIN: f64 = 1.0;
 /// Calibration: the sweep starts this far above its top point, so the top
 /// point is approached downward too, mm.
 pub const SWEEP_OVERSHOOT: f64 = 0.5;
-/// With Z homed before an eddy probe home, the approach is never commanded below
-/// `trigger height - HOMED_APPROACH_BELOW` of the known Z, mm.
-pub const HOMED_APPROACH_BELOW: f64 = 1.5;
-/// ... and never below this known Z, mm.
-pub const HOMED_APPROACH_FLOOR: f64 = 0.3;
+pub use kiseki_config::eddy_probe::{
+    HOMED_APPROACH_BELOW, HOMED_APPROACH_FLOOR, homed_approach_floor,
+};
 
 /// The approach moves in steps of at most this, mm (and at most half the
 /// trigger height): between steps the host checks the reading
@@ -181,7 +179,7 @@ pub fn unhomed_approach_bound(max_approach: Option<f64>, full_travel: f64) -> f6
 /// is narrower than 2 mm). The far move stops there; the checked steps
 /// start from the reading after that stop.
 pub fn approach_entry(trig: f64, h_hi: f64) -> f64 {
-    h_hi - APPROACH_STEP_MAX.min((h_hi - trig) / 2.0)
+    kiseki_config::eddy_probe::range_entry(trig, h_hi)
 }
 
 /// The next approach move, mm, with `left` mm of the bound left: while
@@ -305,13 +303,6 @@ pub fn plausible_start(m: &EddyProbeMeasurement, map: &FreqMap) -> Result<(), St
     Ok(())
 }
 
-/// The lowest known Z an eddy probe approach may be commanded to when Z was
-/// homed before it (a guard against an eddy probe that reads "far" all the way
-/// down: the approach then stops above the bed instead of running the full
-/// travel bound).
-pub fn homed_approach_floor(trigger: f64) -> f64 {
-    (trigger - HOMED_APPROACH_BELOW).max(HOMED_APPROACH_FLOOR)
-}
 /// The eddy probe at run time.
 #[derive(Debug, Clone)]
 pub(crate) struct EddyProbeRt {

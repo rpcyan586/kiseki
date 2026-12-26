@@ -348,8 +348,10 @@ A run can end in these ways without a level gantry, and each stops a print:
 
 | what happened | what Kiseki does | what you do |
 |---|---|---|
-| The probe does not find the bed in the first pass, or reads triggered before it goes down. | Nothing is corrected, and Z stays homed. | Check the probe. Release the motors, level the gantry roughly by hand, then home and run again. |
-| The probe fails after a correction: it is stuck, for example. | Every correction of the run is undone, and Z stays homed. | Check the probe and its cable. |
+| The eddy travel guard stops the toolhead. | Z goes up, and every correction of the run is undone. X and Y may be unhomed. The message says where the bed came too close. | Level the gantry roughly by hand. Home, and run again. |
+| The probe does not find the bed in the first pass, or reads triggered before it goes down. | Nothing is corrected, and Z stays homed. | Check the probe, and whether the gantry is far out of level. Release the motors, level the gantry roughly by hand, then home and run again. |
+| A point in the first pass reads more than `max-depth` too high. | Nothing is corrected, and Z stays homed. | Release the motors, level the gantry roughly by hand, then home and run again. |
+| The probe fails after a correction: it is stuck, or an eddy probe sees no bed. | Every correction of the run is undone, and Z stays homed. | Check the probe and its cable. |
 | A corner needs more than `retries` times `max-correction`. | Nothing is corrected, and Z stays homed. The message lists what each corner needs. | Level the gantry roughly by hand, or raise a limit. |
 | A corner does not move as it should. | Every correction of the run is undone, and Z stays homed. The message says which motors would explain the readings, when they tell. | Check which motor is at which corner, and that each lifts its own corner. |
 | The heights still differ after `retries` corrections. | The corrections stay, and Z is unhomed. The message lists what is left at each corner. | Look for a loose belt, a rail that binds or an unsteady probe. Home, and run again. |

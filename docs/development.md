@@ -473,6 +473,7 @@ bound and has a recorded failure under parallel load.
 | `kiseki-machine` `eddy_probe`: `reading_frozen_just_above_the_trigger_stops_above_half_the_trigger_height` | the eddy probe, probe homing, the probe trigger in fw-core |
 | `kiseki-machine` `bed_scan`: `a_bump_in_a_row_stops_the_scan`, `a_shared_dma_probe_is_held_and_given_back` | the bed mesh by scanning, the eddy travel guard on a travel, the eddy probe's stream |
 | `kiseki-machine` `ztilt`: `noise_near_the_tolerance_never_reads_as_divergence` | Z tilt, probing at a point |
+| `kiseki-machine` `gantry_level`: `a_low_trigger_height_limits_how_far_out_a_gantry_may_be`; `gantry_level_eddy`: `a_reversed_correction_is_undone`, `an_eddy_run_is_shorter_than_a_switch_run`, `the_reference_follows_the_corrections_at_the_homing_point`, `it_levels_with_the_guard_off`, `a_lower_budget_does_not_lower_the_first_guard` | the quad gantry level, the eddy travel guard |
 | `kiseki-machine` `probe`: `switch_probe_at_a_nonzero_homing_position` | probing at a point, Z tilt, bed mesh (the switch probe's reference) |
 | `kiseki-gui` `e2e`: `apply_sets_only_the_result_shown_across_another_clients_runs` (three resonance measurements on the simulated CoreXY) | ks-gui's Calibrate input shaper page, Apply, the session's read before an apply |
 | **serial step:** `kiseki-machine` `realtime` (both tests; real time over ptys) | the serial link, clock sync, the relay hub and its threads, anything real-time in `kiseki-host` or `kiseki-link`, the machine's real-time threads |

@@ -38,6 +38,7 @@ mod failed_bringup;
 mod faulted_release;
 mod g28_unhome;
 mod gantry_level;
+mod gantry_level_eddy;
 mod halt;
 mod history;
 mod homing_halted;

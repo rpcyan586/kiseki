@@ -563,7 +563,7 @@ relay's latency.
 ## Eddy travel guard
 
 Every eddy bed measurement's X/Y travel, the Z descent to the scan
-height, and eddy Z homing's move to `xy-position` run as triggered moves
+height, the travels of the quad gantry level, and eddy Z homing's move to `xy-position` run as triggered moves
 with the eddy trigger armed at the guard height: a bed that comes that
 close under the coil on the way stops the move and refuses the
 measurement (the machine stays Ready, Z lifted; the stopped X/Y axes are
@@ -608,6 +608,20 @@ The eddy-specific parts:
   refused ("level it by hand first").
 - Readings drift with temperature as homing does: measure at printing
   temperature.
+
+## Quad gantry level
+
+The procedure and its clearances are in
+[host-architecture.md](host-architecture.md) "Quad gantry level". It takes
+the same stationary readings as above, in two ways:
+
+- The first pass travels at `travel-height`, normally above the calibrated
+  range. Where the coil sees no bed, one triggered move goes down until it
+  reads the range entry height ("Z homing"), and the reading is taken
+  there. Such a reading is good enough to correct by, not to finish on.
+- Every later pass arrives at each point with the coil at `scan-height`
+  over the predicted bed, and reads without a descent. A reading outside
+  the range is a gantry that did not move as predicted.
 
 ## Bed mesh by scanning
 
