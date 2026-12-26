@@ -92,6 +92,29 @@ fn apply_configures_and_verifies() {
     st.check().unwrap();
 }
 
+/// A driver left powered by other firmware with `dedge` = 1 would take two
+/// steps per STEP pulse: setup clears it (diss2g and diss2vs are kept), and
+/// a retune refuses a driver that has it set.
+#[test]
+fn setup_clears_a_dedge_left_in_the_driver() {
+    let (mut c, _sim, tmc) = setup();
+    let s = Settings::new(0.11, 0.8);
+    let left = 0xF000_0053;
+    tmc.lock().unwrap().chips[0].set_raw(reg::CHOPCONF, left);
+    tmc2209::setup(&mut c, 0, &s).unwrap();
+    let chop = tmc.lock().unwrap().chips[0].raw(reg::CHOPCONF);
+    assert_eq!(chop & tmc2209::chopconf::DEDGE, 0);
+    assert_eq!(chop, 0xC000_0000 | 0x1403_0045);
+    let dedge = chop | tmc2209::chopconf::DEDGE;
+    tmc.lock().unwrap().chips[0].set_raw(reg::CHOPCONF, dedge);
+    let to = Settings::new(0.11, 0.4);
+    let e = tmc2209::retune_motor(&mut c, 0, &s, &to).unwrap_err();
+    assert!(
+        !e.written && e.error.to_string().contains("not in the expected state"),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn apply_writes_stallguard_registers() {
     let (mut c, _sim, tmc) = setup();

@@ -410,15 +410,19 @@ pub mod chopconf {
     pub const MRES_SHIFT: u32 = 24;
     /// intpol, bit 28.
     pub const INTPOL: u32 = 1 << 28;
-    /// dedge, diss2g, diss2vs: bits 31..29, kept as read.
-    pub const KEEP_MASK: u32 = 0xE000_0000;
+    /// dedge, bit 29: every STEP edge steps, not only the rising one.
+    pub const DEDGE: u32 = 1 << 29;
+    /// diss2g, diss2vs: bits 31..30, kept as read.
+    pub const KEEP_MASK: u32 = 0xC000_0000;
 }
 
 /// Kiseki's `CHOPCONF.TOFF` on the TMC2209 ([`registers`]).
 pub const TOFF: u8 = 5;
 
 /// Compute the register values. `chopconf_now` supplies the bits kept as
-/// they are (dedge, diss2g, diss2vs). Chopper timing is the datasheet's
+/// they are (diss2g, diss2vs). dedge is written 0 whatever it reads: a
+/// driver left powered with it set would take two steps per STEP pulse.
+/// Chopper timing is the datasheet's
 /// starting configuration (quick configuration guide, section 16, pp.
 /// 70-71): TOFF = 5, TBL = 2 and HSTRT = 4, HEND = 0 for StealthChop,
 /// HSTRT = 0, HEND = 0 for SpreadCycle; tune per motor from there.
@@ -1280,8 +1284,8 @@ mod tests {
         s2.run_current = 1.2;
         let r = registers(&s2, 0xE000_0000).unwrap();
         assert_eq!(r.gconf, 0x1C4);
-        // keep bits 31..29 | MRES 0 | vsense 0 | TBL 2 | TOFF 5.
-        assert_eq!(r.chopconf, 0xE001_0005);
+        // keep bits 31..30, dedge cleared | MRES 0 | vsense 0 | TBL 2 | TOFF 5.
+        assert_eq!(r.chopconf, 0xC001_0005);
         assert_eq!(r.ihold_irun, 0x0008_1409);
     }
 
