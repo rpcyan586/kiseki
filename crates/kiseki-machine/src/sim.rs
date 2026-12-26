@@ -2024,11 +2024,12 @@ pub fn thermal_spec(
     for r in &board.resources {
         match &r.kind {
             ResourceKind::Thermistor(t) => {
-                let user = heaters.iter().position(|h| h.sensor.name == r.name);
-                let sens = sensors.iter().position(|t| t.sensor.name == r.name);
+                let index = board.thermal_index(&r.name);
+                let user = heaters.iter().position(|h| Some(h.sensor.index) == index);
+                let sens = sensors.iter().position(|t| Some(t.sensor.index) == index);
                 let divider = match (user, sens) {
-                    (Some(p), _) => heaters[p].divider(12, 1),
-                    (None, Some(p)) => sensors[p].divider(12, 1),
+                    (Some(p), _) => heaters[p].model(12, 1),
+                    (None, Some(p)) => sensors[p].model(12, 1),
                     (None, None) => Divider {
                         curve: Curve::builtin("ntc-100k-3950")
                             .unwrap_or(Curve::Platinum { r0: 1000.0 }),
@@ -2036,7 +2037,8 @@ pub fn thermal_spec(
                         series: 0.0,
                         bits: 12,
                         oversample: 1,
-                    },
+                    }
+                    .into(),
                 };
                 channels.push(kiseki_sim::SimChannelSpec {
                     divider,
@@ -2082,6 +2084,26 @@ pub fn thermal_spec(
             }
             _ => {}
         }
+    }
+    // The converters follow the thermistors, in channel order.
+    for r in cfg.rtds.iter().filter(|r| r.device == dev) {
+        let user = heaters.iter().position(|h| h.sensor.index == r.index);
+        let sens = sensors.iter().position(|t| t.sensor.index == r.index);
+        let model = match (user, sens) {
+            (Some(p), _) => heaters[p].model(12, 1),
+            (None, Some(p)) => sensors[p].model(12, 1),
+            (None, None) => kiseki_thermal::sensor::RtdConverter {
+                curve: Curve::Platinum {
+                    r0: r.reference / 4.3,
+                },
+                reference: r.reference,
+            }
+            .into(),
+        };
+        channels.push(kiseki_sim::SimChannelSpec {
+            divider: model,
+            plant: user.or(sens.map(|p| heaters.len() + p)),
+        });
     }
     kiseki_sim::SimThermalSpec {
         plants,

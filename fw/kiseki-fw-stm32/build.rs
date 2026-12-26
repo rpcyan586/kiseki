@@ -1458,6 +1458,10 @@ fn main() {
     // 2026-12-08). Marks its pins' input slots unavailable, so it goes
     // before render.
     let i2c_spec = opt(OptionKey::I2cBus);
+    // The converters' task is not built yet: no image may claim one.
+    if opt(OptionKey::RtdBus).is_some() || opt(OptionKey::Rtd).is_some() {
+        fail("`rtd`: this firmware does not read an RTD converter yet");
+    }
     // F1: no bus option may name the SWD pins (by board bus or as pins),
     // checked before the bus kinds the F1 does not build are refused, so
     // the reason a user meets first is the one that stays.

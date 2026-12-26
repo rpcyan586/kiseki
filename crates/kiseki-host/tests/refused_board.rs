@@ -62,7 +62,7 @@ fn dead_host_session() -> (Client<VirtualLink>, SimHandle, std::time::Instant) {
         thermal: SimThermalSpec {
             plants: vec![PlantParams::hotend()],
             channels: vec![SimChannelSpec {
-                divider: divider(),
+                divider: divider().into(),
                 plant: Some(0),
             }],
             heaters: vec![Some(0)],

@@ -52,6 +52,7 @@ const KIND_WORDS: Record<string, string> = {
   stepper: 'stepper sockets',
   heater: 'heater outputs',
   thermistor: 'thermistors',
+  rtd: 'rtds',
   'pwm-output': 'PWM outputs',
   neopixel: 'neopixel pins',
   led: 'LED outputs',

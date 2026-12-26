@@ -2043,7 +2043,7 @@
         },
         {
           "count": 1,
-          "help": "The board `thermistor` on the same device, `<device>:<thermistor>`",
+          "help": "The board `thermistor` on the same device, `<device>:<thermistor>`, or the name of an `rtd` node there",
           "kind": "thermistor",
           "many": false,
           "name": "sensor",
@@ -2634,6 +2634,115 @@
       "args": [
         {
           "count": 1,
+          "help": "Name a `sensor=` refers to",
+          "many": false,
+          "name": "name",
+          "repeat": "single",
+          "required": true,
+          "type": "name"
+        }
+      ],
+      "children": [],
+      "doc": "thermal.md#rtd-converters",
+      "example": "rtd \"nozzle-rtd\" from=\"tool:PT100\" bus=\"rtd\" {\n    wires 2\n}",
+      "help": "A MAX31865 with a PT100 or PT1000 on it, the board's own or a module wired to the board. A heater or `temperature-sensor` names it as its `sensor`.",
+      "name": "rtd",
+      "open": false,
+      "parent": "",
+      "props": [
+        {
+          "count": 1,
+          "help": "The board's `rtd`, `<device>:<rtd>`; not with `kind=` and `cs=`",
+          "kind": "rtd",
+          "many": false,
+          "name": "from",
+          "repeat": "single",
+          "required": false,
+          "type": "socket"
+        },
+        {
+          "count": 1,
+          "enum": [
+            "max31865"
+          ],
+          "help": "The chip of a module wired to the board",
+          "many": false,
+          "name": "kind",
+          "repeat": "single",
+          "required": false,
+          "type": "enum"
+        },
+        {
+          "count": 1,
+          "help": "The module's chip select pin, `<device>:<pin>`",
+          "kind": "pin",
+          "many": false,
+          "name": "cs",
+          "repeat": "single",
+          "required": false,
+          "type": "socket"
+        },
+        {
+          "count": 1,
+          "help": "The printer `spi-bus` it is on, with no driver and no accelerometer on its wires",
+          "kind": "spi-bus",
+          "many": false,
+          "name": "bus",
+          "repeat": "single",
+          "required": true,
+          "type": "ref"
+        }
+      ],
+      "repeat": "keyed",
+      "required": false,
+      "values": [
+        {
+          "count": 1,
+          "help": "Wires to the sensor: 2, 3 or 4; the board's or module's jumpers must match",
+          "many": false,
+          "name": "wires",
+          "range": [
+            2.0,
+            4.0
+          ],
+          "repeat": "single",
+          "required": true,
+          "type": "u32"
+        },
+        {
+          "count": 1,
+          "help": "Reference resistor: about 430 for a PT100, 4300 for a PT1000 (default: the board file's; required for a module)",
+          "many": false,
+          "name": "reference-ohm",
+          "range": [
+            100.0,
+            20000.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "ohm"
+        },
+        {
+          "count": 1,
+          "default": 50,
+          "help": "Mains frequency the chip's filter rejects: 50 or 60",
+          "many": false,
+          "name": "mains-hz",
+          "range": [
+            50.0,
+            60.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "args": [
+        {
+          "count": 1,
           "help": "Its name",
           "many": false,
           "name": "name",
@@ -2654,7 +2763,7 @@
       "props": [
         {
           "count": 1,
-          "help": "The board `thermistor`, `<device>:<thermistor>`",
+          "help": "The board `thermistor`, `<device>:<thermistor>`, or the name of an `rtd` node",
           "kind": "thermistor",
           "many": false,
           "name": "sensor",
@@ -3343,7 +3452,7 @@
       "args": [
         {
           "count": 1,
-          "help": "Name a driver's or accelerometer's `bus=` refers to",
+          "help": "Name a driver's, accelerometer's or rtd's `bus=` refers to",
           "many": false,
           "name": "name",
           "repeat": "single",
@@ -3354,7 +3463,7 @@
       "children": [],
       "doc": "config.md#spi-buses",
       "example": "spi-bus \"drivers\" from=\"main:SPI1-BUS\"",
-      "help": "An SPI bus the device's firmware opens, for TMC5160 drivers or an accelerometer: a board bus by `from=`, or the driver bus's three pins bit-banged. One per device; no children.",
+      "help": "An SPI bus the device's firmware opens, for TMC5160 drivers, an accelerometer or `rtd` converters: a board bus by `from=`, or three pins bit-banged (the driver bus's, or any for an rtd). One per device, and one more for its rtds; no children.",
       "name": "spi-bus",
       "open": false,
       "parent": "",
@@ -3371,7 +3480,7 @@
         },
         {
           "count": 1,
-          "help": "SCK pin as `<device>:<pin>` (bit-banged; only the board driver bus's wires)",
+          "help": "SCK pin as `<device>:<pin>` (bit-banged; the board driver bus's wires, or any for an rtd)",
           "kind": "pin",
           "many": false,
           "name": "sck",

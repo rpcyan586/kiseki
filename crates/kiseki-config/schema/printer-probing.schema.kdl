@@ -21,11 +21,11 @@ node "i2c-bus" parent="" repeat="keyed" {
 }
 
 node "spi-bus" parent="" repeat="keyed" {
-    help "An SPI bus the device's firmware opens, for TMC5160 drivers or an accelerometer: a board bus by `from=`, or the driver bus's three pins bit-banged. One per device; no children."
+    help "An SPI bus the device's firmware opens, for TMC5160 drivers, an accelerometer or `rtd` converters: a board bus by `from=`, or three pins bit-banged (the driver bus's, or any for an rtd). One per device, and one more for its rtds; no children."
     doc "config.md#spi-buses"
-    arg "name" type="name" required=#true help="Name a driver's or accelerometer's `bus=` refers to"
+    arg "name" type="name" required=#true help="Name a driver's, accelerometer's or rtd's `bus=` refers to"
     prop "from" type="socket" kind="spi-bus" help="A board `spi-bus` as `<device>:<bus>`: its wiring; not with the pins"
-    prop "sck" type="socket" kind="pin" help="SCK pin as `<device>:<pin>` (bit-banged; only the board driver bus's wires)"
+    prop "sck" type="socket" kind="pin" help="SCK pin as `<device>:<pin>` (bit-banged; the board driver bus's wires, or any for an rtd)"
     prop "miso" type="socket" kind="pin" help="MISO pin as `<device>:<pin>` (bit-banged)"
     prop "mosi" type="socket" kind="pin" help="MOSI pin as `<device>:<pin>` (bit-banged)"
     example #"""

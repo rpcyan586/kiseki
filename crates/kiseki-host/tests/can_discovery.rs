@@ -743,7 +743,8 @@ fn thermal_dev(clock: &Clock, bus: &MemCanBus, id: &str, uid: &[u8]) -> SimHandl
                 series: 0.0,
                 bits: 12,
                 oversample: 16,
-            },
+            }
+            .into(),
             plant: None,
         }],
         ..SimThermalSpec::default()

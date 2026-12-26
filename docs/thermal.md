@@ -679,6 +679,63 @@ not fall must never abort). For MCU, driver and electronics-bay cooling.
   `kiseki-thermal/src/cooling.rs`, `kiseki-machine/tests/integration/periph.rs`. Not
   hwtest 180.
 
+
+## RTD converters
+
+A PT100 or PT1000 on a MAX31865 is read over SPI by an `rtd` node, which a
+heater or `temperature-sensor` on the same device names as its `sensor`:
+
+```kdl
+spi-bus "rtd" from="tool:SPI1-BUS"
+rtd "nozzle-rtd" from="tool:PT100" bus="rtd" { wires 2; }
+heater "hotend" output="tool:HE0" sensor="nozzle-rtd" { sensor-type "pt100"; /* ... */ }
+```
+
+A module wired to the board is
+`rtd "<name>" kind="max31865" cs="main:@PC9" bus="rtd" { wires 3; reference-ohm 430; }`.
+
+| Child | Default | Meaning |
+|---|---|---|
+| `wires` | required | 2, 3 or 4, as wired; the jumpers or switches at the chip must match |
+| `reference-ohm` | the board file's; required for a module | the reference resistor: about 430 Ω for a PT100, 4300 Ω for a PT1000 |
+| `mains-hz` | 50 | mains frequency the chip's filter rejects, 50 or 60 |
+
+`wires` and `mains-hz` are built into the image; `reference-ohm` is the
+host's and needs no new image.
+
+**Channels.** The converters follow the board's thermistor inputs in the
+thermal report, which has four channels. A board with four or more
+thermistor inputs, used or not, has none left and refuses an `rtd` (the
+Octopus and the Manta M8P have five).
+
+**The bus.** It is bit-banged on the wires of the board bus, or on three
+pins (`sck=`, `miso=`, `mosi=`). A device has one bus for its rtds beside
+its other `spi-bus`, and the two share no wire. A bus whose wires also reach
+the driver of a motor in use is refused, whatever driver that is: on many
+boards the socket SPI lines are the address pins of a TMC2209 module.
+
+**Sensor types.** `pt100`, `pt1000`, or `points` whose resistance rises. The
+sensor's resistance at `max-temp` + 40 °C (a `temperature-sensor`: at
+`max-temp`) stays below 98 % of the reference.
+
+**Faults.** The device checks a converter's readings with the same rules as
+an ADC channel's. The driver reads the chip's settings back with every
+conversion and publishes nothing when they are wrong; it publishes the end
+of the scale when the chip's fault bits stand in two cycles in a row. A
+cycle is under 83 ms.
+
+| Converter | Fault | On the simulator | Bound |
+|---|---|---|---|
+| open sensor, broken lead | `SensorRange` | 0.38 s | 0.75 s |
+| shorted sensor | `SensorRange` | 0.38 s | 0.75 s |
+| silent (no power, a broken bus wire) | `SensorStale` | 0.71 s | 0.75 s |
+
+The bounds are three cycles or three reports of 250 ms. After a start or a
+reset the chip sits out one cycle while its bias settles. A reset in the
+middle of a cycle leaves at most three cycles (0.25 s) between two readings;
+`SensorStale` needs two reports in a row without one, so neither a start nor
+a reset raises it.
+
 ## LEDs on PWM outputs (`led`)
 
 User decision 2026-11-30.

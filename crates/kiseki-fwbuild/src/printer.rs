@@ -77,6 +77,17 @@ pub fn resolve_stm32(
     let fw: &FirmwareConfig = &d.firmware;
     let fail =
         |o: &Origin, what: String| -> String { format!("device `{}`: {what} ({})", d.name, at(o)) };
+    // The build scripts' refusal: the firmware has no task for them.
+    if let Some((_, _, from)) = derived
+        .options
+        .iter()
+        .find(|(k, _, _)| *k == OptionKey::Rtd)
+    {
+        return Err(format!(
+            "device `{}`: {from}: this firmware does not read an RTD converter yet",
+            d.name
+        ));
+    }
     // The unused motors as derived (the firmware node's and the motors no
     // stepper uses), as the build script parks them.
     let derived_unused = derived

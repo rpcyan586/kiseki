@@ -35,8 +35,10 @@ pub mod firmware_options;
 pub mod gantry_level;
 pub mod gcode_offset;
 pub(crate) mod i2c_bus;
+pub mod rtd;
 pub(crate) mod spi_bus;
 pub use i2c_bus::I2cBus as I2cBusConfig;
+pub use rtd::RtdConfig;
 pub use spi_bus::SpiBusConfig;
 pub mod kinematics;
 pub mod load_cell;
@@ -1432,6 +1434,8 @@ pub struct PrinterConfig {
     pub exclude_object: exclude_object::ExcludeObjectConfig,
     /// Accelerometers (`accelerometer`; at most one per device).
     pub accelerometers: Vec<accelerometer::AccelerometerConfig>,
+    /// RTD converters (`rtd`), in channel order per device.
+    pub rtds: Vec<RtdConfig>,
     /// Load cells (`load-cell`; at most one per device).
     pub load_cells: Vec<load_cell::LoadCellConfig>,
     /// Declared SPI buses (`spi-bus`; at most one per device: the board's
@@ -2687,6 +2691,8 @@ pub struct FirmwareView {
     pub neopixels: Vec<FirmwareNeopixel>,
     /// Accelerometers (each device's image reads the one it carries).
     pub accelerometers: Vec<accelerometer::AccelerometerConfig>,
+    /// RTD converters (`rtd`), in channel order per device.
+    pub rtds: Vec<RtdConfig>,
     /// Load cells (each device's image reads the one it carries).
     pub load_cells: Vec<load_cell::LoadCellConfig>,
     /// The declared SPI buses (`spi-bus`): each opens its device's SPI
@@ -2783,6 +2789,7 @@ fn build_firmware(
     let mut raw_buses = Vec::new();
     let mut raw_accels = Vec::new();
     let mut raw_load_cells = Vec::new();
+    let mut raw_rtds = Vec::new();
     let mut raw_spi = Vec::new();
     let mut raw_steppers = Vec::new();
     let mut raw_mirror = None;
@@ -2801,6 +2808,7 @@ fn build_firmware(
             Top::EddyProbe(p) => raw_probes.push(p),
             Top::I2cBus(b) => raw_buses.push(b),
             Top::Accelerometer(a) => raw_accels.push(a),
+            Top::Rtd(r) => raw_rtds.push(r),
             Top::LoadCell(l) => raw_load_cells.push(l),
             Top::Skipped(Some(r)) => {
                 let name = it.name.unwrap_or_default();
@@ -2821,7 +2829,7 @@ fn build_firmware(
         &mut e,
     );
     for (node, r) in &sensor_uses {
-        thermal::refuse_rp2040_rtd(&mut e, &devices, node, r);
+        thermal::refuse_board_rtd(&mut e, &devices, node, r);
     }
     let dev_names: Vec<String> = devices.iter().map(|d| d.name.clone()).collect();
     let mut find = |e: &mut Errs, r: &Ref| -> Option<usize> {
@@ -2876,7 +2884,11 @@ fn build_firmware(
             });
         }
     }
-    let spi_buses = spi_bus::resolve(&devices, &mut find, raw_spi, &mut e);
+    let rtd_buses: Vec<String> = raw_rtds
+        .iter()
+        .map(|r: &rtd::RawRtd| r.bus.0.clone())
+        .collect();
+    let spi_buses = spi_bus::resolve(&devices, &mut find, &rtd_buses, raw_spi, &mut e);
     let accelerometers =
         accelerometer::resolve_sensors(&devices, &mut find, &spi_buses, raw_accels, &mut e);
     // The Z motors' devices, as far as the config names them (the full
@@ -3007,6 +3019,38 @@ fn build_firmware(
             }
         }
     }
+    // Board mode drives every motor but the ones it is told to leave.
+    let rtd_motors: Vec<(usize, String, String)> = if board_mode {
+        devices
+            .iter()
+            .enumerate()
+            .flat_map(|(di, d)| {
+                let unused = d.firmware.unused_motors.as_ref();
+                d.board
+                    .steppers()
+                    .filter(move |(r, _)| !unused.is_some_and(|u| u.value.contains(&r.name)))
+                    .map(move |(r, _)| (di, r.name.clone(), String::new()))
+            })
+            .collect()
+    } else {
+        motors_used
+            .iter()
+            .filter_map(|u| {
+                let (r, _) = devices[u.0].board.steppers().nth(usize::from(u.1))?;
+                Some((u.0, r.name.clone(), format!("stepper `{}`", u.2)))
+            })
+            .collect()
+    };
+    let rtds = rtd::resolve(
+        &devices,
+        &mut find,
+        &mut no_claim,
+        &spi_buses,
+        &rtd_motors,
+        &accelerometers,
+        raw_rtds,
+        &mut e,
+    );
     socket_modules.sort_by_key(|m| (m.device, m.motor));
     let motor_groups = if board_mode {
         board_mode_groups(&mut e, &devices)
@@ -3028,6 +3072,7 @@ fn build_firmware(
             eddy_probe: eddy,
             neopixels,
             accelerometers,
+            rtds,
             load_cells,
             spi_buses,
             i2c_buses: buses,
@@ -4356,6 +4401,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     let mut raw_eddy_probes = Vec::new();
     let mut raw_i2c_buses = Vec::new();
     let mut raw_spi_buses = Vec::new();
+    let mut raw_rtds = Vec::new();
     let mut raw_ztilt = None;
     let mut raw_probing = None;
     let mut raw_gcode_offset = None;
@@ -4402,6 +4448,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             Top::Probing(p) => raw_probing = Some(p),
             Top::GcodeOffset(g) => raw_gcode_offset = Some(g),
             Top::ExcludeObject(g) => raw_exclude_object = Some(g),
+            Top::Rtd(r) => raw_rtds.push(r),
             Top::Accelerometer(a) => raw_accels.push(a),
             Top::LoadCell(l) => raw_load_cells.push(l),
             Top::ResonanceTest(r) => raw_resonance_test = Some(r),
@@ -4620,7 +4667,17 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     }
     // Declared SPI buses (`spi-bus`): their pins are claimed; a TMC5160
     // names its bus below.
-    let spi_buses = spi_bus::resolve(&devices, &mut |e, r| find_dev(e, r), raw_spi_buses, &mut e);
+    let rtd_buses: Vec<String> = raw_rtds
+        .iter()
+        .map(|r: &rtd::RawRtd| r.bus.0.clone())
+        .collect();
+    let spi_buses = spi_bus::resolve(
+        &devices,
+        &mut |e, r| find_dev(e, r),
+        &rtd_buses,
+        raw_spi_buses,
+        &mut e,
+    );
     for b in &spi_buses {
         for p in &b.pins {
             claim(
@@ -5551,10 +5608,37 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             .collect::<Vec<_>>(),
         &mut e,
     );
+    let (accelerometers, resonance_test) = accelerometer::resolve(
+        &devices,
+        &mut find,
+        &spi_buses,
+        raw_accels,
+        raw_resonance_test,
+        kin.as_ref().map_or(0.0, |k| k.max_accel),
+        &mut warnings,
+        &mut e,
+    );
+    let rtds = rtd::resolve(
+        &devices,
+        &mut find,
+        &mut claim,
+        &spi_buses,
+        &steppers
+            .iter()
+            .map(|s| {
+                let user = format!("stepper `{}`", s.name);
+                (s.motor.device, s.motor.name.clone(), user)
+            })
+            .collect::<Vec<_>>(),
+        &accelerometers,
+        raw_rtds,
+        &mut e,
+    );
     let (heaters, sensors, fans) = thermal::resolve(
         &devices,
         &mut find,
         &mut claim,
+        &rtds,
         (raw_heaters, raw_fans, raw_sensors),
         &steppers.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
         &mut e,
@@ -5628,16 +5712,6 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             None => {}
         }
     }
-    let (accelerometers, resonance_test) = accelerometer::resolve(
-        &devices,
-        &mut find,
-        &spi_buses,
-        raw_accels,
-        raw_resonance_test,
-        kin.as_ref().map_or(0.0, |k| k.max_accel),
-        &mut warnings,
-        &mut e,
-    );
     let mut eddy_probe = eddy_probe::resolve(
         &devices,
         &mut find,
@@ -5990,6 +6064,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         gcode_offset: raw_gcode_offset.unwrap_or_default(),
         exclude_object: raw_exclude_object.unwrap_or_default(),
         accelerometers,
+        rtds,
         load_cells,
         spi_buses,
         i2c_buses,

@@ -20,9 +20,10 @@
 //! opened all the same (user decision 2026-12-08). The pin form is only the
 //! wires of the board's driver SPI bus (the `spi-bus` its TMC5160 and
 //! socket entries name), bit-banged instead of the board's hardware SPI:
-//! the firmware has no bit-banged master for anything else. One bus per
+//! or any pins for a bus an `rtd` names. One bus per
 //! device (one `spi-bus` build option): a device does not drive SPI drivers
-//! and an accelerometer at once.
+//! and an accelerometer at once. Its rtds are on a second one, with wires
+//! of its own (build option `rtd-bus`).
 
 use crate::{Errs, Origin, Ref, parse};
 use kiseki_board::model::{BusKind, DriverKind, ResourceKind, Stepper as BoardStepper};
@@ -156,12 +157,14 @@ pub fn driver_bus(b: &kiseki_board::Board) -> Option<(String, [String; 3])> {
 }
 
 /// Resolve the printer's `spi-bus` nodes against the devices: the board
-/// bus or the pins, one printer bus per board bus and per wire set, one
-/// per device (one SPI bus per image); the pin form only on the wires of
-/// the board's driver SPI bus.
+/// bus or the pins, one printer bus per board bus and per wire set. A
+/// device has at most one that an `rtd` names (`rtd_buses`) and one other;
+/// the pin form is for an rtd's, or on the wires of the board's driver SPI
+/// bus.
 pub(crate) fn resolve(
     devices: &[crate::DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
+    rtd_buses: &[String],
     raw: Vec<RawSpiBus>,
     e: &mut Errs,
 ) -> Vec<SpiBusConfig> {
@@ -284,7 +287,11 @@ pub(crate) fn resolve(
             }
         };
         let dev_name = &devices[resolved.device].name;
-        if let Some(o) = out.iter().find(|o| o.device == resolved.device) {
+        let for_rtd = |name: &String| rtd_buses.contains(name);
+        let rtd = for_rtd(&resolved.name);
+        if let Some(o) = out.iter().find(|o| {
+            o.device == resolved.device && (o.pins == resolved.pins || for_rtd(&o.name) == rtd)
+        }) {
             let same = o.pins == resolved.pins;
             e.at(
                 &resolved.origin,
@@ -295,11 +302,11 @@ pub(crate) fn resolve(
                     )
                 } else {
                     format!(
-                        "spi-bus `{}`: device `{dev_name}` already has spi-bus `{}`; one SPI bus per device is supported",
+                        "spi-bus `{}`: device `{dev_name}` already has spi-bus `{}`; one SPI bus per device is supported, and one more for its rtds",
                         resolved.name, o.name
                     )
                 },
-                Some("one `spi-bus` per device".into()),
+                Some("one `spi-bus` per device, and one more that its `rtd` nodes name".into()),
             );
             continue;
         }
@@ -307,6 +314,7 @@ pub(crate) fn resolve(
         let b = &devices[resolved.device].board;
         let drivers = driver_bus(b);
         if resolved.board_bus.is_none()
+            && !rtd
             && !drivers
                 .as_ref()
                 .is_some_and(|(_, pins)| *pins == resolved.pins)
@@ -317,7 +325,7 @@ pub(crate) fn resolve(
             e.at(
                 &resolved.origin,
                 format!(
-                    "spi-bus `{}` (SCK {}, MISO {}, MOSI {}): the pin form is only the board's driver SPI bus, bit-banged",
+                    "spi-bus `{}` (SCK {}, MISO {}, MOSI {}): the pin form is only the board's driver SPI bus, bit-banged, or an rtd's",
                     resolved.name, resolved.pins[0], resolved.pins[1], resolved.pins[2]
                 ),
                 Some(match (on_these, &drivers) {

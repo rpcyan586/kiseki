@@ -11,7 +11,7 @@ use kiseki_board::model::ResourceKind;
 use kiseki_kdl::kdl::KdlNode;
 use kiseki_kdl::*;
 use kiseki_thermal::pid::PidGains;
-use kiseki_thermal::sensor::{Curve, Divider};
+use kiseki_thermal::sensor::{Curve, Divider, RtdConverter, SensorModel};
 
 /// ADC resolution assumed for config-time checks (the device reports its
 /// own at bring-up, which the machine uses).
@@ -486,6 +486,53 @@ impl HeaterKind {
     }
 }
 
+/// What a sensor is wired to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SensorInput {
+    /// A board `thermistor`: a pull-up divider on the MCU's ADC.
+    Divider {
+        /// Effective pull-up, Ω (jumpers applied).
+        pullup: f64,
+        /// Series resistance in the sensor leg, Ω.
+        series: f64,
+    },
+    /// An `rtd` node's converter.
+    Rtd {
+        /// Reference resistor, Ω.
+        reference: f64,
+    },
+}
+
+impl SensorInput {
+    /// Raw value to temperature for `curve` on this input.
+    pub fn model(&self, curve: &Curve, bits: u8, oversample: u8) -> SensorModel {
+        let curve = curve.clone();
+        match *self {
+            Self::Divider { pullup, series } => Divider {
+                curve,
+                pullup,
+                series,
+                bits,
+                oversample,
+            }
+            .into(),
+            Self::Rtd { reference } => RtdConverter { curve, reference }.into(),
+        }
+    }
+}
+
+/// "a 4700 Ω pull-up", "an rtd converter with a 430 Ω reference".
+impl std::fmt::Display for SensorInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Divider { pullup, .. } => write!(f, "a {pullup} Ω pull-up"),
+            Self::Rtd { reference } => {
+                write!(f, "an rtd converter with a {reference} Ω reference")
+            }
+        }
+    }
+}
+
 /// A heater.
 #[derive(Clone, Debug)]
 pub struct HeaterConfig {
@@ -493,16 +540,14 @@ pub struct HeaterConfig {
     pub name: String,
     /// Output (board `heater`).
     pub output: ThermalRef,
-    /// Sensor (board `thermistor`), on the same device.
+    /// Sensor (board `thermistor`, or an `rtd` node), on the same device.
     pub sensor: ThermalRef,
     /// Sensor type as written.
     pub sensor_type: String,
     /// Sensor curve.
     pub curve: Curve,
-    /// Effective pull-up, Ω (jumpers applied).
-    pub pullup: f64,
-    /// Series resistance in the sensor leg, Ω.
-    pub series: f64,
+    /// What turns its resistance into a raw value.
+    pub input: SensorInput,
     /// Below: sensor fault (open NTC reads very cold). °C.
     pub min_temp: f64,
     /// Hard limit, °C: the device shuts the heater down at it.
@@ -531,15 +576,10 @@ pub struct HeaterConfig {
 }
 
 impl HeaterConfig {
-    /// The divider for a device ADC (`bits`, conversions per report).
-    pub fn divider(&self, bits: u8, oversample: u8) -> Divider {
-        Divider {
-            curve: self.curve.clone(),
-            pullup: self.pullup,
-            series: self.series,
-            bits,
-            oversample,
-        }
+    /// Raw value to temperature, for a device whose ADC has `bits` and sums
+    /// `oversample` conversions per report.
+    pub fn model(&self, bits: u8, oversample: u8) -> SensorModel {
+        self.input.model(&self.curve, bits, oversample)
     }
 }
 
@@ -615,16 +655,14 @@ pub struct CoolFan {
 pub struct SensorConfig {
     /// Name.
     pub name: String,
-    /// Input (board `thermistor`).
+    /// Input (board `thermistor`, or an `rtd` node).
     pub sensor: ThermalRef,
     /// Sensor type as written.
     pub sensor_type: String,
     /// Sensor curve.
     pub curve: Curve,
-    /// Effective pull-up, Ω (jumpers applied).
-    pub pullup: f64,
-    /// Series resistance in the sensor leg, Ω.
-    pub series: f64,
+    /// What turns its resistance into a raw value.
+    pub input: SensorInput,
     /// A reading below is a sensor fault (open NTC), °C.
     pub min_temp: f64,
     /// A reading above is a sensor fault (shorted NTC), °C.
@@ -634,15 +672,10 @@ pub struct SensorConfig {
 }
 
 impl SensorConfig {
-    /// The divider for a device ADC (`bits`, conversions per report).
-    pub fn divider(&self, bits: u8, oversample: u8) -> Divider {
-        Divider {
-            curve: self.curve.clone(),
-            pullup: self.pullup,
-            series: self.series,
-            bits,
-            oversample,
-        }
+    /// Raw value to temperature, for a device whose ADC has `bits` and sums
+    /// `oversample` conversions per report.
+    pub fn model(&self, bits: u8, oversample: u8) -> SensorModel {
+        self.input.model(&self.curve, bits, oversample)
     }
 }
 
@@ -826,29 +859,136 @@ pub(crate) struct RawSensor {
 }
 
 /// The firmware view's check of a heater's or temperature sensor's input
-/// `r` (`node`: its type and name): refused when it is an `rtd` amplifier
-/// on an RP2040 device, whose image has no SPI bus to read it on.
+/// `r` (`node`: its type and name): a board `rtd` is not named directly.
 /// Everything else about the node is the full load's.
-pub(crate) fn refuse_rp2040_rtd(e: &mut Errs, devices: &[DeviceConfig], node: &str, r: &Ref) {
-    let Some(d) = devices.iter().find(|d| d.name == r.device) else {
-        return;
-    };
-    let rp = kiseki_board::build_target::build_target(&d.board.mcu.chip)
-        .is_some_and(|t| t.family == kiseki_board::build_target::ChipFamily::Rp2040);
-    let rtd = d
-        .board
-        .resource(&r.resource)
-        .is_some_and(|x| matches!(x.kind, ResourceKind::Rtd(_)));
-    if rp && rtd {
+pub(crate) fn refuse_board_rtd(e: &mut Errs, devices: &[DeviceConfig], node: &str, r: &Ref) {
+    let res = devices
+        .iter()
+        .find(|d| d.name == r.device)
+        .and_then(|d| d.board.resource(&r.resource));
+    if res.is_some_and(|x| matches!(x.kind, ResourceKind::Rtd(_))) {
+        let (dev, name) = (&r.device, &r.resource);
         e.at(
             &r.origin,
-            format!(
-                "{node}: `{}:{}` is an rtd input: the RP2040 image has no SPI bus and cannot read it",
-                r.device, r.resource
-            ),
-            Some(format!("use a thermistor input of board {}", d.board.id)),
+            format!("{node}: `{dev}:{name}` is an rtd converter, which needs an `rtd` node"),
+            Some(format!(
+                "declare it and name the node: `rtd \"<name>\" from=\"{dev}:{name}\" bus=\"<spi-bus>\" {{ wires 2; }}` and `sensor=\"<name>\"`"
+            )),
         );
     }
+}
+
+/// The device channel and wiring of a `sensor=` (`user`: the node): an
+/// `rtd` node by name, or a board thermistor, whose pin is claimed.
+#[allow(clippy::too_many_arguments)] // the resolver's state
+fn input_of(
+    devices: &[DeviceConfig],
+    find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
+    claim: &mut dyn FnMut(&mut Errs, &Origin, usize, &str, String),
+    rtds: &[crate::RtdConfig],
+    user: &str,
+    r: &Ref,
+    origin: &Origin,
+    e: &mut Errs,
+    warnings: &mut Vec<kiseki_kdl::Diagnostic>,
+) -> Option<(ThermalRef, SensorInput)> {
+    if r.device.is_empty() {
+        let name = &r.resource;
+        let Some(t) = rtds.iter().find(|t| t.name == *name) else {
+            let names: Vec<&str> = rtds.iter().map(|t| t.name.as_str()).collect();
+            e.at(
+                &r.origin,
+                format!("{user}: no rtd named `{name}`{}", e.found(name, "rtd")),
+                Some(format!(
+                    "{}a board thermistor is `<device>:<thermistor>`; rtds: {}",
+                    did_you_mean(name, names.iter().copied()),
+                    if names.is_empty() {
+                        "none".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                )),
+            );
+            return None;
+        };
+        let at = ThermalRef {
+            device: t.device,
+            index: t.index,
+            name: t.name.clone(),
+        };
+        let input = SensorInput::Rtd {
+            reference: t.reference,
+        };
+        return Some((at, input));
+    }
+    let before = e.0.len();
+    refuse_board_rtd(e, devices, user, r);
+    if e.0.len() > before {
+        return None;
+    }
+    let sen = lookup(devices, find_dev, e, r, "thermistor")?;
+    let Some(ResourceKind::Thermistor(th)) = devices[sen.device]
+        .board
+        .resource(&sen.name)
+        .map(|x| &x.kind)
+    else {
+        return None;
+    };
+    claim(e, origin, sen.device, th.pin.as_str(), user.to_string());
+    let dev = &devices[sen.device];
+    let pullup = pullup_of(dev, th, user, &sen.name, origin, warnings);
+    let series = f64::from(th.series_ohm);
+    Some((sen, SensorInput::Divider { pullup, series }))
+}
+
+/// Highest share of the converter's scale the top of a sensor's range may
+/// reach.
+const RTD_TOP_OF_SCALE: f64 = 0.98;
+
+/// A PT100 on a reference above this (Ω) uses under a tenth of the scale:
+/// the reference is a PT1000's.
+const PT100_MAX_REFERENCE: f64 = 2_000.0;
+
+/// Refuses a sensor an `rtd` cannot read up to `top` °C, or on a reference
+/// resistor that is another sensor's. Returns whether it passed.
+fn rtd_fits(
+    e: &mut Errs,
+    origin: &Origin,
+    user: &str,
+    ty: &str,
+    curve: &Curve,
+    input: &SensorInput,
+    top: f64,
+) -> bool {
+    let SensorInput::Rtd { reference } = *input else {
+        return true;
+    };
+    let r = curve.resistance(top);
+    let (what, help) = if !curve.rising() {
+        (
+            format!("sensor type `{ty}` is a thermistor, which an rtd converter does not read"),
+            "use `pt100`, `pt1000` or `points` whose resistance rises",
+        )
+    } else if r / reference > RTD_TOP_OF_SCALE {
+        (
+            format!(
+                "sensor `{ty}` has {r:.0} Ω at {top} °C, beyond {:.0} % of the rtd's {reference} Ω reference",
+                RTD_TOP_OF_SCALE * 100.0
+            ),
+            "a PT1000 needs a reference of about 4300 Ω (the board's or module's switch, and `reference-ohm`)",
+        )
+    } else if matches!(curve, Curve::Platinum { r0 } if *r0 <= 100.0)
+        && reference > PT100_MAX_REFERENCE
+    {
+        (
+            format!("sensor `{ty}` on the rtd's {reference} Ω reference, which is a PT1000's"),
+            "a PT100 takes a reference of about 430 Ω (the board's or module's switch, and `reference-ohm`)",
+        )
+    } else {
+        return true;
+    };
+    e.at(origin, format!("{user}: {what}"), Some(help.into()));
+    false
 }
 
 /// A `max-power` child: above 0 up to 1. 0 is an error, not a silent
@@ -1168,7 +1308,7 @@ fn control(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<ControlConfig> {
 
 pub(crate) fn heater(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<RawHeater> {
     let output = req(ctx, node, "output").and_then(|e| parse::reference(ctx, e));
-    let sensor = req(ctx, node, "sensor").and_then(|e| parse::reference(ctx, e));
+    let sensor = req(ctx, node, "sensor").and_then(|e| parse::sensor_reference(ctx, e));
     let mut h = RawHeater {
         name,
         kind: None,
@@ -1576,7 +1716,7 @@ fn cool(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<RawCool> {
 }
 
 pub(crate) fn sensor(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<RawSensor> {
-    let sensor = req(ctx, node, "sensor").and_then(|e| parse::reference(ctx, e));
+    let sensor = req(ctx, node, "sensor").and_then(|e| parse::sensor_reference(ctx, e));
     let mut s = RawSensor {
         name,
         sensor,
@@ -1728,10 +1868,12 @@ pub(crate) fn toolhead_heaters(
 }
 
 /// Resolve heaters and fans against the devices' boards.
+#[allow(clippy::too_many_arguments)] // the resolver's state
 pub(crate) fn resolve(
     devices: &[crate::DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
     claim: &mut dyn FnMut(&mut Errs, &Origin, usize, &str, String),
+    rtds: &[crate::RtdConfig],
     raw: (Vec<RawHeater>, Vec<RawFan>, Vec<RawSensor>),
     steppers: &[String],
     e: &mut Errs,
@@ -1766,7 +1908,10 @@ pub(crate) fn resolve(
         let Some(out) = lookup(devices, find_dev, e, o, "heater") else {
             continue;
         };
-        let Some(sen) = lookup(devices, find_dev, e, s, "thermistor") else {
+        let user = format!("heater `{}`", h.name);
+        let Some((sen, input)) = input_of(
+            devices, find_dev, claim, rtds, &user, s, &h.origin, e, warnings,
+        ) else {
             continue;
         };
         if out.device != sen.device {
@@ -1774,30 +1919,16 @@ pub(crate) fn resolve(
                 &s.origin,
                 format!(
                     "heater `{}`: output and sensor are on different devices (`{}`, `{}`)",
-                    h.name, o.device, s.device
+                    h.name, o.device, devices[sen.device].name
                 ),
                 Some("the device binds every heater to a sensor it reads itself, so its safety checks need no host; use a thermistor on the heater's board".into()),
             );
             continue;
         }
         let board = &devices[out.device].board;
-        let user = format!("heater `{}`", h.name);
-        for r in [&out, &sen] {
-            if let Some(p) = board.resource(&r.name).and_then(|x| x.kind.pin()) {
-                claim(e, &h.origin, out.device, p.as_str(), user.clone());
-            }
+        if let Some(p) = board.resource(&out.name).and_then(|x| x.kind.pin()) {
+            claim(e, &h.origin, out.device, p.as_str(), user.clone());
         }
-        let Some(ResourceKind::Thermistor(th)) = board.resource(&sen.name).map(|r| &r.kind) else {
-            continue;
-        };
-        let pullup = pullup_of(
-            &devices[out.device],
-            th,
-            &format!("heater `{}`", h.name),
-            &sen.name,
-            &h.origin,
-            warnings,
-        );
         let kind = kind_of(&h);
         let bed = kind.bed_like();
         let mut runaway = RunawayConfig::defaults(kind);
@@ -2064,8 +2195,7 @@ pub(crate) fn resolve(
             sensor: sen,
             sensor_type: st,
             curve,
-            pullup,
-            series: f64::from(th.series_ohm),
+            input,
             min_temp: h.min_temp,
             max_temp,
             max_target,
@@ -2095,8 +2225,19 @@ pub(crate) fn resolve(
         ) {
             continue;
         }
-        // Resolution and range checks on the divider.
-        let d = cfg.divider(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
+        if !rtd_fits(
+            e,
+            h.spots.at(&["sensor-type", "max-temp"]),
+            &user,
+            &cfg.sensor_type,
+            &cfg.curve,
+            &cfg.input,
+            max_temp + 40.0,
+        ) {
+            continue;
+        }
+        // Resolution and range checks on the raw scale.
+        let d = cfg.model(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
         let full = d.raw_full();
         let hot = d.raw(max_temp);
         let cold = d.raw(h.min_temp);
@@ -2113,8 +2254,8 @@ pub(crate) fn resolve(
             e.at(
                 h.spots.at(&["sensor-type", "max-temp", "min-temp"]),
                 format!(
-                    "heater `{}`: sensor `{}` with a {} Ω pull-up cannot tell {} °C from {max_temp} °C on a {}-bit ADC",
-                    h.name, cfg.sensor_type, pullup, h.min_temp, CHECK_ADC_BITS
+                    "heater `{}`: sensor `{}` with {} cannot tell {} °C from {max_temp} °C on a {}-bit ADC",
+                    h.name, cfg.sensor_type, cfg.input, h.min_temp, CHECK_ADC_BITS
                 ),
                 Some("check the sensor type and the board's pull-up (jumpers)".into()),
             );
@@ -2178,25 +2319,12 @@ pub(crate) fn resolve(
             );
             continue;
         }
-        let Some(sen) = lookup(devices, find_dev, e, r, "thermistor") else {
-            continue;
-        };
-        let board = &devices[sen.device].board;
         let user = format!("temperature-sensor `{}`", s.name);
-        if let Some(p) = board.resource(&sen.name).and_then(|x| x.kind.pin()) {
-            claim(e, &s.origin, sen.device, p.as_str(), user.clone());
-        }
-        let Some(ResourceKind::Thermistor(th)) = board.resource(&sen.name).map(|r| &r.kind) else {
+        let Some((sen, input)) = input_of(
+            devices, find_dev, claim, rtds, &user, r, &s.origin, e, warnings,
+        ) else {
             continue;
         };
-        let pullup = pullup_of(
-            &devices[sen.device],
-            th,
-            &user,
-            &sen.name,
-            &s.origin,
-            warnings,
-        );
         if s.max_temp <= s.min_temp + 10.0 {
             e.at(
                 s.spots.at(&["max-temp", "min-temp"]),
@@ -2213,8 +2341,7 @@ pub(crate) fn resolve(
             sensor: sen,
             sensor_type: st,
             curve,
-            pullup,
-            series: f64::from(th.series_ohm),
+            input,
             min_temp: s.min_temp,
             max_temp: s.max_temp,
             origin: s.origin.clone(),
@@ -2231,13 +2358,24 @@ pub(crate) fn resolve(
         ) {
             continue;
         }
-        let d = cfg.divider(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
+        if !rtd_fits(
+            e,
+            s.spots.at(&["sensor-type", "max-temp"]),
+            &user,
+            &cfg.sensor_type,
+            &cfg.curve,
+            &cfg.input,
+            s.max_temp,
+        ) {
+            continue;
+        }
+        let d = cfg.model(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
         if (d.raw(s.max_temp) - d.raw(s.min_temp)).abs() < 64.0 {
             e.at(
                 s.spots.at(&["sensor-type", "max-temp", "min-temp"]),
                 format!(
-                    "{user}: sensor `{}` with a {} Ω pull-up cannot tell {} °C from {} °C on a {}-bit ADC",
-                    cfg.sensor_type, pullup, s.min_temp, s.max_temp, CHECK_ADC_BITS
+                    "{user}: sensor `{}` with {} cannot tell {} °C from {} °C on a {}-bit ADC",
+                    cfg.sensor_type, cfg.input, s.min_temp, s.max_temp, CHECK_ADC_BITS
                 ),
                 Some("check the sensor type and the board's pull-up (jumpers)".into()),
             );
@@ -2507,10 +2645,10 @@ pub(crate) fn summary(c: &crate::PrinterConfig) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     for h in &c.heaters {
-        let d = h.divider(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
+        let d = h.model(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
         let _ = writeln!(
             s,
-            "  heater {}: {}:{} (heater {}), sensor {}:{} (ADC {}) {} on {} Ω pull-up, {}..{} °C, {}, {:.2} °C/code at max-temp",
+            "  heater {}: {}:{} (heater {}), sensor {}:{} (channel {}) {} on {}, {}..{} °C, {}, {:.2} °C/code at max-temp",
             h.name,
             c.devices[h.output.device].name,
             h.output.name,
@@ -2519,7 +2657,7 @@ pub(crate) fn summary(c: &crate::PrinterConfig) -> String {
             h.sensor.name,
             h.sensor.index,
             h.sensor_type,
-            h.pullup,
+            h.input,
             h.min_temp,
             h.max_temp,
             match &h.control {
@@ -2540,13 +2678,13 @@ pub(crate) fn summary(c: &crate::PrinterConfig) -> String {
     for t in &c.sensors {
         let _ = writeln!(
             s,
-            "  temperature-sensor {}: {}:{} (ADC {}) {} on {} Ω pull-up, valid {}..{} °C",
+            "  temperature-sensor {}: {}:{} (channel {}) {} on {}, valid {}..{} °C",
             t.name,
             c.devices[t.sensor.device].name,
             t.sensor.name,
             t.sensor.index,
             t.sensor_type,
-            t.pullup,
+            t.input,
             t.min_temp,
             t.max_temp
         );

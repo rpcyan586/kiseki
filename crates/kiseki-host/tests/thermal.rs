@@ -31,7 +31,7 @@ fn setup() -> (Client<VirtualLink>, SimHandle) {
         thermal: SimThermalSpec {
             plants: vec![PlantParams::hotend()],
             channels: vec![SimChannelSpec {
-                divider: divider(),
+                divider: divider().into(),
                 plant: Some(0),
             }],
             heaters: vec![Some(0)],

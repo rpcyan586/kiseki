@@ -302,6 +302,10 @@ fn main() {
              accelerometer is read by the STM32G0 and STM32F103 firmware only so far)",
         );
     }
+    // The converters' task is not built yet: no image may claim one.
+    if opt(OptionKey::RtdBus).is_some() || opt(OptionKey::Rtd).is_some() {
+        fail("`rtd`: this firmware does not read an RTD converter yet");
+    }
     // No USB-to-CAN bridge on the RP2040: an image must not claim it (in
     // the build hash).
     kiseki_fw_support::chip::can_bridge_refusal(&mcu.chip, opts.get(OptionKey::CanBridge))

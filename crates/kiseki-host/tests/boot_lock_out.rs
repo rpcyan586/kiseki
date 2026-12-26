@@ -36,7 +36,7 @@ fn locked_out_at_boot_identifies_reports_refuses_and_enters_bootloader() {
             thermal: SimThermalSpec {
                 plants: vec![PlantParams::hotend()],
                 channels: vec![SimChannelSpec {
-                    divider: divider.clone(),
+                    divider: divider.clone().into(),
                     plant: Some(0),
                 }],
                 heaters: vec![Some(0)],

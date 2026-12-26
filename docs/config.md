@@ -1865,14 +1865,18 @@ stepper "y" motor="main:Y" { driver bus="drivers"; }   // a soldered TMC5160
 ```
 
 * `from=` names any board SPI bus (pins next to it refused); the pin form
-  is only the wires of the board's driver SPI bus, bit-banged (other pins
-  are refused naming the `from=` to write). No children.
+  is the wires of the board's driver SPI bus, bit-banged (other pins
+  are refused naming the `from=` to write), or any free pins for a bus an
+  `rtd` names. No children.
 * One per board bus, per wire set and per device (one SPI bus per device:
-  the drivers' or the accelerometer's).
+  the drivers' or the accelerometer's), and one more that the device's
+  `rtd` nodes name, on wires of its own
+  ([thermal.md](thermal.md#rtd-converters)).
 * Every TMC5160 and `accelerometer` names it with `bus=`; an undeclared
   or wrong bus, or `bus=` on a driver without SPI, is a load error and
   refused by `cargo fw`. An unnamed declared bus is accepted and opened.
-* Build option `spi-bus` (board bus name, or `@<sck>,@<miso>,@<mosi>`);
+* Build option `spi-bus`, or `rtd-bus` for the rtds' (board bus name, or
+  `@<sck>,@<miso>,@<mosi>`);
   no declaration, no bus in the image.
 
 #### Rules

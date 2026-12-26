@@ -1751,6 +1751,10 @@ impl Thermal for SimHal {
             .map(|t| t.spec.channels.len() as u8)
             .unwrap_or(0)
     }
+    fn adc_paced(&self, ch: u8) -> bool {
+        let g = self.thermal.lock();
+        g.is_ok_and(|t| t.is_rtd(usize::from(ch)))
+    }
     fn adc_read(&mut self, ch: u8) -> Option<u16> {
         self.thermal_now()?.convert(usize::from(ch))
     }

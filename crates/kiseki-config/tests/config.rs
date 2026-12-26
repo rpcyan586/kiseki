@@ -1788,7 +1788,10 @@ toolhead "t0" { heater "hotend"; }
     let h = &c.heaters[0];
     // HB comes first in the board file: heater index 0; HE0 is 1.
     assert_eq!((h.output.index, h.sensor.index), (1, 0));
-    assert_eq!(h.pullup, 4700.0);
+    assert!(matches!(
+        h.input,
+        kiseki_config::thermal::SensorInput::Divider { pullup: 4700.0, .. }
+    ));
     assert_eq!(
         (h.kind, c.heaters[1].kind),
         (HeaterKind::Hotend, HeaterKind::Bed)

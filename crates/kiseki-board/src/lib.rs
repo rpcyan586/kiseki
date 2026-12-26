@@ -51,6 +51,7 @@ pub mod device;
 mod inputs;
 pub mod model;
 mod parse;
+pub mod rtd;
 pub mod timers;
 
 /// The board file's schema files (`schema/board.schema.kdl`), name and

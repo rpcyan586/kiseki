@@ -14,7 +14,7 @@ use kiseki_host::HostError;
 use kiseki_host::trigger::Device;
 use kiseki_link::BlockingLink;
 use kiseki_proto::*;
-use kiseki_thermal::sensor::Divider;
+use kiseki_thermal::sensor::SensorModel;
 
 /// One fan's state.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,7 +76,7 @@ pub(crate) struct LedRt {
 
 pub(crate) struct SensorRt {
     pub cfg: kiseki_config::SensorConfig,
-    divider: Divider,
+    model: SensorModel,
     pub temp: Option<f64>,
     pub fault: Option<String>,
     /// Device tick of the last report that carried this sensor (any
@@ -309,7 +309,7 @@ impl Peripherals {
             }
             sensors.push(SensorRt {
                 cfg: t.clone(),
-                divider: t.divider(info.adc_bits, info.oversample),
+                model: t.model(info.adc_bits, info.oversample),
                 temp: None,
                 fault: None,
                 reported: None,
@@ -335,8 +335,8 @@ impl Peripherals {
                 let h = heaters.iter().find(|h| h.cfg.name == *hn)?;
                 (h.cfg.sensor.device == dev).then(|| FanLink {
                     channel: h.cfg.sensor.index,
-                    rising: h.divider.rising(),
-                    raw_on: h.divider.raw(*t).round() as u16,
+                    rising: h.sensor.rising(),
+                    raw_on: h.sensor.raw(*t).round() as u16,
                     duty: duty16(f.on_duty * f.max_power),
                 })
             });
@@ -357,22 +357,22 @@ impl Peripherals {
             // the target, when it reads the sensor itself.
             let link = link.or_else(|| {
                 let (c, src) = cool.as_ref()?;
-                let (sd, channel, divider) = match *src {
+                let (sd, channel, model) = match *src {
                     CoolSource::Sensor(i) => {
                         let t = &sensors[i];
-                        (t.cfg.sensor.device, t.cfg.sensor.index, &t.divider)
+                        (t.cfg.sensor.device, t.cfg.sensor.index, &t.model)
                     }
                     CoolSource::Heater(i) => {
                         let h = &heaters[i];
-                        (h.cfg.sensor.device, h.cfg.sensor.index, &h.divider)
+                        (h.cfg.sensor.device, h.cfg.sensor.index, &h.sensor)
                     }
                 };
                 // Only when the host's own law can reach full duty (see
                 // `COOL_BACKSTOP_ABOVE_TARGET_C`).
                 (sd == dev && c.p.max_duty * f.max_power >= 1.0).then(|| FanLink {
                     channel,
-                    rising: divider.rising(),
-                    raw_on: divider
+                    rising: model.rising(),
+                    raw_on: model
                         .raw(c.p.target + COOL_BACKSTOP_ABOVE_TARGET_C)
                         .round()
                         .clamp(0.0, 65_534.0) as u16,
@@ -612,7 +612,7 @@ impl Peripherals {
                     let raw = r.raw.get(usize::from(t.cfg.sensor.index)).copied();
                     let temp = raw
                         .filter(|&v| v != RAW_INVALID)
-                        .map(|v| t.divider.temperature(f64::from(v)));
+                        .map(|v| t.model.temperature(f64::from(v)));
                     let fault = match temp {
                         None => Some("no conversion (ADC stalled?)".to_string()),
                         Some(v) if !v.is_finite() || v < t.cfg.min_temp => Some(format!(

@@ -305,11 +305,27 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
     // the config uses it. No declaration, no option: the image
     // leaves the bus and its pins alone, and its build hash stays what it
     // was. The loader allows one per device.
+    let rtds: Vec<&crate::RtdConfig> = view.rtds.iter().filter(|r| r.device == index).collect();
     for b in view.spi_buses.iter().filter(|b| b.device == index) {
         let node = format!("spi-bus \"{}\" ({})", b.name, at(&b.origin));
+        if rtds.iter().any(|r| r.bus == b.name) {
+            // The rtds' bus: its wires, and how each converter is wired. The
+            // reference resistor is the host's alone: it changes no image.
+            let specs: Vec<_> = rtds.iter().map(|r| r.spec.clone()).collect();
+            let from = rtds
+                .iter()
+                .map(|r| format!("rtd \"{}\" ({})", r.name, at(&r.origin)));
+            out.set(OptionKey::RtdBus, b.option_value(), node);
+            out.set(
+                OptionKey::Rtd,
+                kiseki_board::rtd::render_rtds(&specs),
+                from.collect::<Vec<_>>().join(", "),
+            );
+            continue;
+        }
         if rp {
             return Err(format!(
-                "device `{}`: {node} is on an RP2040 device: the RP2040 image has no SPI bus",
+                "device `{}`: {node} is on an RP2040 device: the RP2040 image has no SPI bus but one its `rtd` nodes name",
                 d.name
             ));
         }
@@ -836,6 +852,7 @@ impl crate::PrinterConfig {
                 })
                 .collect(),
             accelerometers: self.accelerometers.clone(),
+            rtds: self.rtds.clone(),
             spi_buses: self.spi_buses.clone(),
             i2c_buses: self.i2c_buses.clone(),
             socket_modules: {

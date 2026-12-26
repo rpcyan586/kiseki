@@ -66,6 +66,8 @@ option_keys! {
     CanBridge, "can-bridge", false;
     I2cBus, "i2c-bus", false;
     SpiBus, "spi-bus", false;
+    RtdBus, "rtd-bus", false;
+    Rtd, "rtd", false;
     Accelerometer, "accelerometer", false;
     LoadCell, "load-cell", false;
     Watchdog, "watchdog", false;
@@ -1080,10 +1082,17 @@ pub fn canonical_value(key: OptionKey, v: &str) -> Option<String> {
         OptionKey::StepEdges => dflt(v.trim(), "rising"),
         OptionKey::HardwarePwm => dflt(v.trim(), "on"),
         OptionKey::HeatWithoutWatchdog => dflt(v.trim(), "0"),
+        // Parsed and rendered when it parses; the order is the channels'.
+        OptionKey::Rtd => match crate::rtd::parse_rtds(v) {
+            Ok(r) => Some(crate::rtd::render_rtds(&r)).filter(|s| !s.is_empty()),
+            Err(_) => list(v),
+        },
         // No bus is the same as leaving the option out.
-        OptionKey::SpiBus | OptionKey::I2cBus | OptionKey::Accelerometer | OptionKey::LoadCell => {
-            list(v).filter(|s| s != "off")
-        }
+        OptionKey::SpiBus
+        | OptionKey::RtdBus
+        | OptionKey::I2cBus
+        | OptionKey::Accelerometer
+        | OptionKey::LoadCell => list(v).filter(|s| s != "off"),
         OptionKey::CanBitrate => match v.trim().parse::<u32>() {
             Ok(1_000_000) => None,
             Ok(n) => Some(n.to_string()),

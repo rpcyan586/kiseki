@@ -49,6 +49,8 @@ pub(crate) enum Top {
     /// errors are reported).
     Plugin(Option<Box<crate::plugin::PluginConfig>>),
     Accelerometer(crate::accelerometer::RawAccelerometer),
+    /// `rtd`.
+    Rtd(crate::rtd::RawRtd),
     LoadCell(crate::load_cell::RawLoadCell),
     ResonanceTest(crate::accelerometer::RawResonanceTest),
     StepperMirror(crate::stepper_mirror::RawStepperMirror),
@@ -103,13 +105,14 @@ pub(crate) const NAMED_TYPES: &[&str] = &[
     "led",
     "neopixel",
     "accelerometer",
+    "rtd",
     "load-cell",
     "toolhead",
     crate::macros::NODE,
     crate::plugin::NODE,
 ];
 
-pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, quad-gantry-level, bed-mesh, gcode-offset, exclude-object, accelerometer, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
+pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, quad-gantry-level, bed-mesh, gcode-offset, exclude-object, accelerometer, rtd, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
 
 /// Top-level node types of the planned vocabulary that this format version
 /// does not have yet (reported as such rather than as typos).
@@ -145,7 +148,7 @@ const HOMING_CHILDREN: &str = "direction, position, speed, second-speed, second-
 
 /// What a parse keeps: the whole config, or only what a firmware build needs
 /// (`device`, the buses and their users' bus facts: `i2c-bus`, `spi-bus`,
-/// `eddy-probe`, `accelerometer`, `load-cell`, a `stepper`'s motor and driver;
+/// `eddy-probe`, `accelerometer`, `rtd`, `load-cell`, a `stepper`'s motor and driver;
 /// `neopixel` and `stepper-mirror`; every other top-level node, and every other child of those,
 /// is skipped unread, so a placeholder elsewhere does not stop a build).
 /// The layering itself runs over the whole tree in both modes, so a merge
@@ -171,6 +174,7 @@ const FIRMWARE_TYPES: &[&str] = &[
     "eddy-probe",
     "neopixel",
     "accelerometer",
+    "rtd",
     "load-cell",
     "stepper-mirror",
 ];
@@ -274,7 +278,8 @@ pub(crate) fn parse_items(ctx: &mut Ctx<'_>, nodes: &[KdlNode], mode: Mode) -> V
                         .find(|e| e.name().is_none())
                         .and_then(|e| e.value().as_string())
                 {
-                    // Not an error when it is no reference: the full load's.
+                    // A bare name is an `rtd` node's; whether there is one
+                    // is the full load's check.
                     let sensor = node
                         .entry("sensor")
                         .filter(|_| matches!(ty, "heater" | "temperature-sensor"))
@@ -597,6 +602,12 @@ fn parse_top(ctx: &mut Ctx<'_>, node: &KdlNode, mode: Mode) -> Option<Item> {
             let a = crate::accelerometer::accelerometer(ctx, node, name.clone())?;
             ("accelerometer", Some(name), Top::Accelerometer(a))
         }
+        "rtd" => {
+            shape(ctx, node, 1, &["from", "kind", "cs", "bus"], true);
+            let name = name_arg(ctx, node)?;
+            let r = crate::rtd::rtd(ctx, node, name.clone())?;
+            ("rtd", Some(name), Top::Rtd(r))
+        }
         "load-cell" => {
             shape(ctx, node, 1, &["from"], true);
             let name = name_arg(ctx, node)?;
@@ -794,6 +805,20 @@ pub(crate) fn reference(ctx: &mut Ctx<'_>, e: &KdlEntry) -> Option<Ref> {
             );
             None
         }
+    }
+}
+
+/// A `sensor=`: a reference, or the bare name of an `rtd` node (a [`Ref`]
+/// without a device).
+pub(crate) fn sensor_reference(ctx: &mut Ctx<'_>, e: &KdlEntry) -> Option<Ref> {
+    let name = e.value().as_string().filter(|s| !s.is_empty());
+    match name.filter(|s| !s.contains(':')) {
+        Some(s) => Some(Ref {
+            device: String::new(),
+            resource: s.to_string(),
+            origin: ctx.origin(e.span().offset()),
+        }),
+        None => reference(ctx, e),
     }
 }
 

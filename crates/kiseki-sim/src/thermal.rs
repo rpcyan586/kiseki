@@ -7,16 +7,34 @@
 //! the host inverts, seeded ADC noise, fans on PWM outputs, and fault injection.
 
 use kiseki_thermal::plant::{Plant, PlantParams};
-use kiseki_thermal::sensor::Divider;
+use kiseki_thermal::sensor::{Divider, SensorModel};
 
 /// One simulated ADC channel.
 #[derive(Debug, Clone)]
 pub struct SimChannelSpec {
     /// The divider on the board (its `oversample` is ignored: the device
-    /// sums conversions itself).
-    pub divider: Divider,
+    /// sums conversions itself), or an RTD converter, which delivers a
+    /// reading per [`RTD_CYCLE_S`].
+    pub divider: SensorModel,
     /// Plant whose sensor this channel reads (`None`: ambient).
     pub plant: Option<usize>,
+}
+
+/// Longest cycle of the firmware's MAX31865 driver, s: it bounds the
+/// readings' pace from below.
+pub const RTD_CYCLE_S: f64 = 0.083;
+
+/// Cycles in a row a converter's fault bits stand before the driver
+/// publishes the end of the scale (the driver's `FAULT_CYCLES`).
+const RTD_FAULT_CYCLES: u32 = 2;
+
+/// Where an RTD channel's driver is.
+#[derive(Debug, Clone, Copy, Default)]
+struct RtdPace {
+    /// Cycles finished since boot.
+    cycles: u64,
+    /// Finished with the fault bits set, in a row.
+    faulted: u32,
 }
 
 /// What the simulated device's thermal side has.
@@ -43,7 +61,7 @@ pub enum ChannelFault {
     Open,
     /// Sensor shorted (reads 0).
     Short,
-    /// The ADC stalls (no new conversions).
+    /// The ADC stalls, or the converter is silent (no new conversions).
     Stalled,
 }
 
@@ -81,6 +99,7 @@ pub struct SimThermal {
     /// Time of each heater's level changes, for duty measurements:
     /// accumulated on-seconds per heater.
     pub heater_on_secs: Vec<f64>,
+    rtd: Vec<RtdPace>,
     rng: u64,
 }
 
@@ -103,6 +122,7 @@ impl SimThermal {
             cutoffs: 0,
             time: 0.0,
             heater_on_secs: vec![0.0; n],
+            rtd: vec![RtdPace::default(); c],
             rng: spec.seed | 1,
             spec,
         }
@@ -148,23 +168,68 @@ impl SimThermal {
         ((self.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) * self.spec.noise_codes
     }
 
-    /// One conversion of channel `ch` now.
+    /// Channel `ch` is an RTD converter's.
+    pub fn is_rtd(&self, ch: usize) -> bool {
+        let spec = self.spec.channels.get(ch);
+        spec.is_some_and(|c| matches!(c.divider, SensorModel::Rtd(_)))
+    }
+
+    /// The reading the driver of an RTD channel published since the last
+    /// call, if any: the first cycle after boot only sets the chip up.
+    fn rtd_reading(&mut self, ch: usize) -> Option<u16> {
+        let done = (self.time / RTD_CYCLE_S) as u64;
+        let fault = self.channel_fault.get(ch).copied().flatten();
+        let pace = self.rtd.get_mut(ch)?;
+        if done <= pace.cycles {
+            return None;
+        }
+        let first = pace.cycles == 0;
+        pace.cycles = done;
+        if first || fault == Some(ChannelFault::Stalled) {
+            return None;
+        }
+        if let Some(f) = fault {
+            pace.faulted += 1;
+            let end = if f == ChannelFault::Open {
+                kiseki_thermal::sensor::RTD_RAW_FULL as u16
+            } else {
+                0
+            };
+            return (pace.faulted >= RTD_FAULT_CYCLES).then_some(end);
+        }
+        pace.faulted = 0;
+        let t = self.channel_temp(ch);
+        // Two raw units per code, noise in codes.
+        let raw = self.spec.channels.get(ch)?.divider.raw(t) + 2.0 * self.noise();
+        Some(((raw / 2.0).round() * 2.0).clamp(0.0, kiseki_thermal::sensor::RTD_RAW_FULL) as u16)
+    }
+
+    /// What the sensor on channel `ch` is at, °C.
+    fn channel_temp(&self, ch: usize) -> f64 {
+        let plant = self.spec.channels.get(ch).and_then(|c| c.plant);
+        match plant.and_then(|p| self.plants.get(p)) {
+            Some(p) => p.sensor,
+            None => self.spec.plants.first().map_or(22.0, |p| p.ambient),
+        }
+    }
+
+    /// One conversion of channel `ch` now (an RTD converter: its driver's
+    /// reading, if there is a new one).
     pub fn convert(&mut self, ch: usize) -> Option<u16> {
-        let spec = self.spec.channels.get(ch)?.clone();
-        let full = f64::from((1u32 << spec.divider.bits.min(16)) - 1);
+        let SensorModel::Divider(divider) = self.spec.channels.get(ch)?.divider.clone() else {
+            return self.rtd_reading(ch);
+        };
+        let full = f64::from((1u32 << divider.bits.min(16)) - 1);
         match self.channel_fault.get(ch).copied().flatten() {
             Some(ChannelFault::Open) => return Some(full as u16),
             Some(ChannelFault::Short) => return Some(0),
             Some(ChannelFault::Stalled) => return None,
             None => {}
         }
-        let t = match spec.plant.and_then(|p| self.plants.get(p)) {
-            Some(p) => p.sensor,
-            None => self.spec.plants.first().map_or(22.0, |p| p.ambient),
-        };
+        let t = self.channel_temp(ch);
         let one = Divider {
             oversample: 1,
-            ..spec.divider
+            ..divider
         };
         let mean = one.raw(t) + 0.5;
         let code = (mean + self.noise()).floor().clamp(0.0, full);

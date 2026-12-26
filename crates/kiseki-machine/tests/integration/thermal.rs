@@ -1021,9 +1021,11 @@ fn sensor_reading_low_is_caught_by_the_model() {
             }
         });
         let (m, sim) = up_lag(&cfg, lag);
-        sim.device(0).thermal().lock().unwrap().spec.channels[0]
-            .divider
-            .pullup = pullup;
+        if let kiseki_thermal::sensor::SensorModel::Divider(d) =
+            &mut sim.device(0).thermal().lock().unwrap().spec.channels[0].divider
+        {
+            d.pullup = pullup;
+        }
         m.set_temperature("hotend", 200.0).unwrap();
         let clk = m.clock().clone();
         let t0 = clk.now();
@@ -1920,4 +1922,68 @@ fn a_fast_hotend_is_calibrated_and_prints() {
     let w = m.take_thermal_warnings();
     assert!(w.is_empty(), "{w:?}");
     m.shutdown().unwrap();
+}
+
+/// The fixture's hotend read by a MAX31865 module on the SKR's SPI1 wires,
+/// for a `pt100` on 430 Ω or a `pt1000` on 4300 Ω.
+fn rtd_config(test: &str, ty: &str) -> PrinterConfig {
+    let reference = if ty == "pt100" { 430 } else { 4300 };
+    config(test, |t| {
+        let t = t.replacen("sensor=\"main:TH0\"", "sensor=\"nozzle-rtd\"", 1);
+        let i = t.find("sensor=\"nozzle-rtd\"").unwrap();
+        let from = i + t[i..].find("sensor-type").unwrap();
+        let to = from + t[from..].find(['\n', ';']).unwrap();
+        format!(
+            "{}sensor-type \"{ty}\"{}\nspi-bus \"rtd\" from=\"main:SPI1-BUS\"\n\
+             rtd \"nozzle-rtd\" kind=\"max31865\" cs=\"main:@PD9\" bus=\"rtd\" {{ wires 2; reference-ohm {reference}; }}\n",
+            &t[..from],
+            &t[to..]
+        )
+    })
+}
+
+/// A PT100 and a PT1000 on an RTD converter heat, hold and stay without a
+/// fault, from a target set right after bring-up.
+#[test]
+fn an_rtd_converter_heats_and_holds() {
+    for ty in ["pt100", "pt1000"] {
+        let cfg = rtd_config(&format!("rtd-{ty}"), ty);
+        assert_eq!(cfg.heaters[0].sensor.index, 2, "after the two thermistors");
+        let (m, sim) = up(&cfg);
+        m.set_temperature("hotend", 200.0).unwrap();
+        let (_, lo, hi) = watch(&m, 240.0, 180.0);
+        println!("{ty}: {lo:.2}..{hi:.2} °C after 180 s");
+        assert!(lo > 195.0 && hi < 205.0, "{ty}: {lo}..{hi}");
+        assert!(!matches!(m.state(), State::Faulted(_)));
+        let real = sim.device(0).thermal().lock().unwrap().plants[HOTEND_PLANT].sensor;
+        assert!((temp(&m, "hotend") - real).abs() < 0.5);
+    }
+}
+
+/// An open, shorted or silent converter turns the heater off within the
+/// bounds docs/thermal.md states, at every phase of the report period.
+#[test]
+fn rtd_converter_faults_turn_the_heater_off() {
+    let cfg = rtd_config("rtd-faults", "pt100");
+    for (fault, code, bound) in [
+        (ChannelFault::Open, "SensorRange", 700),
+        (ChannelFault::Short, "SensorRange", 700),
+        (ChannelFault::Stalled, "SensorStale", 1_000),
+    ] {
+        let mut worst = Duration::ZERO;
+        for phase in 0..6 {
+            let (m, sim) = up(&cfg);
+            let clk = m.clock().clone();
+            m.set_temperature("hotend", 200.0).unwrap();
+            clk.sleep(Duration::from_millis(20_000 + 43 * phase));
+            let th = sim.device(0).thermal();
+            th.lock().unwrap().channel_fault[2] = Some(fault);
+            let (dt, why) = faulted_within(&m, Duration::from_secs(5));
+            worst = worst.max(dt);
+            assert!(why.contains(code) || why.contains("SensorJump"), "{why}");
+            assert!(!th.lock().unwrap().heater_on[HOTEND], "{fault:?}");
+        }
+        println!("rtd {fault:?}: heater off within {worst:?}");
+        assert!(worst <= Duration::from_millis(bound), "{fault:?} {worst:?}");
+    }
 }

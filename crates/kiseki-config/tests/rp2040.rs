@@ -334,20 +334,20 @@ fn an_rp2040_reads_no_rtd() {
     for (extra, want) in [
         (
             heater("PT100"),
-            "heater `hotend`: `main:PT100` is an rtd input",
+            "heater `hotend`: `main:PT100` is an rtd converter",
         ),
         (
             probe.to_string(),
-            "temperature-sensor `chamber`: `main:PT100` is an rtd input",
+            "temperature-sensor `chamber`: `main:PT100` is an rtd converter",
         ),
     ] {
         let p = sht36("rtd", &extra);
         let e = PrinterConfig::load_firmware(&p, &opts())
             .unwrap_err()
             .to_string();
-        assert!(e.contains(want) && e.contains("cannot read it"), "{e}");
+        assert!(e.contains(want) && e.contains("rtd \"<name>\""), "{e}");
         let e = PrinterConfig::load(&p, &opts()).unwrap_err().to_string();
-        assert!(e.contains("not a thermistor"), "{e}");
+        assert!(e.contains(want), "{e}");
     }
     // Nothing else of the node is read: placeholders stay buildable.
     for extra in [

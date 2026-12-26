@@ -8,7 +8,7 @@ node "heater" parent="" repeat="keyed" {
     doc "config.md#heaters-and-fans"
     arg "name" type="name" required=#true help="Its name (`bed`, `hotend` and `chamber` also set the kind; a toolhead's heater is a hotend)"
     prop "output" type="socket" kind="heater" required=#true help="The board `heater` it switches, `<device>:<heater>`"
-    prop "sensor" type="socket" kind="thermistor" required=#true help="The board `thermistor` on the same device, `<device>:<thermistor>`"
+    prop "sensor" type="socket" kind="thermistor" required=#true help="The board `thermistor` on the same device, `<device>:<thermistor>`, or the name of an `rtd` node there"
     value "kind" type="enum" enum="bed hotend chamber other" help="What it heats: `hotend` takes the hotend's safety defaults, the others the bed's. Default: `hotend` for a toolhead's heater, else from the name, else `other`"
     value "min-temp" type="f64" unit="C" default=0 range="-100..100" help="Colder reads as an open sensor"
     value "max-temp" type="f64" unit="C" range="30..500" required=#true help="Hard limit: the device shuts the heater down at it. At least 10 °C above `min-temp`"
@@ -78,11 +78,29 @@ node "runaway" parent="heater" {
 
 // ------------------------------------------------------- temperature-sensor
 
+node "rtd" parent="" repeat="keyed" {
+    help "A MAX31865 with a PT100 or PT1000 on it, the board's own or a module wired to the board. A heater or `temperature-sensor` names it as its `sensor`."
+    doc "thermal.md#rtd-converters"
+    arg "name" type="name" required=#true help="Name a `sensor=` refers to"
+    prop "from" type="socket" kind="rtd" help="The board's `rtd`, `<device>:<rtd>`; not with `kind=` and `cs=`"
+    prop "kind" type="enum" enum="max31865" help="The chip of a module wired to the board"
+    prop "cs" type="socket" kind="pin" help="The module's chip select pin, `<device>:<pin>`"
+    prop "bus" type="ref" kind="spi-bus" required=#true help="The printer `spi-bus` it is on, with no driver and no accelerometer on its wires"
+    value "wires" type="u32" required=#true range="2..4" help="Wires to the sensor: 2, 3 or 4; the board's or module's jumpers must match"
+    value "reference-ohm" type="f64" unit="ohm" range="100..20000" help="Reference resistor: about 430 for a PT100, 4300 for a PT1000 (default: the board file's; required for a module)"
+    value "mains-hz" type="u32" default=50 range="50..60" help="Mains frequency the chip's filter rejects: 50 or 60"
+    example #"""
+        rtd "nozzle-rtd" from="tool:PT100" bus="rtd" {
+            wires 2
+        }
+        """#
+}
+
 node "temperature-sensor" parent="" repeat="keyed" {
     help "A board thermistor without a heater (a chamber, a coil, a drive bay): read and shown, and usable by a `cool` fan."
     doc "thermal.md#temperature-sensors-without-a-heater-temperature-sensor"
     arg "name" type="name" required=#true help="Its name"
-    prop "sensor" type="socket" kind="thermistor" required=#true help="The board `thermistor`, `<device>:<thermistor>`"
+    prop "sensor" type="socket" kind="thermistor" required=#true help="The board `thermistor`, `<device>:<thermistor>`, or the name of an `rtd` node"
     value "min-temp" type="f64" unit="C" default=-20 range="-100..100" help="Lowest plausible reading (outside: a warning, never a fault)"
     value "max-temp" type="f64" unit="C" default=150 range="30..500" help="Highest plausible reading, at least 10 °C above `min-temp` (outside: a warning, never a fault)"
     example #"""

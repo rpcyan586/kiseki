@@ -24,7 +24,7 @@ use kiseki_thermal::control::{BangBang, ControlInput, Controller, ModelControlle
 use kiseki_thermal::model::{Sample, ThermalModel};
 use kiseki_thermal::monitor::{Alarm, Monitor, MonitorParams, melt_duty};
 use kiseki_thermal::pid::{Pid, PidGains};
-use kiseki_thermal::sensor::Divider;
+use kiseki_thermal::sensor::SensorModel;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -147,7 +147,7 @@ pub(crate) struct HeaterRt {
     pub cfg: HeaterConfig,
     /// The device configuration sent at connect (re-sent to re-arm).
     device_cfg: kiseki_proto::HeaterConfig,
-    pub divider: Divider,
+    pub sensor: SensorModel,
     controller: Box<dyn Controller>,
     model: Option<ThermalModel>,
     model_fan: Option<usize>,
@@ -299,10 +299,10 @@ impl HeaterRt {
                 ),
             ));
         }
-        let divider = h.divider(info.adc_bits, info.oversample);
+        let sensor = h.model(info.adc_bits, info.oversample);
         let per_s = f64::from(devs[dev].info.caps.tick_rate_hz.max(1))
             / f64::from(info.report_ticks.max(1));
-        let dc = device_config(h, &divider, per_s);
+        let dc = device_config(h, &sensor, per_s);
         devs[dev]
             .client
             .configure_heater(&dc)
@@ -315,7 +315,7 @@ impl HeaterRt {
         Ok(HeaterRt {
             cfg: h.clone(),
             device_cfg: dc,
-            divider,
+            sensor,
             controller,
             model,
             model_fan,
@@ -398,7 +398,7 @@ impl HeaterRt {
         };
         h.temp = raw
             .filter(|&v| v != RAW_INVALID)
-            .map(|v| h.divider.temperature(f64::from(v)));
+            .map(|v| h.sensor.temperature(f64::from(v)));
         let fan = h
             .model_fan
             .and_then(|i| fans.get(i))
@@ -562,7 +562,7 @@ impl HeaterRt {
             temp: h.temp,
             target: h.target,
             duty: h.applied,
-            resolution: h.temp.map(|t| h.divider.resolution(t)),
+            resolution: h.temp.map(|t| h.sensor.resolution(t)),
             control: if h.manual.is_some() {
                 "calibration"
             } else {
@@ -656,10 +656,10 @@ pub(crate) fn monitor_params(h: &HeaterConfig) -> MonitorParams {
 }
 
 /// The device-side configuration of heater `h`: every limit converted to
-/// raw units with its divider (PROPOSED numbers in docs/thermal.md).
+/// raw units with its sensor model (PROPOSED numbers in docs/thermal.md).
 pub(crate) fn device_config(
     h: &HeaterConfig,
-    d: &Divider,
+    d: &SensorModel,
     reports_per_s: f64,
 ) -> kiseki_proto::HeaterConfig {
     let r = |t: f64| d.raw(t);
@@ -686,7 +686,7 @@ pub(crate) fn device_config(
         raw_hot: clamp16(hot),
         max_duty: duty16(h.max_power),
         pwm_period_ms: h.pwm_period_ms,
-        max_jump: clamp16(jump.max(f64::from(d.oversample))),
+        max_jump: clamp16(jump.max(d.raw_noise_floor())),
         // Within the device's cap whatever its report rate (the config
         // bounds `stuck-time` at 4 reports/s, fw-core's rate).
         stuck_reports: (rw.stuck_time * reports_per_s)
@@ -696,7 +696,7 @@ pub(crate) fn device_config(
             min_duty: duty16(0.9 * h.max_power).max(1),
             window_ms: (rw.device_window * 1000.0).round() as u32,
             // At least one ADC code: below that the rule would see noise.
-            min_rise: clamp16(rise.max(f64::from(d.oversample))),
+            min_rise: clamp16(rise.max(d.raw_noise_floor())),
         },
     }
 }
@@ -739,7 +739,7 @@ mod tests {
                 .unwrap();
         for (name, rising) in [("hotend", true), ("bed", false)] {
             let h = cfg.heaters.iter().find(|h| h.name == name).unwrap();
-            let d = h.divider(12, 16);
+            let d = h.model(12, 16);
             let c = device_config(h, &d, 4.0);
             assert_eq!(c.rising, rising, "{name}");
             assert!(
@@ -817,7 +817,7 @@ mod tests {
             kiseki_config::PrinterConfig::load(root.join("configs/printers/sovol-zero.kdl"), &o)
                 .unwrap();
         let mut h = cfg.heaters[0].clone();
-        let d = h.divider(12, 16);
+        let d = h.model(12, 16);
         h.runaway.stuck_time = kiseki_proto::MAX_STUCK_REPORTS as f64 / 4.0;
         assert_eq!(
             device_config(&h, &d, 4.0).stuck_reports,
