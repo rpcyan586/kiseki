@@ -22,7 +22,7 @@ Every node and value, with its limits, is in the reference,
 | [An example printer configuration](03c-example-printer.md) | the config of a real Ender 3 with two boards, section by section |
 | [Your own printer's file](03d-your-own-printers-file.md) | the configs that come with Kiseki, your own file on top of one, saved data, checking a config |
 | [Devices and links](03e-devices-and-links.md) | `device`, `link`, device ids, jumpers, buses, `machine` |
-| [Motion](03f-motion.md) | `kinematics`, `stepper`, `extruder`, `axis`, endstops, homing, input shaping |
+| [Motion](03f-motion.md) | `kinematics`, `stepper`, `extruder`, `axis`, endstops, homing, input shaping, `bed-bounds` |
 | [Heaters, fans and lights](03g-heaters-fans-and-lights.md) | `heater`, `fan`, `temperature-sensor`, `led`, `neopixel` |
 | [Probes and bed levelling](03h-probes-and-bed-levelling.md) | kinds of probe, `probing`, `bed-mesh`, `z-tilt` |
 | [Other settings](03i-other-settings.md) | the G-code offset, excluded objects, macros, the accelerometer, plugins |

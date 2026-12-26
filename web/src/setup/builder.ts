@@ -33,6 +33,7 @@ const GROUP_OF: Record<string, GroupId> = {
   kinematics: 'motion',
   stepper: 'motion',
   axis: 'motion',
+  'bed-bounds': 'motion',
   toolhead: 'toolhead',
   'stepper-mirror': 'extras',
   heater: 'thermal',

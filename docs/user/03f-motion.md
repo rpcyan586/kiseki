@@ -2,8 +2,9 @@
 
 This page describes the nodes that make the printer move: `kinematics`,
 which names the machine's geometry; `stepper`, one for each motor;
-`toolhead`, with its extruder; and `axis`, with its endstop, its homing and its input
-shaper. Read
+`toolhead`, with its extruder; and `axis`, with its endstop, its homing
+and its input shaper. It also describes `bed-bounds`, the area you can
+print on. Read
 [Boards and printers](03-printer-configuration.md#boards-and-printers)
 first. The snippets come from
 `configs/printers/ender3-skr-mini-test-fixture.kdl` unless the text says
@@ -233,6 +234,25 @@ A printer has three `axis` nodes, named `x`, `y` and `z`.
 `position-min` and `position-max` are the axis's travel limits. An axis
 can also have its own `max-velocity` and `max-accel` below the
 kinematics' limits; the example's Z axis has `max-velocity 5`.
+
+## Bed bounds
+
+```kdl
+bed-bounds {
+    min 0 0
+    max 300 300
+}
+```
+
+`bed-bounds` says which part of the travel is the bed. `min` is the front
+left corner of the area you can print on and `max` the back right corner,
+each as the X and Y of the nozzle. Both corners lie inside the travel
+limits of the X and Y axes. The snippet is from
+`configs/printers/trident-manta-ebb36.kdl`. The node is optional.
+
+`bed-bounds` is not a motion limit. The toolhead can still move beyond the
+bed, as far as the axes' travel limits allow, to reach a purge bucket or a
+tool dock.
 
 ## Endstops
 

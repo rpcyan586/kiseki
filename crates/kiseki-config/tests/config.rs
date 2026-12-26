@@ -5748,6 +5748,198 @@ fn gcode_offset_node() {
     }
 }
 
+/// `bed-bounds` (`docs/config.md`, "Bed bounds").
+#[test]
+fn bed_bounds_node() {
+    let c = load("bb-none", &[("p.kdl", &with(""))]).unwrap();
+    assert!(c.bed_bounds.is_none());
+    assert!(!c.summary().contains("bed-bounds:"));
+
+    // MIN's X and Y axes travel 0..200: the limits themselves are inside.
+    let whole = with("bed-bounds { min 0 0; max 200 200; }");
+    let c = load("bb-whole", &[("p.kdl", &whole)]).unwrap();
+    assert_eq!(c.bed_bounds.unwrap().max, (200.0, 200.0));
+
+    let node = "bed-bounds {\n    min 5 10.5\n    max 190 180\n}\n";
+    let c = load("bb-set", &[("p.kdl", &with(node))]).unwrap();
+    assert!(
+        c.summary()
+            .contains("bed-bounds: printable area X5..190 Y10.5..180\n"),
+        "{}",
+        c.summary()
+    );
+    let b = c.bed_bounds.unwrap();
+    assert_eq!((b.min, b.max), ((5.0, 10.5), (190.0, 180.0)));
+    let line = with("").lines().count() + 1;
+    assert_eq!((b.origin.line, b.origin.column), (line, 1));
+    assert_eq!((b.min_origin.line, b.min_origin.column), (line + 1, 5));
+    assert_eq!((b.max_origin.line, b.max_origin.column), (line + 2, 5));
+
+    for (t, bad, msg) in [
+        ("bb-empty", "bed-bounds", "`bed-bounds` needs a `min` child"),
+        (
+            "bb-no-min",
+            "bed-bounds { max 9 9; }",
+            "needs a `min` child",
+        ),
+        (
+            "bb-no-max",
+            "bed-bounds { min 0 0; }",
+            "needs a `max` child",
+        ),
+        (
+            "bb-order-x",
+            "bed-bounds { min 50 0; max 50 90; }",
+            "min X50 Y0 must be below max X50 Y90",
+        ),
+        (
+            "bb-order-y",
+            "bed-bounds { min 0 91; max 50 90; }",
+            "min X0 Y91 must be below max X50 Y90",
+        ),
+        (
+            "bb-min-x",
+            "bed-bounds { min -1 0; max 200 200; }",
+            "min X-1 is outside the axis limits 0..200",
+        ),
+        (
+            "bb-min-y",
+            "bed-bounds { min 0 -0.5; max 200 200; }",
+            "min Y-0.5 is outside the axis limits 0..200",
+        ),
+        (
+            "bb-max-x",
+            "bed-bounds { min 0 0; max 200.5 200; }",
+            "max X200.5 is outside the axis limits 0..200",
+        ),
+        (
+            "bb-max-y",
+            "bed-bounds { min 0 0; max 200 201; }",
+            "max Y201 is outside the axis limits 0..200",
+        ),
+        (
+            "bb-unk",
+            "bed-bounds { min 0 0; max 9 9; margin 5; }",
+            "margin",
+        ),
+        ("bb-nan", "bed-bounds { min #nan 0; max 9 9; }", "finite"),
+        ("bb-inf", "bed-bounds { min 0 0; max 9 #inf; }", "finite"),
+        (
+            "bb-one",
+            "bed-bounds { min 0; max 9 9; }",
+            "the corner's Y as argument 2",
+        ),
+        ("bb-three", "bed-bounds { min 0 0 0; max 9 9; }", "`min`"),
+        (
+            "bb-text",
+            "bed-bounds { min \"a\" 0; max 9 9; }",
+            "a number",
+        ),
+        (
+            "bb-arg",
+            "bed-bounds 5 { min 0 0; max 9 9; }",
+            "`bed-bounds`",
+        ),
+    ] {
+        let e = errors(t, &[("p.kdl", &with(bad))]);
+        assert!(has(&e, msg), "{t}: {e:?}");
+        // One mistake, one message.
+        let want = if t == "bb-empty" { 2 } else { 1 };
+        assert_eq!(e.len(), want, "{t}: {e:?}");
+    }
+}
+
+/// `bed-bounds` merges, is overridden and is removed across includes like
+/// the other singletons, and errors name the file that wrote the corner.
+#[test]
+fn bed_bounds_layers() {
+    let base = with("bed-bounds {\n    min 0 0\n    max 200 200\n}\n");
+    let over = |body: &str| format!("format-version 1\ninclude \"base.kdl\"\n{body}\n");
+    let get = |t: &str, body: &str| {
+        load(t, &[("top.kdl", &over(body)), ("base.kdl", &base)])
+            .unwrap()
+            .bed_bounds
+    };
+    let b = get("bb-keep", "").unwrap();
+    assert!(b.origin.file.ends_with("base.kdl"));
+    let b = get("bb-merge", "bed-bounds { max 150 160; }").unwrap();
+    assert_eq!((b.min, b.max), ((0.0, 0.0), (150.0, 160.0)));
+    assert!(b.min_origin.file.ends_with("base.kdl"));
+    assert!(b.max_origin.file.ends_with("top.kdl"));
+    assert!(get("bb-remove", "remove bed-bounds").is_none());
+    let b = get(
+        "bb-anew",
+        "remove bed-bounds\nbed-bounds { min 1 2; max 3 4; }",
+    )
+    .unwrap();
+    assert_eq!((b.min, b.max), ((1.0, 2.0), (3.0, 4.0)));
+
+    for (t, body, msg, location) in [
+        (
+            "bb-l-order",
+            "bed-bounds {\n    min 200 0\n}",
+            "must be below max",
+            (4, 5),
+        ),
+        (
+            "bb-l-limit",
+            "bed-bounds {\n    max 200 300\n}",
+            "max Y300 is outside",
+            (4, 5),
+        ),
+        (
+            "bb-l-gone",
+            "bed-bounds {\n    remove max\n}",
+            "needs a `max` child",
+            (4, 5),
+        ),
+    ] {
+        let e = errors(t, &[("top.kdl", &over(body)), ("base.kdl", &base)]);
+        assert_eq!(e.len(), 1, "{t}: {e:?}");
+        assert!(has(&e, msg), "{t}: {e:?}");
+        assert!(e[0].file.ends_with("top.kdl"), "{t}: {e:?}");
+        assert_eq!(e[0].location, Some(location), "{t}");
+    }
+    // An including file that only narrows an axis: the error is at the
+    // included corner, and its help names where the limit was written.
+    let narrow = "axis \"x\" {\n    position-max 150\n}";
+    let e = errors(
+        "bb-l-narrow",
+        &[("top.kdl", &over(narrow)), ("base.kdl", &base)],
+    );
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(has(&e, "max X200 is outside"), "{e:?}");
+    assert!(e[0].file.ends_with("base.kdl"), "{e:?}");
+    let help = e[0].help.as_deref().unwrap();
+    assert!(help.contains("X `position-max` is set at "), "{help}");
+    assert!(help.contains("top.kdl:4:5"), "{help}");
+    // Both remedies in the including file load.
+    let fixed = format!("{narrow}\nbed-bounds {{ max 150 200; }}");
+    assert_eq!(get("bb-l-fit", &fixed).unwrap().max, (150.0, 200.0));
+    assert!(get("bb-l-drop", &format!("{narrow}\nremove bed-bounds")).is_none());
+    // Written twice in one file: the later one holds, as for every node.
+    let twice = with("bed-bounds { min 0 0; min 1 1; max 9 9; }\nbed-bounds { max 8 8; }");
+    let b = load("bb-twice", &[("p.kdl", &twice)]).unwrap().bed_bounds;
+    let b = b.unwrap();
+    assert_eq!((b.min, b.max), ((1.0, 1.0), (8.0, 8.0)));
+    let e = errors("bb-stale", &[("p.kdl", &with("remove bed-bounds"))]);
+    assert!(has(&e, "cannot remove bed-bounds"), "{e:?}");
+}
+
+/// A shipped config's area holds with the ones that include it.
+#[test]
+fn bed_bounds_of_the_shipped_configs() {
+    for (f, max) in [
+        ("printers/trident-manta-ebb36.kdl", 300.0),
+        ("machines/bigfoot.kdl", 300.0),
+        ("sim/sovol-zero-sim.kdl", 152.0),
+    ] {
+        let c = PrinterConfig::load(root().join("configs").join(f), &opts()).unwrap();
+        let b = c.bed_bounds.unwrap();
+        assert_eq!((b.min, b.max), ((0.0, 0.0), (max, max)), "{f}");
+    }
+}
+
 #[test]
 fn exclude_object_node() {
     let c = load("eo-none", &[("p.kdl", &with(""))]).unwrap();

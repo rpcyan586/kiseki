@@ -40,6 +40,7 @@ pub(crate) enum Top {
     Probing(crate::probing::RawProbing),
     GcodeOffset(crate::gcode_offset::GcodeOffsetConfig),
     ExcludeObject(crate::exclude_object::ExcludeObjectConfig),
+    BedBounds(crate::bed_bounds::RawBedBounds),
     BedMesh(crate::mesh::RawMesh),
     Macro(crate::macros::RawMacro),
     /// Its manifest is read with the node (`None`: it did not load, the
@@ -105,7 +106,7 @@ pub(crate) const NAMED_TYPES: &[&str] = &[
     crate::plugin::NODE,
 ];
 
-pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, bed-mesh, gcode-offset, exclude-object, accelerometer, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
+pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, bed-mesh, gcode-offset, exclude-object, accelerometer, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
 
 /// Top-level node types of the planned vocabulary that this format version
 /// does not have yet (reported as such rather than as typos).
@@ -605,6 +606,14 @@ fn parse_top(ctx: &mut Ctx<'_>, node: &KdlNode, mode: Mode) -> Option<Item> {
                 "stepper-mirror",
                 None,
                 Top::StepperMirror(crate::stepper_mirror::stepper_mirror(ctx, node)?),
+            )
+        }
+        "bed-bounds" => {
+            shape(ctx, node, 0, &[], true);
+            (
+                "bed-bounds",
+                None,
+                Top::BedBounds(crate::bed_bounds::bed_bounds(ctx, node)?),
             )
         }
         "bed-mesh" => {

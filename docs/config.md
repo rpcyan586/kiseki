@@ -134,6 +134,10 @@ axis "x" {
         hop 5                         // move the axis 5 mm toward position-max first
     }
 }
+bed-bounds {                          // optional: the printable area ("Bed bounds" below)
+    min 0 0
+    max 300 300
+}
 ```
 
 ### Devices and links
@@ -691,6 +695,31 @@ axis "x" {
 }
 ```
 
+### Bed bounds
+
+The printer's printable area, in nozzle X/Y. Optional, at most one. Code:
+`crates/kiseki-config/src/bed_bounds.rs`.
+
+```kdl
+bed-bounds {
+    min 0 0        // X Y of the front left corner (required)
+    max 300 300    // X Y of the back right corner (required)
+}
+```
+
+It is not a motion limit. Moves outside it stay allowed, up to the axes'
+`position-min` and `position-max`, so the toolhead can still reach a purge
+bucket or a tool dock beside the bed. The bed mesh keeps its own
+`min` and `max`. `ks-printer check` prints the area.
+
+Load errors: `min` or `max` missing, `min` not below `max` on both axes, a
+corner outside the X or Y axis limits, a number that is not finite, an
+unknown child. A layer that narrows the X or Y travel to less than an
+included area must also give a smaller `bed-bounds`, or `remove
+bed-bounds`. Layers merge corner by corner: a layer that writes only
+`max` keeps the included `min`, and a corner written again replaces the
+earlier one.
+
 ### The `machine` node
 
 | key | values (default) | meaning |
@@ -801,7 +830,7 @@ here`). The firmware view checks the same. Named types
 `temperature-sensor`, `led`, `neopixel`, `i2c-bus`, `spi-bus`,
 `eddy-probe`, `accelerometer`, `load-cell`, `toolhead`, `gcode-macro`,
 `plugin`. Singletons (`machine`, `kinematics`, `probing`, `z-tilt`,
-`bed-mesh`, ...) and
+`bed-mesh`, `bed-bounds`, ...) and
 children are not in it. Board objects live in the board's namespace
 ([board-definition.md](board-definition.md) "One namespace per board"),
 referenced as `<device>:<name>`. A reference that finds the name on
@@ -1143,7 +1172,7 @@ rejoin, the park before `G28`, before an arc, at the end of the file,
 before `M18`/`M84`); changes after the end marker and between two excluded
 objects still replay. E tracking, `G92`, X/Y/Z, the Z rise and the
 firmware retraction (`G10`/`G11`, made real at the rejoin) are unchanged.
-Strict: unknown or repeated children are load errors. Code:
+An unknown child is a load error. Code:
 `crates/kiseki-config/src/exclude_object.rs`, `kiseki-gcode` `objects.rs`.
 
 ### Bed mesh

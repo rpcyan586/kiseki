@@ -347,6 +347,19 @@ node "axis" parent="" repeat="keyed" {
         """#
 }
 
+node "bed-bounds" parent="" {
+    help "The printer's printable area, in nozzle coordinates. Not a motion limit: moves outside it stay allowed."
+    doc "config.md#bed-bounds"
+    value "min" type="f64" unit="mm" count=2 required=#true help="X Y of the front left corner, inside the X and Y axis limits"
+    value "max" type="f64" unit="mm" count=2 required=#true help="X Y of the back right corner, inside the X and Y axis limits"
+    example #"""
+        bed-bounds {
+            min 0 0
+            max 220 220
+        }
+        """#
+}
+
 node "endstop" parent="axis" {
     help "What the axis homes against: a switch input (`\"main:X-STOP\" trigger=`), a stepper's StallGuard (`stall= threshold=`) or, on Z, an eddy probe (`eddy-probe=`) or the nozzle's load cell (`load-cell=`). One per axis."
     doc "config.md#axes-endstops-and-homing"

@@ -87,6 +87,7 @@ endstop and a `homing` block in each axis.
 | `stepper "name" motor="..."` | One motor on one driver of a board: its rotation distance, microsteps, current and direction. | [Steppers](03f-motion.md#steppers) |
 | `toolhead "t0"` | The toolhead: the hotend heater and the part fan it uses, and its extruder, with the extruder's stepper, limits, pressure advance, firmware retraction and the cold-extrusion check. | [The toolhead](03f-motion.md#the-toolhead) |
 | `axis "x"`, `"y"` or `"z"` | One axis of the toolhead: its travel limits, its endstop, how it homes, and on X and Y the input shaper. | [Axes](03f-motion.md#axes) |
+| `bed-bounds` | The area you can print on, as two corners. It does not limit motion. | [Bed bounds](03f-motion.md#bed-bounds) |
 
 ### Heat, air and light
 

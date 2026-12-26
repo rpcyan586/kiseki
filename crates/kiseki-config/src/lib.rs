@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod accelerometer;
+pub mod bed_bounds;
 pub mod capabilities;
 pub mod data_dir;
 pub use data_dir::data_dir;
@@ -1404,6 +1405,10 @@ pub struct PrinterConfig {
     /// Point-probing settings (Z tilt, bed mesh); defaults without a
     /// `probing` node.
     pub probing: probing::ProbingConfig,
+    /// The printable area (`bed-bounds`), if configured. Not a motion limit.
+    /// `None` also for a node that failed a check: a check that requires
+    /// one must not report it missing then.
+    pub bed_bounds: Option<bed_bounds::BedBoundsConfig>,
     /// Bed mesh, if configured.
     pub bed_mesh: Option<mesh::BedMeshConfig>,
     /// Limits of the live G-code offset (`gcode-offset`; defaults when absent).
@@ -2126,6 +2131,13 @@ impl PrinterConfig {
                         "made with other chip settings: calibrate again (`ks eddy start`)".into(),
                     (None, _) => "none: calibrate first (`ks eddy start`) before homing Z".into(),
                 }
+            );
+        }
+        if let Some(b) = &self.bed_bounds {
+            let _ = writeln!(
+                s,
+                "bed-bounds: printable area X{}..{} Y{}..{}",
+                b.min.0, b.max.0, b.min.1, b.max.1
             );
         }
         if let Some(t) = &self.z_tilt {
@@ -4333,6 +4345,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     let mut raw_accels = Vec::new();
     let mut raw_load_cells = Vec::new();
     let mut raw_resonance_test = None;
+    let mut raw_bed_bounds = None;
     let mut raw_mesh = None;
     let mut raw_macros = Vec::new();
     let mut raw_plugins = Vec::new();
@@ -4372,6 +4385,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             Top::Accelerometer(a) => raw_accels.push(a),
             Top::LoadCell(l) => raw_load_cells.push(l),
             Top::ResonanceTest(r) => raw_resonance_test = Some(r),
+            Top::BedBounds(b) => raw_bed_bounds = Some(b),
             Top::BedMesh(m) => raw_mesh = Some(m),
             Top::Macro(m) => raw_macros.push(m),
             Top::Plugin(p) => raw_plugins.extend(p.map(|b| *b)),
@@ -4960,9 +4974,9 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     let mut axes: [Option<AxisConfig>; 3] = [None, None, None];
     // (stall stepper, axis) per sensorless axis so far.
     let mut stall_steppers: Vec<(usize, Axis)> = Vec::new();
-    // Where axis Z's values were written (the X/Y check of its
-    // `xy-position` below).
-    let mut z_spots = None;
+    // Where each axis's values were written, for the checks below that
+    // compare a value with an axis limit.
+    let mut axis_spots: [Option<kiseki_kdl::Spots>; 3] = [None, None, None];
     // `endstop load-cell=` on Z: checked against the load cells below.
     let mut z_load_cell: Option<(String, Origin)> = None;
     for a in raw_axes {
@@ -4977,9 +4991,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             );
             continue;
         };
-        if ax == Axis::Z {
-            z_spots = Some(a.spots.clone());
-        }
+        axis_spots[ax.index()] = Some(a.spots.clone());
         let (Some(min), Some(max)) = (a.min, a.max) else {
             continue;
         };
@@ -5450,7 +5462,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         for (v, c, n) in [(px, x, "X"), (py, y, "Y")] {
             if !(c.min..=c.max).contains(&v) {
                 e.at(
-                    z_spots
+                    axis_spots[2]
                         .as_ref()
                         .map_or(&file_origin, |s| s.at(&["homing/xy-position"])),
                     format!(
@@ -5767,6 +5779,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         kin_max_velocity,
         &mut e,
     );
+    let bed_bounds = bed_bounds::resolve(raw_bed_bounds, &axes, &axis_spots, &mut e);
     let bed_mesh = mesh::resolve(
         raw_mesh,
         &axes,
@@ -5931,6 +5944,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         eddy_probe,
         z_tilt,
         probing,
+        bed_bounds,
         bed_mesh,
         gcode_offset: raw_gcode_offset.unwrap_or_default(),
         exclude_object: raw_exclude_object.unwrap_or_default(),

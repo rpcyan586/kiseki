@@ -782,13 +782,14 @@ with a message that says what to change. For example, it refuses a
 | `RETRACT` | 1 mm | retraction for the two travels |
 | `X`, `Y` | the centre of the travel | the tower's centre |
 
-**Where the bed is.** No config setting says where the printable bed is.
-The macros take it to run from 0 to the axis maximum on X and Y, and keep
-everything at least 5 mm inside that area. If your bed is smaller or
-offset, check `X` and `Y` yourself. The default centre is the centre of
-the travel, which is not always the centre of the bed. On the Trident,
-for example, Y travel starts at −65, and `RINGING_TOWER Y=-20` moves the
-tower back onto the bed.
+**Where the bed is.** The macros do not read
+[`bed-bounds`](03f-motion.md#bed-bounds). They take the bed to run from 0
+(or from `position-min`, if that is higher) to the axis maximum on X and
+Y, and keep everything at least 5 mm inside that area. If your bed is
+smaller or offset, check `X` and `Y` yourself. The default centre is the
+centre of the travel, which is not always the centre of the bed. On the
+Trident, for example, Y travel runs from −65 to 300, so the tower is
+centred at Y 117.5. Give `Y=150` to centre it on the 300 mm bed.
 
 **Acceleration.** The tower never exceeds the config's `max-accel`.
 Below 2000 mm/s² the walls ring little, and the tower prints with a

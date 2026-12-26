@@ -152,7 +152,8 @@ pub fn scan_problem(
     .map(|(why, help)| (format!("scan-speed {v}: {why}"), help))
 }
 
-fn pair(ctx: &mut Ctx<'_>, c: &KdlNode, what: &str) -> Option<(f64, f64)> {
+/// A corner written as two arguments, X and Y.
+pub(crate) fn pair(ctx: &mut Ctx<'_>, c: &KdlNode, what: &str) -> Option<(f64, f64)> {
     shape(ctx, c, 2, &[], false);
     let x = arg(ctx, c, 0, &format!("the {what} X")).and_then(|e| v_finite(ctx, e))?;
     let y = arg(ctx, c, 1, &format!("the {what} Y")).and_then(|e| v_finite(ctx, e))?;

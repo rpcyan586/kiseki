@@ -45,6 +45,7 @@ describe('components', () => {
     expect(by['device:main']).toBe('machine');
     expect(by['stepper:stepper-x']).toBe('motion');
     expect(by['axis:x']).toBe('motion');
+    expect(groupOf('bed-bounds')).toBe('motion');
     expect(by['heater:hotend']).toBe('thermal');
     expect(by['gcode-macro:PARK']).toBe('macros');
     expect(by['mystery']).toBe('extras');

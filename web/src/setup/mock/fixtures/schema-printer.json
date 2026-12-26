@@ -1592,6 +1592,41 @@
       ]
     },
     {
+      "args": [],
+      "children": [],
+      "doc": "config.md#bed-bounds",
+      "example": "bed-bounds {\n    min 0 0\n    max 220 220\n}",
+      "help": "The printer's printable area, in nozzle coordinates. Not a motion limit: moves outside it stay allowed.",
+      "name": "bed-bounds",
+      "open": false,
+      "parent": "",
+      "props": [],
+      "repeat": "single",
+      "required": false,
+      "values": [
+        {
+          "count": 2,
+          "help": "X Y of the front left corner, inside the X and Y axis limits",
+          "many": false,
+          "name": "min",
+          "repeat": "single",
+          "required": true,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 2,
+          "help": "X Y of the back right corner, inside the X and Y axis limits",
+          "many": false,
+          "name": "max",
+          "repeat": "single",
+          "required": true,
+          "type": "f64",
+          "unit": "mm"
+        }
+      ]
+    },
+    {
       "args": [
         {
           "count": 1,

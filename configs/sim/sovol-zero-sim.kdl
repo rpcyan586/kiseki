@@ -126,6 +126,12 @@ heater "bed" output="main:HB" sensor="main:THB" {
     max-target 110
     control "bang-bang" { hysteresis 1; }
 }
+// The user-given 152 x 152 mm build volume.
+bed-bounds {
+    min 0 0
+    max 152 152
+}
+
 fan "part" output="tool:FAN1"
 fan "hotend-fan" output="tool:FAN2" {
     heater "hotend"
