@@ -18,6 +18,18 @@
     neopixel "off"
     log "off"
 
+[ebb36-adxl345-rtd] kiseki-fw-stm32 thumbv6m-none-eabi release-small features=stm32g0b1re hash=0x00780885a1e9cc7a
+    board "btt-ebb36-v1.2"
+    link "can"
+    can-bitrate "1000000"
+    spi-bus "SPI2-BUS"
+    rtd-bus "SPI1-BUS"
+    rtd "PT100=2w50"
+    thermistors "TH0"
+    accelerometer "ADXL345"
+    neopixel "off"
+    log "off"
+
 [ebb36-i2c] kiseki-fw-stm32 thumbv6m-none-eabi release-small features=stm32g0b1re hash=0x0078088549725fa6
     board "btt-ebb36-v1.2"
     link "can"
@@ -223,6 +235,15 @@
     neopixel "off"
     log "on"
 
+[manta-rtd] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h723ze hash=0x00740d58eac97645
+    board "btt-manta-m8p-v2.0"
+    link "usb"
+    rtd-bus "SPI3-BUS"
+    rtd "@PA15=4w50"
+    thermistors "TB,TH1,TH3"
+    neopixel "off"
+    log "on"
+
 [manta-sockets] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32h723ze hash=0x00740d587d06e353
     board "btt-manta-m8p-v2.0"
     link "usb"
@@ -296,6 +317,15 @@
     board "btt-octopus-v1.1-f446"
     link "usb"
     step-output "precise-ring"
+    neopixel "off"
+    log "on"
+
+[octopus-f446-rtd] kiseki-fw-stm32 thumbv7em-none-eabihf release features=stm32f446ze hash=0x037c255048309100
+    board "btt-octopus-v1.1-f446"
+    link "usb"
+    rtd-bus "@PB3,@PB4,@PB5"
+    rtd "@PA15=3w50,@PE8=2w60"
+    thermistors "T1,T3"
     neopixel "off"
     log "on"
 
@@ -383,6 +413,16 @@
     link "usb"
     i2c-bus "I2C1-BUS"
     step-output "precise-pio"
+    neopixel "board"
+    log "on"
+
+[sht36-v3-rtd] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d0144027a23c68
+    board "mellow-fly-sht36-v3"
+    link "usb"
+    i2c-bus "I2C1-BUS"
+    rtd-bus "SPI0-BUS"
+    rtd "PT100=4w50"
+    thermistors "TH1"
     neopixel "board"
     log "on"
 
@@ -650,6 +690,15 @@
     link "usb"
     step-output "precise-ring"
     motor-groups "Z1+Z2+Z3+Z4"
+    neopixel "off"
+    log "on"
+
+[sv08-main-rtd] kiseki-fw-stm32 thumbv7m-none-eabi release features=stm32f103ve hash=0x00f405447eeba4bb
+    board "sovol-sv08-main"
+    link "usb"
+    rtd-bus "@PB13,@PB14,@PB15"
+    rtd "@PB12=3w50"
+    thermistors "TB"
     neopixel "off"
     log "on"
 

@@ -136,6 +136,8 @@ pub fn board_config(
                         | "eddy-probe"
                         | "neopixel"
                         | "accelerometer"
+                        | "rtd"
+                        | "temperature-sensor"
                         | "stepper-mirror"
                         | "remove"
                 )
@@ -143,7 +145,7 @@ pub fn board_config(
                 return Err(format!(
                     "{origin}: `{n}` is not a node of a firmware build: board mode takes the device's \
                      children (link, jumper, bootloader, flash-kib, host-loss-timeout, \
-                     heat-without-watchdog, merge-tolerance, max-clock-uncertainty-us, firmware) and `i2c-bus` and `spi-bus` (build the bus in), `eddy-probe`, `neopixel`, `accelerometer` and `stepper-mirror` (its `stepper` names a board motor)"
+                     heat-without-watchdog, merge-tolerance, max-clock-uncertainty-us, firmware) and `i2c-bus` and `spi-bus` (build the bus in), `eddy-probe`, `neopixel`, `accelerometer`, `rtd`, `temperature-sensor` (beside an `rtd`: a thermistor input to read) and `stepper-mirror` (its `stepper` names a board motor)"
                 ));
             }
         }

@@ -32,6 +32,7 @@ fw/
     src/driver_bus.rs    TMC2209 UART transaction (USART4 + resistor on the SKR; USART2 half duplex on PA15 on the EBB36; the F103 single wire, sent in normal mode, no echo), outside the link lock; the exchange itself is `kiseki_fw_core::tmc_uart_bus`
     src/boot.rs          reboot into Katapult (1200-baud touch, kiseki/bootloader/enter)
     src/adc.rs           thermistor sampling task (ADC1), latest values for fw-core
+    src/rtd.rs           RTD converters (MAX31865), beside the ADC task: fw-support's driver on bit-banged pins (rtd-bus, rtd); shared with kiseki-fw-rp
     src/ldc1612.rs       LDC1612 driver seam: fw-support's shared task (ldc1612_task) with the fw-core hand-off (i2c-bus)
     src/i2c_bus.rs       the build's I2C bus as the task's BusPort: async driver at the build's clock, GPIO bus clear
     src/accel.rs         accelerometer seam: fw-support's shared task (accel_task) for the board's chip (ADXL345 or LIS2DW12) with the fw-core hand-off (accelerometer)
@@ -56,7 +57,7 @@ fw/
     src/can_link.rs      CAN link (link "can"): rp-pio-can's controller on PIO1, under the shared can_link_common.rs
     src/ldc1612.rs       LDC1612 driver seams on embassy-rp I2C (bus port, fw-core hand-off) for fw-support's shared task
     src/status.rs        watchdog feed, LED, reset cause
-    (outbox.rs, usb_link_common.rs, can_link_common.rs and logger.rs: the STM32 crate's files, by #[path])
+    (rtd.rs, outbox.rs, usb_link_common.rs, can_link_common.rs and logger.rs: the STM32 crate's files, by #[path])
   kiseki-fw-support/     host-testable: step timing, 1200-baud touch rule, CAN bit timing, nonce
                          mixer, LDC1612 registers + I2C bus recovery (no_std), board -> resource
                          tables and probe bus choice (feature `build`, used by build.rs)
@@ -518,7 +519,9 @@ body); `cargo fw` writes them to the options file `build.rs` reads:
 | `watchdog` | `firmware { watchdog #false }` | `on` (every bootloader) | independent watchdog (see Status); `off` is for bench work and does not heat |
 | `log` | `firmware { log #true }` | `off` at 128 KiB flash or less after the bootloader offset, `on` above (always stated, so it is in the build hash) | defmt logging over RTT; the tool sets `DEFMT_LOG` to match. See "Logging on or off" |
 
-The other options (`i2c-bus`, `spi-bus`, `accelerometer`, `load-cell`, `can-bridge`,
+`rtd-bus`, `rtd` and `thermistors` (from the config's `rtd` nodes and the
+thermistors it uses beside them; all three or none) are in
+`docs/thermal.md` "RTD converters". The other options (`i2c-bus`, `spi-bus`, `accelerometer`, `load-cell`, `can-bridge`,
 `step-output`, `step-edges`, `tick-in-ram`, `unused-motors`, `motor-groups`,
 `socket-modules`, `comm-pin-idle`, `hardware-pwm`, `neopixel`, `heat-without-watchdog`) are described in their
 sections below, and the bench options (`test-pwm-outputs`, `test-neopixel`,

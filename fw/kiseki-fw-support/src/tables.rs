@@ -51,6 +51,7 @@ use kiseki_board::Target;
 use kiseki_board::model::{
     BusKind, DriverKind, HeaderPinKind, LinkKind, Pin, Pull, ResourceKind, UartMode,
 };
+use kiseki_board::rtd::RtdBus;
 use std::fmt::Write as _;
 
 /// A pin with its active level.
@@ -183,8 +184,11 @@ pub struct Resources {
     /// `neopixel ... timer=`, in order; [`neopixel`] checks them for this
     /// build and keeps the one it drives).
     pub neopixels: Vec<Neopixel>,
-    /// ADC channels (board `thermistor`s in order): (name, pin).
+    /// ADC channels (board `thermistor`s in order; with an RTD converter
+    /// the ones the config uses): (name, pin).
     pub adc: Vec<(String, String)>,
+    /// The RTD converters, whose channels follow ([`rtd_bus`]).
+    pub rtd: Option<RtdBus>,
     /// `output`s: left hi-Z (input, no pull), never driven.
     pub hiz: Vec<OutPin>,
     /// Digital inputs by index.
@@ -1317,6 +1321,7 @@ pub fn resources(
         hw_pwm,
         neopixels,
         adc,
+        rtd: None,
         hiz,
         inputs,
         driver_bus,
@@ -1484,6 +1489,9 @@ fn used_pins(r: &Resources, taken: &[&str]) -> Vec<String> {
         used.push(p.sig.pin.clone());
     }
     used.extend(r.adc.iter().map(|a| a.1.clone()));
+    if let Some(b) = &r.rtd {
+        used.extend(rtd_pins(b).map(str::to_string));
+    }
     used.extend(r.neopixels.iter().map(|n| n.pin.clone()));
     // The shared driver bus (TMC UART), whether or not the board file
     // reserves its pins.
@@ -1495,6 +1503,212 @@ fn used_pins(r: &Resources, taken: &[&str]) -> Vec<String> {
     }
     used.extend(taken.iter().map(|t| (*t).to_string()));
     used
+}
+
+/// Every pin of the RTD converters' bus.
+fn rtd_pins(b: &RtdBus) -> impl Iterator<Item = &str> {
+    b.pins.iter().map(String::as_str).chain(b.chip_selects())
+}
+
+/// The RTD converters of this build (`rtd-bus`, `rtd`, `thermistors`;
+/// `kiseki_board::rtd`, docs/thermal.md "RTD converters"): takes their pins
+/// (input slots on them become unavailable), leaves in [`Resources::adc`]
+/// the thermistors the options name, and puts the line of a socket on the
+/// wires, its SPI module's chip select, high. Call after [`park_motors`] and
+/// before anything that takes a free pin. `taken`: pins of this build that
+/// `r` does not hold (the status LED's).
+pub fn rtd_bus(
+    board: &kiseki_board::Board,
+    r: &mut Resources,
+    opts: &kiseki_board::build_options::BuildOptions,
+    family: crate::chip::Family,
+    taken: &[&str],
+) -> Result<(), String> {
+    use kiseki_board::build_options::{CommPinIdle, OptionKey};
+    let Some(b) = kiseki_board::rtd::from_options(board, opts)? else {
+        return Ok(());
+    };
+    if family == crate::chip::Family::F1 {
+        let pins: Vec<String> = rtd_pins(&b).map(str::to_string).collect();
+        f1_swd_bus_pins("rtd", &pins)?;
+    }
+    let ports = family.ports();
+    let i2c = bus_option_pins(board, "i2c-bus", opts.get(OptionKey::I2cBus))?;
+    let lines: Vec<&str> = r
+        .motors
+        .iter()
+        .filter_map(|m| m.comm_pin.as_deref())
+        .collect();
+    let used = used_pins(r, taken);
+    for p in rtd_pins(&b) {
+        if !port_pin(p).is_some_and(|(port, _)| ports.contains(&port)) {
+            return Err(format!("rtd: {p} is not a GPIO port pin of this build"));
+        }
+        // A thermistor's pin is refused by the board's rules, read or not;
+        // the lines of the sockets on the wires are the bus's here.
+        if i2c.iter().any(|u| u == p) || used.iter().any(|u| u == p) && !lines.contains(&p) {
+            return Err(format!(
+                "rtd: {p} is also used by another part of this build"
+            ));
+        }
+    }
+    for i in r.inputs.iter_mut() {
+        if rtd_pins(&b).any(|p| p == i.pin) {
+            i.available = false;
+        }
+    }
+    for m in r.motors.iter_mut() {
+        if m.comm_pin
+            .as_deref()
+            .is_some_and(|p| b.chip_selects().any(|c| c == p))
+        {
+            m.comm_idle = CommPinIdle::High;
+        }
+    }
+    r.adc.retain(|a| b.channels.thermistors().contains(&a.0));
+    r.rtd = Some(b);
+    Ok(())
+}
+
+/// `board.rs` source both firmware crates share for the converters: how
+/// each is wired, and the channel count of the thermal report.
+pub fn rtd_render(rtd: Option<&RtdBus>, adc: usize) -> String {
+    let chips: &[kiseki_board::rtd::RtdChip] = rtd.map_or(&[], |b| &b.chips);
+    let mut s = format!(
+        "/// Channels of the thermal report: the ADC's, then the RTD converters'.\npub const CHANNEL_COUNT: usize = {};\n",
+        adc + chips.len()
+    );
+    if chips.is_empty() {
+        return s;
+    }
+    let cfg: Vec<String> = chips
+        .iter()
+        .map(|c| {
+            format!(
+                "kiseki_fw_support::max31865::ChipConfig {{ three_wire: {}, hz_50: {} }}",
+                c.wires == 3,
+                c.mains_hz == 50
+            )
+        })
+        .collect();
+    let names: Vec<String> = chips.iter().map(|c| format!("{:?}", c.name)).collect();
+    let _ = writeln!(
+        s,
+        "/// The RTD converters, in channel order.\npub const RTD: [kiseki_fw_support::max31865::ChipConfig; {n}] = [{}];\n\
+         /// Their names (for logs).\n#[allow(dead_code)]\npub const RTD_NAMES: [&str; {n}] = [{}];",
+        cfg.join(", "),
+        names.join(", "),
+        n = chips.len(),
+    );
+    s
+}
+
+/// `board.rs` source for the converters' pins on an STM32: `RTD_CS_EARLY`
+/// (the chip selects of every chip on the wires, driven high by the boot's
+/// first step) and `rtd_pins!` ((SCK, MOSI, MISO, their chip selects, the
+/// other chips')). The lines of sockets are `idle_comm_pins!`'s.
+pub fn rtd_pins_render(r: &Resources) -> String {
+    let pin = |p: &str| format!("crate::drivers::cs($p.{p})");
+    let early: Vec<String> = r
+        .rtd
+        .iter()
+        .flat_map(|b| b.chip_selects())
+        .filter_map(port_pin)
+        .map(|(port, n)| format!("({port}, {n})"))
+        .collect();
+    let mut s = format!(
+        "/// Chip selects on the RTD converters' bus, high from early boot: (port, pin).\npub const RTD_CS_EARLY: [(u8, u8); {}] = [{}];\n",
+        early.len(),
+        early.join(", ")
+    );
+    if let Some(b) = &r.rtd {
+        let line = |p: &str| r.motors.iter().any(|m| m.comm_pin.as_deref() == Some(p));
+        let own: Vec<String> = b.chips.iter().map(|c| pin(&c.cs)).collect();
+        let idle = b
+            .idle_cs
+            .iter()
+            .map(|(_, p)| p.as_str())
+            .filter(|p| !line(p));
+        let idle: Vec<String> = idle.map(pin).collect();
+        let [sck, miso, mosi] = &b.pins;
+        let _ = writeln!(
+            s,
+            "/// The RTD converters' pins: SCK, MOSI, MISO, their chip selects, the other chips' chip selects.\nmacro_rules! rtd_pins {{ ($p:ident) => {{ ({}, {}, embassy_stm32::gpio::Input::new($p.{miso}, embassy_stm32::gpio::Pull::Up), [{}], {{ let idle: [embassy_stm32::gpio::Output<'static>; {}] = [{}]; idle }}) }}; }}\npub(crate) use rtd_pins;",
+            pin(sck),
+            pin(mosi),
+            own.join(", "),
+            idle.len(),
+            idle.join(", "),
+        );
+    }
+    s
+}
+
+/// The converters' pins on an RP2040 as `GPIOn` numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rp2040Rtd {
+    /// The bus.
+    pub bus: RtdBus,
+    /// SCK, MISO, MOSI.
+    pub pins: [u8; 3],
+    /// The converters' chip selects, in channel order.
+    pub cs: Vec<u8>,
+    /// The chip selects of the other chips on the wires.
+    pub idle: Vec<u8>,
+}
+
+impl Rp2040Rtd {
+    /// SCK, MISO and MOSI (bit n = `GPIOn`).
+    pub fn bus_mask(&self) -> u32 {
+        self.pins.iter().fold(0, |w, n| w | 1 << n)
+    }
+
+    /// Every chip select (bit n = `GPIOn`): high from the boot code on, in
+    /// no safe level (a forced one would break a transfer).
+    pub fn cs_mask(&self) -> u32 {
+        self.cs.iter().chain(&self.idle).fold(0, |w, n| w | 1 << n)
+    }
+}
+
+/// The RTD converters of an RP2040 image ([`rtd_bus`]'s rules). `safe`: the
+/// image's safe levels.
+pub fn rp2040_rtd(
+    board: &kiseki_board::Board,
+    opts: &kiseki_board::build_options::BuildOptions,
+    safe: SafeWords,
+) -> Result<Option<Rp2040Rtd>, String> {
+    use kiseki_board::build_options::OptionKey;
+    let Some(bus) = kiseki_board::rtd::from_options(board, opts)? else {
+        return Ok(None);
+    };
+    let n = |p: &str| bank_pin(p).ok_or_else(|| format!("rtd: {p} is not GPIO0..GPIO29"));
+    let [sck, miso, mosi] = &bus.pins;
+    let made = Rp2040Rtd {
+        pins: [n(sck)?, n(miso)?, n(mosi)?],
+        cs: bus
+            .chips
+            .iter()
+            .map(|c| n(&c.cs))
+            .collect::<Result<_, _>>()?,
+        idle: bus
+            .idle_cs
+            .iter()
+            .map(|(_, p)| n(p))
+            .collect::<Result<_, _>>()?,
+        bus,
+    };
+    let i2c = bus_option_pins(board, "i2c-bus", opts.get(OptionKey::I2cBus))?;
+    let mirror = opts.get(OptionKey::StepMirror).unwrap_or_default();
+    let mirror: Vec<&str> = mirror.split([',', '/']).map(str::trim).collect();
+    for p in rtd_pins(&made.bus) {
+        let bit = 1u32 << n(p)?;
+        if (safe.high | safe.low) & bit != 0 || i2c.iter().any(|u| u == p) || mirror.contains(&p) {
+            return Err(format!(
+                "rtd: {p} is also used by another part of this build"
+            ));
+        }
+    }
+    Ok(Some(made))
 }
 
 /// Boot-stage marker for the bench (`--set boot-marker=<pin>`, test
@@ -3932,7 +4146,7 @@ pub fn render(r: &Resources) -> String {
          pub const HEATER_COUNT: usize = {};\n\
          /// PWM outputs.\n\
          pub const PWM_OUTPUT_COUNT: usize = {};\n\
-         /// ADC channels (board `thermistor`s in order).\n\
+         /// ADC channels (board `thermistor`s in order; with an RTD converter the ones used).\n\
          pub const ADC_COUNT: usize = {};\n\
          /// ADC channel names and pins (for logs).\n\
          pub const ADC_NAMES: [&str; ADC_COUNT] = [{}];\n\
@@ -4604,6 +4818,137 @@ mod tests {
     /// [`rp2040_safe_words`] with the board's first link.
     fn default_link_words(b: &Board) -> Result<SafeWords, String> {
         rp2040_safe_words(&b.resolve(&Default::default()).unwrap())
+    }
+
+    /// The tables of `id` with the build options `opts` and [`rtd_bus`].
+    fn with_rtd(
+        id: &str,
+        family: Family,
+        unused: &[&str],
+        opts: &[(kiseki_board::build_options::OptionKey, &str)],
+    ) -> Result<Resources, String> {
+        use kiseki_board::build_options::{BuildOptions, OptionKey};
+        let b = rp_board(id);
+        let mut o = BuildOptions::empty();
+        for (k, v) in opts {
+            o.set(*k, *v);
+        }
+        if !unused.is_empty() {
+            o.set(OptionKey::UnusedMotors, unused.join(","));
+        }
+        let mut r = resources(&b.resolve(&DeviceChoices::default()).unwrap(), &[], None)?;
+        park_motors(&mut r, unused)?;
+        rtd_bus(&b, &mut r, &o, family, &["PC13"])?;
+        Ok(r)
+    }
+
+    /// An image reads the thermistors its options name, then the
+    /// converters; their chip selects are high from the boot's first step
+    /// and in no level a fault forces.
+    #[test]
+    fn rtd_bus_selects_the_channels_and_holds_the_chip_selects() {
+        use kiseki_board::build_options::OptionKey::{Rtd, RtdBus, Thermistors};
+        let r = with_rtd(
+            "btt-octopus-v1.1-f446",
+            Family::F4,
+            &[],
+            &[
+                (RtdBus, "@PB3,@PB4,@PB5"),
+                (Rtd, "@PA15=3w50,@PE8=2w60"),
+                (Thermistors, "T1,T3"),
+            ],
+        )
+        .unwrap();
+        let names: Vec<&str> = r.adc.iter().map(|a| a.0.as_str()).collect();
+        assert_eq!(names, ["T1", "T3"]);
+        let s = rtd_render(r.rtd.as_ref(), r.adc.len());
+        assert!(s.contains("CHANNEL_COUNT: usize = 4;"), "{s}");
+        assert!(s.contains("three_wire: true, hz_50: true"), "{s}");
+        assert!(s.contains("three_wire: false, hz_50: false"), "{s}");
+        let s = rtd_pins_render(&r);
+        assert!(
+            s.contains("RTD_CS_EARLY: [(u8, u8); 2] = [(0, 15), (4, 8)];"),
+            "{s}"
+        );
+        // Without one nothing changes: every thermistor, no early pin.
+        let plain = with_rtd("btt-octopus-v1.1-f446", Family::F4, &[], &[]).unwrap();
+        assert_eq!(plain.adc.len(), 5);
+        assert!(rtd_render(None, 5).contains("CHANNEL_COUNT: usize = 5;"));
+        assert!(rtd_pins_render(&plain).contains("[(u8, u8); 0] = [];"));
+    }
+
+    /// On the sockets' wires of an Octopus without a motor in use, each
+    /// socket's own chip select is held high, by the line's idle level.
+    #[test]
+    fn rtd_bus_on_socket_wires_holds_the_sockets_lines_high() {
+        use kiseki_board::build_options::{CommPinIdle, OptionKey};
+        let opts = [
+            (OptionKey::RtdBus, "SPI1-BUS"),
+            (OptionKey::Rtd, "@PA15=2w50"),
+            (OptionKey::Thermistors, "none"),
+        ];
+        let id = "btt-octopus-v1.1-f446";
+        let b = rp_board(id);
+        let all: Vec<&str> = b.steppers().map(|(r, _)| r.name.as_str()).collect();
+        let r = with_rtd(id, Family::F4, &all, &opts).unwrap();
+        assert!(r.adc.is_empty());
+        let lines: Vec<&str> = r
+            .motors
+            .iter()
+            .filter_map(|m| m.comm_pin.as_deref())
+            .collect();
+        assert_eq!(lines.len(), 8);
+        assert!(r.motors.iter().all(|m| m.comm_idle == CommPinIdle::High));
+        let bus = r.rtd.as_ref().unwrap();
+        assert!(lines.iter().all(|l| bus.chip_selects().any(|c| c == *l)));
+        let s = rtd_pins_render(&r);
+        assert!(s.contains("RTD_CS_EARLY: [(u8, u8); 9]"), "{s}");
+        // One motor left in use: refused.
+        let e = with_rtd(id, Family::F4, &all[1..], &opts).unwrap_err();
+        assert!(e.contains(all[0]), "{e}");
+    }
+
+    /// A pin another part of the image drives is refused, and the F103's
+    /// debug pins are.
+    #[test]
+    fn rtd_bus_refuses_taken_pins() {
+        use kiseki_board::build_options::OptionKey::{I2cBus, Rtd, RtdBus, Thermistors};
+        let base = |cs: &'static str| [(RtdBus, "SPI1-BUS"), (Rtd, cs), (Thermistors, "none")];
+        let ebb = |o: &[_]| with_rtd("btt-ebb36-v1.2", Family::G0, &[], o);
+        ebb(&base("PT100=2w50")).unwrap();
+        let mut i2c = base("@PB3=2w50").to_vec();
+        i2c.push((I2cBus, "@PB3,@PB4"));
+        for o in [base("@PC13=2w50").to_vec(), i2c] {
+            let e = ebb(&o).unwrap_err();
+            assert!(e.contains("also used"), "{e}");
+        }
+        let o = [
+            (RtdBus, "@PB3,@PB4,@PB5"),
+            (Rtd, "@PA14=2w50"),
+            (Thermistors, "none"),
+        ];
+        let e = with_rtd("sovol-sv08-main", Family::F1, &[], &o).unwrap_err();
+        assert!(e.contains("PA14"), "{e}");
+    }
+
+    /// The SHT36's converter on GPIO wires, with the LIS2DW12 beside it held
+    /// off; none of the chip selects is a level a fault forces.
+    #[test]
+    fn rp2040_rtd_of_the_sht36_v3() {
+        use kiseki_board::build_options::{BuildOptions, OptionKey};
+        let b = rp_board("mellow-fly-sht36-v3");
+        let safe = default_link_words(&b).unwrap();
+        let mut o = BuildOptions::empty();
+        assert_eq!(rp2040_rtd(&b, &o, safe).unwrap(), None);
+        o.set(OptionKey::RtdBus, "SPI0-BUS");
+        o.set(OptionKey::Rtd, "PT100=4w50");
+        o.set(OptionKey::Thermistors, "TH1");
+        let r = rp2040_rtd(&b, &o, safe).unwrap().unwrap();
+        assert_eq!(r.idle, [12], "the LIS2DW12");
+        assert_eq!(r.cs_mask().count_ones(), 2);
+        assert_eq!(r.cs_mask() & (safe.high | safe.low | r.bus_mask()), 0);
+        o.set(OptionKey::StepMirror, format!("GPIO{}", r.pins[1]));
+        assert!(rp2040_rtd(&b, &o, safe).unwrap_err().contains("also used"));
     }
 
     /// With the CAN link CAN TX rests high, and nothing else changes.

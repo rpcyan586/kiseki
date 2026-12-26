@@ -1068,6 +1068,15 @@ fn main() {
         .collect();
     kiseki_fw_support::tables::park_motors(&mut res, &unused)
         .unwrap_or_else(|e| fail(format!("`unused-motors`: board {}: {e}", board.id)));
+    // RTD converters (`rtd-bus`, `rtd`, `thermistors`; rtd.rs): their pins,
+    // and the thermistors whose channels come before theirs.
+    let taken: Vec<&str> = led_pin.iter().map(String::as_str).collect();
+    kiseki_fw_support::tables::rtd_bus(&board, &mut res, &opts, family, &taken)
+        .unwrap_or_else(|e| fail(format!("`rtd`: board {}: {e}", board.id)));
+    println!("cargo::rustc-check-cfg=cfg(rtd)");
+    if res.rtd.is_some() {
+        println!("cargo::rustc-cfg=rtd");
+    }
     // Motor groups (`motor-groups`, `docs/config.md` "Motor groups",
     // `fw/README.md`
     // "Motor groups"): every output. The group table is `board::MOTOR_GROUPS`;
@@ -1458,10 +1467,6 @@ fn main() {
     // 2026-12-08). Marks its pins' input slots unavailable, so it goes
     // before render.
     let i2c_spec = opt(OptionKey::I2cBus);
-    // The converters' task is not built yet: no image may claim one.
-    if opt(OptionKey::RtdBus).is_some() || opt(OptionKey::Rtd).is_some() {
-        fail("`rtd`: this firmware does not read an RTD converter yet");
-    }
     // F1: no bus option may name the SWD pins (by board bus or as pins),
     // checked before the bus kinds the F1 does not build are refused, so
     // the reason a user meets first is the one that stays.
@@ -1925,6 +1930,11 @@ fn main() {
         rs.push_str(&kiseki_fw_support::tables::spi_bus_open_render(&b));
     }
     rs.push_str(&kiseki_fw_support::tables::render(&res));
+    rs.push_str(&kiseki_fw_support::tables::rtd_render(
+        res.rtd.as_ref(),
+        res.adc.len(),
+    ));
+    rs.push_str(&kiseki_fw_support::tables::rtd_pins_render(&res));
     rs.push_str(
         &kiseki_fw_support::chip::adc_parts(&mcu.chip, &res.adc)
             .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id))),

@@ -59,9 +59,10 @@ const _: () = assert!(
 pub struct Hal<const LINK: bool> {
     /// The flash chip's 64-bit unique id (read once at boot).
     uid: [u8; 8],
-    /// Per ADC channel: sequence number of the last conversion taken.
-    #[cfg_attr(not(adc), allow(dead_code))]
-    adc_seen: [u16; crate::board::ADC_COUNT],
+    /// Per channel of the thermal report: sequence number of the last reading
+    /// taken.
+    #[cfg_attr(not(any(adc, rtd)), allow(dead_code))]
+    adc_seen: [u16; crate::board::CHANNEL_COUNT],
     /// The burst step output (the motion interrupt's half uses it; the
     /// link half's stays empty).
     #[cfg(motors)]
@@ -86,7 +87,7 @@ impl<const LINK: bool> Hal<LINK> {
     pub const fn new(uid: [u8; 8]) -> Self {
         Self {
             uid,
-            adc_seen: [0; crate::board::ADC_COUNT],
+            adc_seen: [0; crate::board::CHANNEL_COUNT],
             #[cfg(motors)]
             steps: crate::stepper::Steps::new(),
             #[cfg(neopixel)]
@@ -286,15 +287,28 @@ impl<const LINK: bool> Sensors for Hal<LINK> {
 
 impl<const LINK: bool> Thermal for Hal<LINK> {
     fn adc_count(&self) -> u8 {
-        crate::board::ADC_COUNT as u8
+        crate::board::CHANNEL_COUNT as u8
     }
     fn adc_bits(&self) -> u8 {
         12
     }
-    #[cfg(adc)]
+    #[cfg(any(adc, rtd))]
     fn adc_read(&mut self, channel: u8) -> Option<u16> {
-        let seen = self.adc_seen.get_mut(usize::from(channel))?;
-        crate::adc::take(usize::from(channel), seen)
+        let channel = usize::from(channel);
+        let seen = self.adc_seen.get_mut(channel)?;
+        #[cfg(rtd)]
+        if let Some(i) = channel.checked_sub(crate::board::ADC_COUNT) {
+            return crate::rtd::take(i, seen);
+        }
+        #[cfg(adc)]
+        return crate::adc::take(channel, seen);
+        #[cfg(not(adc))]
+        None
+    }
+    /// The RTD converters' channels, after the ADC's.
+    #[cfg(rtd)]
+    fn adc_paced(&self, channel: u8) -> bool {
+        usize::from(channel) >= crate::board::ADC_COUNT
     }
     #[cfg(power)]
     fn heat_without_watchdog(&self) -> bool {
@@ -437,6 +451,10 @@ impl<const LINK: bool> DeviceIdentity for Hal<LINK> {
             BENCH_VERSION
         } else if crate::board::MOTORS_ONLY {
             MOTORS_ONLY_VERSION
+        } else if cfg!(rtd) {
+            // Its channels are not the board's thermistors in order
+            // (`kiseki_board::rtd::VERSION_SUFFIX`).
+            concat!(env!("CARGO_PKG_VERSION"), "-rtd")
         } else {
             env!("CARGO_PKG_VERSION")
         };

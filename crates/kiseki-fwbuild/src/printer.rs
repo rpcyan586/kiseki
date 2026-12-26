@@ -77,17 +77,6 @@ pub fn resolve_stm32(
     let fw: &FirmwareConfig = &d.firmware;
     let fail =
         |o: &Origin, what: String| -> String { format!("device `{}`: {what} ({})", d.name, at(o)) };
-    // The build scripts' refusal: the firmware has no task for them.
-    if let Some((_, _, from)) = derived
-        .options
-        .iter()
-        .find(|(k, _, _)| *k == OptionKey::Rtd)
-    {
-        return Err(format!(
-            "device `{}`: {from}: this firmware does not read an RTD converter yet",
-            d.name
-        ));
-    }
     // The unused motors as derived (the firmware node's and the motors no
     // stepper uses), as the build script parks them.
     let derived_unused = derived
@@ -97,7 +86,23 @@ pub fn resolve_stm32(
     let unused: Vec<&str> = derived_unused
         .map(|(_, v, _)| v.split(',').collect())
         .unwrap_or_default();
+    // The RTD converters, as both build scripts settle them.
+    let rtd_from = |k| derived.options.iter().find(|(o, _, _)| *o == k);
+    let rtd_err = |e: String| {
+        let from = rtd_from(OptionKey::Rtd).map_or("rtd", |(_, _, f)| f.as_str());
+        format!("device `{}`: {from}: board {}: {e}", d.name, d.board.id)
+    };
+    let mut opts = kiseki_board::build_options::BuildOptions::empty();
+    for (k, v, _) in &derived.options {
+        opts.set(*k, v.clone());
+    }
     if family == ChipFamily::Rp2040 {
+        d.board
+            .resolve(&d.choices)
+            .map_err(|e| e.to_string())
+            .and_then(|dev| tables::rp2040_safe_words(&dev))
+            .and_then(|safe| tables::rp2040_rtd(&d.board, &opts, safe))
+            .map_err(rtd_err)?;
         if let Some(s) = &fw.step_edges
             && fw.both_edges()
         {
@@ -188,6 +193,10 @@ pub fn resolve_stm32(
             .unwrap_or(&d.origin);
         fail(o, format!("`unused-motors`: board {}: {e}", d.board.id))
     })?;
+    if let Some(fam) = kiseki_fw_support::chip::Family::of_chip(&d.board.mcu.chip) {
+        let taken: Vec<&str> = led_pin.iter().map(String::as_str).collect();
+        tables::rtd_bus(&d.board, &mut res, &opts, fam, &taken).map_err(rtd_err)?;
+    }
     // Motor groups (precise-ring, precise-dma, burst on an STM32; derived): the build script's group
     // table, refused here with the role's file and line.
     if let Some((_, v, from)) = derived

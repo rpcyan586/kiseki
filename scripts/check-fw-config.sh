@@ -136,6 +136,20 @@ expect_refusal 'the RP2040 image has no SPI bus' \
     "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node 'spi-bus "s" from="main:SPI0-BUS"'
 expect_refusal 'GPIO29 cannot be a mirror pin' \
     "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node 'stepper-mirror { motion-tick "main:@GPIO29"; }'
+# RTD converters (MAX31865) on every chip family: on the toolhead boards'
+# own chip, and as a module. The channels are the thermistors the config
+# uses, in board order, then the converters. An Octopus takes a module on its
+# sockets' wires only without a motor in use.
+expect_out 'thermistors "TH0"' "$KS_FW" plan --test-config fw/test-configs/ebb36-adxl345-rtd.kdl
+expect_out 'rtd "PT100=4w50"' "$KS_FW" plan --test-config fw/test-configs/sht36-v3-rtd.kdl
+expect_out 'rtd "@PA15=3w50,@PE8=2w60"' "$KS_FW" plan --test-config fw/test-configs/octopus-f446-rtd.kdl
+expect_out 'thermistors "T1,T3"' "$KS_FW" plan --test-config fw/test-configs/octopus-f446-rtd.kdl
+expect_out 'thermistors "TB,TH1,TH3"' "$KS_FW" plan --test-config fw/test-configs/manta-rtd.kdl
+expect_out 'thermistors "TB"' "$KS_FW" plan --test-config fw/test-configs/sv08-main-rtd.kdl
+expect_refusal 'also reaches the driver of motor `MOTOR0`' \
+    "$KS_FW" plan --board btt-octopus-v1.1-f446 \
+    --config-node 'spi-bus "rtd" from="main:SPI1-BUS"' \
+    --config-node 'rtd "r" kind="max31865" cs="main:@PA15" bus="rtd" { wires 2; reference-ohm 430; }'
 # Burst on an STM32G0 with STEP on three ports (a build check board):
 # three motors plan; all eight driven is a limit of 0, refused by the plan
 # as by the build.

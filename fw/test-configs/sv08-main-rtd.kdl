@@ -1,0 +1,12 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Sovol SV08 main board (STM32F103VE) with a MAX31865 module on its display
+// header and its one thermistor input.
+test-build board="sovol-sv08-main" {
+    clippy
+}
+spi-bus "rtd" sck="main:EXP2.2" miso="main:EXP2.1" mosi="main:EXP2.6"
+rtd "chamber" kind="max31865" cs="main:EXP2.4" bus="rtd" { wires 3; reference-ohm 430; }
+temperature-sensor "plate" sensor="main:TB" { sensor-type "ntc-100k-3950"; }

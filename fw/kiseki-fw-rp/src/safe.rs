@@ -40,7 +40,7 @@
 //! and the note would keep that output off until reset
 //! (`kiseki_fw_support::pio_gate`).
 
-use crate::board::{RELEASE_PINS, SAFE_HIGH, SAFE_LOW, STEP_PINS_KEPT};
+use crate::board::{RELEASE_PINS, RTD_CS, SAFE_HIGH, SAFE_LOW, STEP_PINS_KEPT};
 use embassy_rp::pac;
 
 /// Every safe pin.
@@ -123,7 +123,8 @@ pub fn force_terminal() {
 /// After `embassy_rp::init` (which resets IO_BANK0 and PADS_BANK0, so the
 /// safe pins are back in their pad reset state, input with pull-down):
 /// the levels and output enables in SIO again, then FUNCSEL SIO for each
-/// safe pin, as `__pre_init` did (ramimage.rs). Thread mode, before any
+/// safe pin, as `__pre_init` did (ramimage.rs); the chip selects on an RTD
+/// converter's bus with them, which no fault force touches. Thread mode, before any
 /// interrupt of this firmware is enabled. Not a fault force: STEP and DIR
 /// are still on SIO and no output has run, so the precise-pio step output
 /// is not told (it arms at the first move).
@@ -131,9 +132,10 @@ pub fn force_terminal() {
 #[allow(clippy::bad_bit_mask)]
 pub fn after_init() {
     set_levels(SAFE);
-    pac::SIO.gpio_oe(0).value_set().write_value(SAFE);
+    pac::SIO.gpio_out(0).value_set().write_value(RTD_CS);
+    pac::SIO.gpio_oe(0).value_set().write_value(SAFE | RTD_CS);
     for n in 0..30usize {
-        if SAFE & (1u32 << n) != 0 {
+        if (SAFE | RTD_CS) & (1u32 << n) != 0 {
             pac::IO_BANK0
                 .gpio(n)
                 .ctrl()

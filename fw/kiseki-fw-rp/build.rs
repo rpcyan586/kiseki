@@ -302,10 +302,6 @@ fn main() {
              accelerometer is read by the STM32G0 and STM32F103 firmware only so far)",
         );
     }
-    // The converters' task is not built yet: no image may claim one.
-    if opt(OptionKey::RtdBus).is_some() || opt(OptionKey::Rtd).is_some() {
-        fail("`rtd`: this firmware does not read an RTD converter yet");
-    }
     // No USB-to-CAN bridge on the RP2040: an image must not claim it (in
     // the build hash).
     kiseki_fw_support::chip::can_bridge_refusal(&mcu.chip, opts.get(OptionKey::CanBridge))
@@ -361,6 +357,11 @@ fn main() {
     // lines low, CAN TX high (recessive), as two SIO masks.
     let safe = kiseki_fw_support::tables::rp2040_safe_words(&device)
         .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
+
+    // RTD converters (`rtd-bus`, `rtd`, `thermistors`; the shared rtd.rs).
+    let rtd = kiseki_fw_support::tables::rp2040_rtd(&board, &opts, safe)
+        .unwrap_or_else(|e| fail(format!("`rtd`: board {}: {e}", board.id)));
+    println!("cargo::rustc-check-cfg=cfg(rtd)");
 
     // memory.x
     let flash_len = mcu
@@ -424,6 +425,11 @@ fn main() {
         rs,
         "/// Safe levels (bit n = GPIOn): driven high (driver enables, CAN TX).\npub const SAFE_HIGH: u32 = {:#010x};\n/// Safe levels: driven low (STEP, heaters, PWM outputs, LED data).\npub const SAFE_LOW: u32 = {:#010x};",
         safe.high, safe.low
+    );
+    let _ = writeln!(
+        rs,
+        "/// Chip selects on the RTD converters' bus (bit n = GPIOn): high from the boot code on, not forced by a fault.\npub const RTD_CS: u32 = {:#010x};",
+        rtd.as_ref().map_or(0, |r| r.cs_mask())
     );
     let _ = writeln!(
         rs,
@@ -549,6 +555,7 @@ fn main() {
             | safe.low
             | motor_pins
             | led_pin.map_or(0, |n| 1u32 << n)
+            | rtd.as_ref().map_or(0, |r| r.cs_mask() | r.bus_mask())
             | can.map_or(0, |(rx, tx)| 1u32 << rx | 1u32 << tx);
         input_tables(&device, driven, &mut rs);
     }
@@ -663,8 +670,8 @@ fn main() {
         );
     }
 
-    // Thermistors: the board's `thermistor`s in order, ADC channel i =
-    // the i-th. The RP2040's ADC inputs AIN0..3 are GPIO26..29 (datasheet
+    // Thermistors: the board's `thermistor`s in order (with an RTD
+    // converter the ones the config uses), ADC channel i = the i-th. The RP2040's ADC inputs AIN0..3 are GPIO26..29 (datasheet
     // section 4.9, "ADC and Temperature Sensor", CS.AINSEL 0..3).
     let therms: Vec<(String, u8)> = board
         .resources
@@ -672,6 +679,10 @@ fn main() {
         .filter_map(|r| match &r.kind {
             ResourceKind::Thermistor(t) => Some((r.name.clone(), t.pin.clone())),
             _ => None,
+        })
+        .filter(|(name, _)| {
+            rtd.as_ref()
+                .is_none_or(|r| r.bus.channels.thermistors().contains(name))
         })
         .map(|(name, pin)| {
             let n = gpio(pin.as_str())
@@ -708,6 +719,27 @@ fn main() {
             rs,
             "/// (ADC, its channels) for the thermistors.\nmacro_rules! adc_parts {{ ($p:ident) => {{ ($p.ADC, [{}]) }}; }}\npub(crate) use adc_parts;",
             chans.join(", ")
+        );
+    }
+    rs.push_str(&kiseki_fw_support::tables::rtd_render(
+        rtd.as_ref().map(|r| &r.bus),
+        therms.len(),
+    ));
+    if let Some(r) = &rtd {
+        println!("cargo::rustc-cfg=rtd");
+        let high = |n: &u8| {
+            format!("embassy_rp::gpio::Output::new($p.PIN_{n}, embassy_rp::gpio::Level::High)")
+        };
+        let all = |v: &[u8]| v.iter().map(high).collect::<Vec<_>>().join(", ");
+        let [sck, miso, mosi] = r.pins;
+        let _ = writeln!(
+            rs,
+            "/// The RTD converters' pins: SCK, MOSI, MISO, their chip selects, the other chips' chip selects.\nmacro_rules! rtd_pins {{ ($p:ident) => {{ ({}, {}, embassy_rp::gpio::Input::new($p.PIN_{miso}, embassy_rp::gpio::Pull::Up), [{}], {{ let idle: [embassy_rp::gpio::Output<'static>; {}] = [{}]; idle }}) }}; }}\npub(crate) use rtd_pins;",
+            high(&sck),
+            high(&mosi),
+            all(&r.cs),
+            r.idle.len(),
+            all(&r.idle),
         );
     }
     std::fs::write(out.join("board.rs"), rs).unwrap_or_else(|e| fail(e.to_string()));

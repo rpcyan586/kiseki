@@ -84,6 +84,27 @@ fn text(p: &Plan) -> &str {
     &p.options_text
 }
 
+/// `plan` runs the build script's rules for an RTD converter, so it refuses
+/// what the build would, with the node's line; the config's own rules know
+/// nothing of the status LED.
+#[test]
+fn an_rtd_is_settled_as_the_build_settles_it() {
+    let rtd = |cs: &str| {
+        format!(
+            "spi-bus \"b\" from=\"main:SPI1-BUS\"\n\
+             rtd \"r\" kind=\"max31865\" cs=\"main:@{cs}\" bus=\"b\" {{ wires 2; reference-ohm 430; }}\n\
+             temperature-sensor \"t\" sensor=\"main:THB\" {{ sensor-type \"ntc-100k-3950\"; }}"
+        )
+    };
+    let p = plan_file(&skr("rtd", "    link \"usb\" id=\"m\"", &rtd("PD9")), "").unwrap();
+    assert_eq!(opt(&p, OptionKey::Rtd), Some("@PD9=2w50"));
+    assert_eq!(opt(&p, OptionKey::RtdBus), Some("SPI1-BUS"));
+    assert_eq!(opt(&p, OptionKey::Thermistors), Some("THB"));
+    let dev = "    link \"usb\" id=\"m\"\n    firmware { status-pin \"PD9\"; }";
+    let e = plan_file(&skr("rtd-led", dev, &rtd("PD9")), "").unwrap_err();
+    assert!(e.contains("PD9") && e.contains("rtd"), "{e}");
+}
+
 #[test]
 fn a_device_with_nothing_special() {
     let f = skr("plain", "    link \"usb\" id=\"my-skr\"", "");

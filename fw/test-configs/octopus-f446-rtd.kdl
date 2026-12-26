@@ -1,0 +1,15 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Octopus V1.1 (STM32F446) with two MAX31865 modules on its SPI header, whose
+// wires reach no driver socket, and two of its five thermistor inputs, not
+// the first ones.
+test-build board="btt-octopus-v1.1-f446" {
+    clippy
+}
+spi-bus "rtd" sck="main:SPI.8" miso="main:SPI.7" mosi="main:SPI.2"
+rtd "nozzle" kind="max31865" cs="main:SPI.3" bus="rtd" { wires 3; reference-ohm 430; }
+rtd "chamber" kind="max31865" cs="main:EXP1.1" bus="rtd" { wires 2; reference-ohm 4300; mains-hz 60; }
+temperature-sensor "late" sensor="main:T3" { sensor-type "ntc-100k-3950"; }
+temperature-sensor "early" sensor="main:T1" { sensor-type "ntc-100k-3950"; }

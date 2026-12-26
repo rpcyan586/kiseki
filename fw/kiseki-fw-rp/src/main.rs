@@ -75,6 +75,9 @@ mod pio_step;
 #[cfg(power)]
 mod power;
 mod ramimage;
+#[cfg(rtd)]
+#[path = "../../kiseki-fw-stm32/src/rtd.rs"]
+mod rtd;
 mod safe;
 mod status;
 #[cfg(motors)]
@@ -109,7 +112,7 @@ mod board {
 /// What the shared logger and ADC task need from a chip module.
 mod chip {
     /// Core clock (the logger's panic wait).
-    #[cfg(log)]
+    #[cfg(any(log, rtd))]
     pub const SYSCLK_HZ: u32 = crate::board::SYSCLK_HZ;
 
     /// The thermistor inputs on the RP2040's ADC (12-bit, ADC_AVDD as the
@@ -539,6 +542,9 @@ async fn main(_spawner: Spawner) {
     };
     #[cfg(not(adc))]
     let adc_task = core::future::pending::<()>();
+    // RTD converters (rtd.rs), beside it.
+    #[cfg(rtd)]
+    let adc_task = embassy_futures::join::join(adc_task, rtd::run(board::rtd_pins!(p)));
     // The LED chain's frame sequencing (neopixel.rs), beside the ADC task.
     #[cfg(neopixel)]
     let adc_task = embassy_futures::join::join(adc_task, neopixel::run());

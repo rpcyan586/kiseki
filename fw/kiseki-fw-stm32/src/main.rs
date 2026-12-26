@@ -83,6 +83,8 @@ mod precise_dma;
 mod precise_ring;
 #[cfg(tick_in_ram)]
 mod ramtext;
+#[cfg(rtd)]
+mod rtd;
 mod sites;
 #[cfg(all(driver_lines, chip_family = "h7"))]
 mod socket_bus;
@@ -826,6 +828,9 @@ async fn main(_spawner: Spawner) {
 
         // Thermistor sampling (adc.rs).
         let adc_task = adc::run(thermistors);
+        // RTD converters (rtd.rs), beside it.
+        #[cfg(rtd)]
+        let adc_task = join(adc_task, rtd::run(board::rtd_pins!(p)));
 
         // The F103 image with both sensors: I2C2 and SPI2 share DMA1 channels
         // 4 and 5, one sensor at a time (K-553; i2c_bus.rs, spi_bus.rs).

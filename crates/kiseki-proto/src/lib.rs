@@ -2877,7 +2877,9 @@ pub const HEATER_MAX_HOLD_MS: u32 = 3_000;
 /// Reply to [`ThermalInfoEp`]: the device's thermal resources.
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThermalInfo {
-    /// ADC channels (board `thermistor`s in order).
+    /// Channels of the thermal report (docs/thermal.md): the board's
+    /// `thermistor`s in order; with RTD converters the ones the config uses,
+    /// then the converters.
     pub adc_channels: u8,
     /// ADC resolution in bits (one conversion: 0..2^bits - 1).
     pub adc_bits: u8,

@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Manta M8P V2.0 (STM32H723) with a MAX31865 module on its SPI header and three
+// of its five thermistor inputs: every channel of the report in use.
+test-build board="btt-manta-m8p-v2.0" {
+    clippy
+}
+spi-bus "rtd" from="main:SPI3-BUS"
+rtd "nozzle" kind="max31865" cs="main:@PA15" bus="rtd" { wires 4; reference-ohm 430; }
+temperature-sensor "a" sensor="main:TB" { sensor-type "ntc-100k-3950"; }
+temperature-sensor "b" sensor="main:TH1" { sensor-type "ntc-100k-3950"; }
+temperature-sensor "c" sensor="main:TH3" { sensor-type "ntc-100k-3950"; }

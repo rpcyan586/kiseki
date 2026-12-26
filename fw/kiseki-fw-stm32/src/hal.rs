@@ -522,6 +522,14 @@ pub fn safe_outputs_early() {
         };
         crate::chip::pin_output(gpio, usize::from(n));
     }
+    // The chip selects on the RTD converters' bus. Not in `SAFE_LEVELS`: a
+    // fault force would break the transfer it falls in.
+    for &(port, n) in board::RTD_CS_EARLY.iter() {
+        write_level(port, n, true);
+        if let Some(gpio) = crate::chip::gpio_block(port) {
+            crate::chip::pin_output(gpio, usize::from(n));
+        }
+    }
 }
 
 /// Analyser pins (`step-mirror`): drive the marker low and each STEP or
@@ -767,8 +775,9 @@ pub struct BoardHal {
     chore_cost: [kiseki_fw_support::tick_guard::CostStats; kiseki_fw_core::Chore::COUNT],
     /// Consecutive-overrun logic of the motion interrupt.
     overrun_mon: step::OverrunMonitor,
-    /// Per ADC channel: sequence number of the last conversion taken.
-    adc_seen: [u16; board::ADC_COUNT],
+    /// Per channel of the thermal report: sequence number of the last reading
+    /// taken.
+    adc_seen: [u16; board::CHANNEL_COUNT],
     /// precise-ring: the merger side (`precise_ring.rs`).
     #[cfg(step_precise_ring)]
     timed: crate::precise_ring::TimedOut,
@@ -1105,7 +1114,7 @@ impl BoardHal {
             inputs: inputs.each_ref().map(InputSlot::raw),
             held,
             pwm_period,
-            adc_seen: [0; board::ADC_COUNT],
+            adc_seen: [0; board::CHANNEL_COUNT],
             #[cfg(step_precise_ring)]
             timed: crate::precise_ring::TimedOut::new(),
             #[cfg(step_precise_dma)]
@@ -2133,14 +2142,24 @@ impl Thermal for BoardHal {
         board::HEAT_WITHOUT_WATCHDOG
     }
     fn adc_count(&self) -> u8 {
-        board::ADC_COUNT as u8
+        board::CHANNEL_COUNT as u8
     }
     fn adc_bits(&self) -> u8 {
         12
     }
     fn adc_read(&mut self, channel: u8) -> Option<u16> {
-        let seen = self.adc_seen.get_mut(usize::from(channel))?;
-        crate::adc::take(usize::from(channel), seen)
+        let channel = usize::from(channel);
+        let seen = self.adc_seen.get_mut(channel)?;
+        #[cfg(rtd)]
+        if let Some(i) = channel.checked_sub(board::ADC_COUNT) {
+            return crate::rtd::take(i, seen);
+        }
+        crate::adc::take(channel, seen)
+    }
+    /// The RTD converters' channels, after the ADC's.
+    #[cfg(rtd)]
+    fn adc_paced(&self, channel: u8) -> bool {
+        usize::from(channel) >= board::ADC_COUNT
     }
     fn heater_count(&self) -> u8 {
         board::HEATER_COUNT as u8
@@ -2504,7 +2523,16 @@ impl DeviceIdentity for BoardLink {
         // A bench image says so in identify (`ks-device identify`).
         #[cfg(feature = "bench-stream")]
         let v = concat!(env!("CARGO_PKG_VERSION"), "-bench");
-        #[cfg(not(feature = "bench-stream"))]
+        // One with RTD converters too: its channels are not the board's
+        // thermistors in order, which the host must know of an image it
+        // did not expect (`kiseki_board::rtd::VERSION_SUFFIX`).
+        #[cfg(all(rtd, feature = "bench-stream"))]
+        compile_error!(
+            "bench-stream and an RTD converter both need the firmware version to say so: build one of them"
+        );
+        #[cfg(all(rtd, not(feature = "bench-stream")))]
+        let v = concat!(env!("CARGO_PKG_VERSION"), "-rtd");
+        #[cfg(not(any(rtd, feature = "bench-stream")))]
         let v = env!("CARGO_PKG_VERSION");
         FirmwareVersion::new(v).unwrap_or_default()
     }
@@ -2592,7 +2620,7 @@ impl Thermal for BoardLink {
         board::HEAT_WITHOUT_WATCHDOG
     }
     fn adc_count(&self) -> u8 {
-        board::ADC_COUNT as u8
+        board::CHANNEL_COUNT as u8
     }
     fn heater_count(&self) -> u8 {
         board::HEATER_COUNT as u8

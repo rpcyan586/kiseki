@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Mellow Fly SHT36 V3 (RP2040, USB) as in sht36-v3.kdl with its MAX31865 and
+// one of its two thermistor inputs: the chip select of the LIS2DW12 on the
+// same wires is held high.
+test-build board="mellow-fly-sht36-v3" {
+    clippy
+}
+neopixel "led" output="main:RGB" { count 1; }
+spi-bus "rtd" from="main:SPI0-BUS"
+rtd "nozzle" from="main:PT100" bus="rtd" { wires 4; }
+temperature-sensor "board" sensor="main:TH1" { sensor-type "ntc-100k-3950"; }

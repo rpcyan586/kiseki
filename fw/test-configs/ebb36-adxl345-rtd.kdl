@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// EBB36 with the on-board ADXL345 and the on-board MAX31865 (each on an SPI
+// bus of its own) and the thermistor input: the largest EBB36 sensor image.
+test-build board="btt-ebb36-v1.2" {
+    clippy
+}
+spi-bus "accel" from="main:SPI2-BUS"
+accelerometer "a" from="main:ADXL345" bus="accel"
+spi-bus "rtd" from="main:SPI1-BUS"
+rtd "nozzle" from="main:PT100" bus="rtd" { wires 2; }
+temperature-sensor "board" sensor="main:TH0" { sensor-type "ntc-100k-3950"; }
