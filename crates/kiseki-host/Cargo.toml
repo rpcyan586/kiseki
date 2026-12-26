@@ -23,7 +23,10 @@ kiseki-time.workspace = true
 thread-priority.workspace = true
 
 [dev-dependencies]
-kiseki-fw-core.workspace = true
+# `sensor-only` and `kiseki-fw-support`: the STM32F042 image's loop against
+# the client (tests/sensor_only.rs).
+kiseki-fw-core = { workspace = true, features = ["sensor-only"] }
+kiseki-fw-support = { path = "../../fw/kiseki-fw-support" }
 postcard = { workspace = true, features = ["use-std"] }
 kiseki-sim = { workspace = true, features = ["serial"] }
 kiseki-link = { workspace = true, features = ["serial"] }

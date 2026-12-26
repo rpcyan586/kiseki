@@ -3025,6 +3025,7 @@ name = "kiseki-host"
 version = "0.1.0"
 dependencies = [
  "kiseki-fw-core",
+ "kiseki-fw-support",
  "kiseki-link",
  "kiseki-motion-eval",
  "kiseki-proto",
