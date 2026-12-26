@@ -90,6 +90,13 @@ Questions, test reports and discussion go on the
 | 15 | [Writing a plugin](15-writing-a-plugin.md) | a plugin with commands and a motion stage, step by step |
 | 16 | [Fluidd and Mainsail](16-fluidd-and-mainsail.md) | using the Klipper web front ends with Kiseki |
 
+**Printer guides**
+
+| | chapter | what it covers |
+|---|---|---|
+| 17 | [Printer guides](17-printer-guides.md) | from a particular printer's stock setup to Kiseki |
+| 17a | [Sovol Zero](17a-sovol-zero.md) | flashing both boards of a Sovol Zero, and the first start |
+
 The [developer guide](../dev/README.md) explains how Kiseki works
 inside.
 

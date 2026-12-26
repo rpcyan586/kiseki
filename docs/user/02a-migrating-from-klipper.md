@@ -6,7 +6,8 @@ to a Kiseki config, which macros and calibration values carry over, how
 to flash the boards, and how to go back.
 
 [Compared with Klipper](14f-compared-with-klipper.md)
-explains how the two designs differ.
+explains how the two designs differ. [Printer guides](17-printer-guides.md)
+has the exact steps for some printers.
 
 ## Can Kiseki run your printer?
 
@@ -35,10 +36,11 @@ feature.
 
 2. **Install Kiseki beside Klipper**
    ([Installing](01-getting-started.md#installing)). This changes nothing in
-   Klipper, so your printer continues to work as it does today. Answer **no** when the installer
-   offers the service: once you have a config, the service would start by
-   itself and reach for boards that Klipper still uses. If it is installed
-   already, turn it off for now:
+   Klipper, so your printer continues to work as it does today. Let the
+   installer install the service, but answer **no** when it offers to enable
+   it: once you have a config, the service would start by itself and reach
+   for boards that Klipper still uses. If it is enabled already, turn it off
+   for now:
 
    ```sh
    systemctl --user disable --now kiseki
@@ -264,8 +266,8 @@ systemctl --user enable --now kiseki
 sudo loginctl enable-linger $USER
 ```
 
-If you did not install the service in step 2, run the installer again and
-answer yes. Without the second command Kiseki stops when you log out, also
+If you did not install the service in step 2, run the installer again with
+`KISEKI_FORCE=1` and answer yes. Without the second command Kiseki stops when you log out, also
 during a print.
 
 Then
