@@ -10,7 +10,9 @@
 
 /// The clock tree could not be brought back to its reset state before
 /// the crystal check (H7; value = the step, 0-based, in
-/// `kiseki_fw_support::rcc_reset::Step` order).
+/// `kiseki_fw_support::rcc_reset::Step` order). STM32F042: 0 the internal
+/// oscillator, 1 the switch to it, 2 the PLL's or the crystal's stop, 3 the
+/// PLL's settings do not read back, 4 the switch to the PLL.
 pub const RCC_RESET: u8 = 1;
 /// The crystal did not start within 10 ms (H7 and G0; value 0).
 pub const HSE_START: u8 = 2;
@@ -27,7 +29,7 @@ pub const TICK_CLOCK: u8 = 5;
 /// (H7; value 0).
 pub const HSI_COUNT: u8 = 6;
 /// Crystal against the internal oscillator after init: outside the
-/// tolerance (H7; value = measured device ticks).
+/// tolerance (H7 and STM32F042; value = measured device ticks).
 pub const CRYSTAL_AFTER: u8 = 7;
 /// The USB transceiver supply is absent (H7 VDD33USB; value 0). No USB
 /// link is possible, so a host never sees this one.

@@ -135,6 +135,7 @@ fn start(
     link: &'static mut MaybeUninit<Link>,
 ) -> (&'static mut SensorDevice, &'static mut Link) {
     chip::watchdog_start();
+    chip::interrupts_off();
     chip::vectors_to_ram();
     let reset_cause = chip::reset_cause();
     let clock = chip::clocks();
@@ -188,6 +189,7 @@ fn start(
     #[cfg(link_can)]
     link.set_identity(&dev.identity());
     link.start();
+    chip::interrupts_on();
     (dev, link)
 }
 

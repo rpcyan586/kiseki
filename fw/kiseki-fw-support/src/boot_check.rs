@@ -85,6 +85,35 @@ pub const fn tick_prescaler(
     }
 }
 
+/// The STM32F042's crystal check: the time its 8 MHz oscillator measures, in
+/// that oscillator's microseconds (1024 of its periods).
+pub const HSI_WINDOW_US: u32 = 128;
+
+/// Whether `ticks` of a 48 MHz clock made from the crystal fit in the
+/// window: within 5 % of what the oscillator says, which is itself within
+/// -2.8 % to 3.8 % over temperature (DocID025832 Rev 5, HSI
+/// characteristics). So a clock that is off by -7.7 % to 9.0 % can pass, and
+/// one further off never does; a right one always passes. A tighter window
+/// would gain little: the oscillator alone needs -3.7 % to 2.9 % of it. A
+/// crystal of 25 MHz in place of 24 MHz passes; neither USB nor CAN works
+/// with an error of a percent, so no host ever takes a height from it.
+pub const fn hsi_window_ok(ticks: u16) -> bool {
+    const RIGHT: u16 = (HSI_WINDOW_US * 48) as u16;
+    ticks.abs_diff(RIGHT) <= RIGHT / 20
+}
+
+/// Whether the STM32F042's PLL runs from its crystal, undivided, times `mul`,
+/// and the buses at its rate, by RCC_CFGR and RCC_CFGR2 as read back
+/// (RM0091 Rev 10, 6.4.2 and 6.4.12). Hardware ignores a write of the PLL's
+/// settings while it runs, and [`hsi_window_ok`] cannot see a PLL that runs
+/// from the internal oscillator itself.
+pub const fn f0_pll_from_crystal(cfgr: u32, cfgr2: u32, mul: u8) -> bool {
+    // PLLMUL, PLLXTPRE (PREDIV's bit 0), PLLSRC, PPRE, HPRE.
+    const MASK: u32 = 0xF << 18 | 1 << 17 | 3 << 15 | 7 << 8 | 0xF << 4;
+    const HSE: u32 = 2 << 15;
+    cfgr & MASK == HSE | (mul as u32).wrapping_sub(2) << 18 && cfgr2 & 0xF == 0
+}
+
 /// The boot's outcome from every check, in boot order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
@@ -152,6 +181,65 @@ mod tests {
         assert!(tick_clock(200_000_000, 200_000_000).is_ok());
         let e = tick_clock(64_000_000, 200_000_000).unwrap_err();
         assert_eq!(e.detail(), cause::detail(cause::TICK_CLOCK, 64_000));
+    }
+
+    #[test]
+    fn hsi_window() {
+        // Ticks counted with a crystal of `mhz` for 24 and the oscillator
+        // off by `permille`.
+        let ticks = |mhz: u32, permille: i32| {
+            (HSI_WINDOW_US * 48 * mhz / 24) * 1000 / 1000u32.checked_add_signed(permille).unwrap()
+        };
+        for off in [-28, 0, 38] {
+            assert!(hsi_window_ok(ticks(24, off) as u16), "{off}");
+            for mhz in [8, 12, 16, 20, 27, 32, 48] {
+                assert!(!hsi_window_ok(ticks(mhz, off) as u16), "{mhz} MHz, {off}");
+            }
+        }
+        // Nothing counted, or the PLL at another factor.
+        assert!(!hsi_window_ok(0));
+        assert!(!hsi_window_ok(3 * 128 * 24));
+    }
+
+    /// The figures of [`hsi_window_ok`]: what clock error can pass.
+    #[test]
+    fn hsi_window_with_the_oscillators_own_error() {
+        // The clock and the oscillator off by so many tenths of a percent.
+        let ticks = |clock: i32, osc: i32| {
+            let r = f64::from(HSI_WINDOW_US * 48);
+            (r * f64::from(1000 + clock) / f64::from(1000 + osc)) as u16
+        };
+        let passes = |clock| (-28..=38).any(|osc| hsi_window_ok(ticks(clock, osc)));
+        assert!(passes(-76) && passes(89));
+        assert!(!passes(-78) && !passes(91));
+        assert!((-28..=38).all(|osc| hsi_window_ok(ticks(0, osc))));
+    }
+
+    #[test]
+    fn a_pll_from_another_source_is_not_the_crystals() {
+        // 24 MHz times 2; SW, SWS and the clock output do not matter.
+        let good = 2 << 15;
+        assert!(f0_pll_from_crystal(good, 0, 2));
+        assert!(f0_pll_from_crystal(good | 0x0700_000A, 0, 2));
+        assert!(f0_pll_from_crystal(good | 4 << 18, 0, 6));
+        for (cfgr, cfgr2) in [
+            // HSI/2 x12, HSI x6, HSI48/2 x2: 48 MHz each.
+            (10 << 18, 0),
+            (1 << 15 | 4 << 18, 0),
+            (3 << 15 | 1 << 17, 1),
+            // The other sources, all else as it should be.
+            (0, 0),
+            (1 << 15, 0),
+            (3 << 15, 0),
+            // The crystal divided, another factor, divided buses.
+            (good | 1 << 17, 1),
+            (good, 3),
+            (good | 1 << 18, 0),
+            (good | 8 << 4, 0),
+            (good | 4 << 8, 0),
+        ] {
+            assert!(!f0_pll_from_crystal(cfgr, cfgr2, 2), "{cfgr:#x} {cfgr2}");
+        }
     }
 
     #[test]
