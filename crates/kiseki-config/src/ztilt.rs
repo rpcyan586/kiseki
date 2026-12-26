@@ -71,7 +71,7 @@ pub(crate) struct RawZTilt {
     max_total_correction: f64,
     max_skew: Option<f64>,
     coarse: bool,
-    origin: Origin,
+    pub(crate) origin: Origin,
     /// Where each value was written (checks after the parse report there).
     spots: kiseki_kdl::Spots,
 }

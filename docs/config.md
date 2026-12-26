@@ -290,7 +290,7 @@ remove stepper "z3"
   properties key by key, children recursively, new children appended. At
   the top level the identity is the type and, for the named types (list
   below), the name; `kinematics`, `probing`, `machine`, `z-tilt`,
-  `bed-mesh` and the other unnamed nodes by type alone. A block child
+  `quad-gantry-level`, `bed-mesh` and the other unnamed nodes by type alone. A block child
   without a name (a toolhead's `extruder`, its `retraction`, an axis'
   `homing`) merges the same way.
 * A `gcode-macro` never merges. Written again, in a later layer or lower
@@ -322,8 +322,8 @@ remove stepper "z3"
   device's `jumper`, a `stepper-mirror`'s `stepper`, a `z-tilt` `pivot`,
   a macro's `param`, a `resonance-test`'s `accel`. A plugin's options are
   children by name.
-* List children replace as a set: a `z-tilt`'s `point`s and a
-  `sensor-type "points"` curve's `point`s. A layer that writes one
+* List children replace as a set: the `point`s of a `z-tilt` or a
+  `quad-gantry-level`, and a `sensor-type "points"` curve's `point`s. A layer that writes one
   writes them all.
 * `remove <type> [<name>]`, at the top level or inside a block
   (`axis "z" { remove probe-offset }`, `device "main" { remove jumper
@@ -830,7 +830,7 @@ here`). The firmware view checks the same. Named types
 `temperature-sensor`, `led`, `neopixel`, `i2c-bus`, `spi-bus`,
 `eddy-probe`, `accelerometer`, `load-cell`, `toolhead`, `gcode-macro`,
 `plugin`. Singletons (`machine`, `kinematics`, `probing`, `z-tilt`,
-`bed-mesh`, `bed-bounds`, ...) and
+`quad-gantry-level`, `bed-mesh`, `bed-bounds`, ...) and
 children are not in it. Board objects live in the board's namespace
 ([board-definition.md](board-definition.md) "One namespace per board"),
 referenced as `<device>:<name>`. A reference that finds the name on
@@ -1085,11 +1085,93 @@ probing { scan-height 3; samples 2; sample-tolerance 0.01; }
   message gives `D` and the range that fits. `probe-at`'s window applies
   too (its `D` is `max-correction` without a `bed-mesh`).
 
+### Quad gantry level
+
+Levelling a gantry that hangs from four Z motors, one per corner, each on
+its own stepper. The bed is fixed. The gantry can tilt, and it can also
+twist, because its side rails move independently. The procedure and its
+clearances are in [host-architecture.md](host-architecture.md) "Quad
+gantry level". The G-code command is `QUAD_GANTRY_LEVEL`. Code:
+`crates/kiseki-config/src/gantry_level.rs`.
+
+```kdl
+bed-bounds { min 0 0; max 350 350; }
+quad-gantry-level {
+    gantry-min -10 -10       // X Y of the front left corner; may be off the bed (required)
+    gantry-max 360 360       // X Y of the back right corner (required)
+    front-left "z1"          // lowest X, lowest Y (all four required)
+    back-left "z2"           // lowest X, highest Y
+    back-right "z3"          // highest X, highest Y
+    front-right "z4"         // highest X, lowest Y
+    margin 15                // how far inside the bed's corners the probe measures
+    tolerance 0.02           // done when the four heights agree within this
+    max-correction 1         // per corner, per round
+    retries 10               // most corrections of one run
+    travel-height 10         // Z of travel during the first pass
+    max-depth 5              // first pass: how far off the expected bed a corner may be
+}
+```
+
+| key | values (default) |
+|---|---|
+| `margin` | 0..200 mm (15) |
+| `point X Y` | none, or exactly four |
+| `tolerance` | above 0, up to 1 mm (0.02) |
+| `max-correction` | above 0, up to 10 mm (1) |
+| `retries` | 1..50 (10) |
+| `travel-height` | above 0, up to 100 mm (10) |
+| `max-depth` | 1..20 mm (5, or less for a switch probe that triggers low) |
+
+`gantry-min` and `gantry-max` are where the motors carry the gantry, in
+the coordinates of the nozzle. Measure them to a few millimetres. An error
+there costs more rounds.
+
+**Probe points.** Without `point` lines the probe measures `margin` inside
+each corner of [`bed-bounds`](#bed-bounds). Where the toolhead cannot
+bring the probe that far, it measures at the nearest place the probe
+reaches, for X and Y separately. `ks-printer check` prints the four
+points. A `point` line gives a place yourself. It is where the *probe*
+measures; a `z-tilt` point is where the nozzle is. Four points replace all
+the default ones, in any order, and `margin` is then unused. A layer that
+writes `point`s replaces the included file's.
+
+**Load errors:**
+
+* a `z-tilt` in the same config, whichever file it comes from. When an
+  included file has it, write `remove z-tilt` in yours.
+* a number of Z motors other than four; a corner that is missing, that
+  repeats a motor, or that names a stepper which does not drive Z
+* `gantry-min` not below `gantry-max` on both axes
+* no `bed-bounds` and no points
+* a number of points other than none or four; two points in the same
+  quarter of the gantry; a point outside `bed-bounds`, or one the probe
+  cannot reach
+* points less than half the gantry's width or depth apart, or too far from
+  a rectangle: a small probe error would grow large at the corners
+* `tolerance` below `probing { sample-tolerance }`
+* `travel-height` less than `max-depth` plus 1 mm above the bed, or above
+  the probe's trigger position when that is higher
+* a `max-depth` too large for a switch probe's trigger height (the Z homing
+  `position`). On a gantry out of level the bed under the nozzle can be
+  higher than under the probe. The trigger height has to be at least
+  `2 x max-depth x (offset x / gantry width + offset y / gantry depth) +
+  0.1 mm`. Without a `max-depth` line the largest value that fits is used,
+  up to 5 mm, and `ks-printer check` prints it. On a 350 mm printer a
+  probe 25 mm behind the nozzle gets 5 mm from a trigger height of 0.8 mm
+  on, and 2.9 mm at 0.5 mm. At 45 mm behind it gets 5 mm from 1.4 mm on,
+  and 1.6 mm at 0.5 mm. Less than 1 mm is an error. Without a
+  `position` the config loads, so that you can measure the trigger height,
+  and `QUAD_GANTRY_LEVEL` is refused.
+* `travel-height` plus `retries` times `max-correction` above Z's
+  `position-max`
+* an eddy probe as the Z endstop. A switch-type probe or a load cell is
+  needed, with the same Z homing and `probing` rules as for `z-tilt`.
+
 ### Probing
 
-How the bed is measured at a point, for Z tilt, the bed mesh and
-`probe-at` ([host-architecture.md](host-architecture.md) "Probe at a
-point"). Optional node. Code: `crates/kiseki-config/src/probing.rs`.
+How the bed is measured at a point, for Z tilt, the quad gantry level, the
+bed mesh and `probe-at` ([host-architecture.md](host-architecture.md)
+"Probe at a point"). Optional node. Code: `crates/kiseki-config/src/probing.rs`.
 
 | key | default | meaning |
 |---|---|---|

@@ -4279,6 +4279,180 @@
     {
       "args": [],
       "children": [],
+      "doc": "config.md#quad-gantry-level",
+      "example": "quad-gantry-level {\n    gantry-min -10 -10\n    gantry-max 360 360\n    front-left \"z\"\n    back-left \"z1\"\n    back-right \"z2\"\n    front-right \"z3\"\n    margin 15\n    tolerance 0.02\n    max-correction 1\n    retries 10\n    travel-height 10\n    max-depth 5\n}",
+      "help": "Levels a gantry that hangs from four Z motors, one per corner, by probing the bed near each corner and moving the four motors apart. Not together with z-tilt.",
+      "name": "quad-gantry-level",
+      "open": false,
+      "parent": "",
+      "props": [],
+      "repeat": "single",
+      "required": false,
+      "values": [
+        {
+          "count": 2,
+          "help": "X Y of the gantry's front left corner, where its motor carries it (may be off the bed)",
+          "many": false,
+          "name": "gantry-min",
+          "repeat": "single",
+          "required": true,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 2,
+          "help": "X Y of the gantry's back right corner",
+          "many": false,
+          "name": "gantry-max",
+          "repeat": "single",
+          "required": true,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 1,
+          "help": "The Z stepper of the front left corner (lowest X, lowest Y)",
+          "kind": "stepper",
+          "many": false,
+          "name": "front-left",
+          "repeat": "single",
+          "required": true,
+          "type": "ref"
+        },
+        {
+          "count": 1,
+          "help": "The Z stepper of the back left corner (lowest X, highest Y)",
+          "kind": "stepper",
+          "many": false,
+          "name": "back-left",
+          "repeat": "single",
+          "required": true,
+          "type": "ref"
+        },
+        {
+          "count": 1,
+          "help": "The Z stepper of the back right corner (highest X, highest Y)",
+          "kind": "stepper",
+          "many": false,
+          "name": "back-right",
+          "repeat": "single",
+          "required": true,
+          "type": "ref"
+        },
+        {
+          "count": 1,
+          "help": "The Z stepper of the front right corner (highest X, lowest Y)",
+          "kind": "stepper",
+          "many": false,
+          "name": "front-right",
+          "repeat": "single",
+          "required": true,
+          "type": "ref"
+        },
+        {
+          "count": 1,
+          "default": 15,
+          "help": "Without points: how far inside each corner of bed-bounds the probe measures",
+          "many": false,
+          "name": "margin",
+          "range": [
+            0.0,
+            200.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 2,
+          "help": "PROBE X Y of one probe point: none, or exactly four, one near each corner",
+          "many": false,
+          "name": "point",
+          "repeat": "list",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 1,
+          "default": 0.02,
+          "help": "Done when the four heights agree within this (not 0; at least sample-tolerance)",
+          "many": false,
+          "name": "tolerance",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 1,
+          "default": 1,
+          "help": "Largest correction per corner per round (not 0)",
+          "many": false,
+          "name": "max-correction",
+          "range": [
+            0.0,
+            10.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 1,
+          "default": 10,
+          "help": "Most corrections of one run",
+          "many": false,
+          "name": "retries",
+          "range": [
+            1.0,
+            50.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "u32"
+        },
+        {
+          "count": 1,
+          "default": 10,
+          "help": "Z of travel during the first pass (not 0)",
+          "many": false,
+          "name": "travel-height",
+          "range": [
+            0.0,
+            100.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        },
+        {
+          "count": 1,
+          "default": 5,
+          "help": "First pass: how far off the expected bed a corner may be, both ways. Not set: 5 mm, or less where a switch probe's trigger height covers less",
+          "many": false,
+          "name": "max-depth",
+          "range": [
+            1.0,
+            20.0
+          ],
+          "repeat": "single",
+          "required": false,
+          "type": "f64",
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "args": [],
+      "children": [],
       "doc": "config.md#bed-mesh",
       "example": "bed-mesh {\n    min 30 30\n    max 200 200\n    count 5 5\n    max-range 1\n    fade-start 1\n    fade-end 10\n    tolerance 0.005\n    below-min 1\n}",
       "help": "A grid of bed heights measured with the Z probe and applied as Z compensation.",

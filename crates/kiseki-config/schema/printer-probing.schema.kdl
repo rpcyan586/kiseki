@@ -216,6 +216,42 @@ node "pivot" parent="z-tilt" repeat="keyed" {
         """#
 }
 
+// ------------------------------------------------------ Quad gantry level
+
+node "quad-gantry-level" parent="" {
+    help "Levels a gantry that hangs from four Z motors, one per corner, by probing the bed near each corner and moving the four motors apart. Not together with z-tilt."
+    doc "config.md#quad-gantry-level"
+    value "gantry-min" type="f64" unit="mm" count=2 required=#true help="X Y of the gantry's front left corner, where its motor carries it (may be off the bed)"
+    value "gantry-max" type="f64" unit="mm" count=2 required=#true help="X Y of the gantry's back right corner"
+    value "front-left" type="ref" kind="stepper" required=#true help="The Z stepper of the front left corner (lowest X, lowest Y)"
+    value "back-left" type="ref" kind="stepper" required=#true help="The Z stepper of the back left corner (lowest X, highest Y)"
+    value "back-right" type="ref" kind="stepper" required=#true help="The Z stepper of the back right corner (highest X, highest Y)"
+    value "front-right" type="ref" kind="stepper" required=#true help="The Z stepper of the front right corner (highest X, lowest Y)"
+    value "margin" type="f64" unit="mm" default=15 range="0..200" help="Without points: how far inside each corner of bed-bounds the probe measures"
+    value "point" type="f64" unit="mm" count=2 repeat="list" help="PROBE X Y of one probe point: none, or exactly four, one near each corner"
+    value "tolerance" type="f64" unit="mm" default=0.02 range="0..1" help="Done when the four heights agree within this (not 0; at least sample-tolerance)"
+    value "max-correction" type="f64" unit="mm" default=1 range="0..10" help="Largest correction per corner per round (not 0)"
+    value "retries" type="u32" default=10 range="1..50" help="Most corrections of one run"
+    value "travel-height" type="f64" unit="mm" default=10 range="0..100" help="Z of travel during the first pass (not 0)"
+    value "max-depth" type="f64" unit="mm" default=5 range="1..20" help="First pass: how far off the expected bed a corner may be, both ways. Not set: 5 mm, or less where a switch probe's trigger height covers less"
+    example #"""
+        quad-gantry-level {
+            gantry-min -10 -10
+            gantry-max 360 360
+            front-left "z"
+            back-left "z1"
+            back-right "z2"
+            front-right "z3"
+            margin 15
+            tolerance 0.02
+            max-correction 1
+            retries 10
+            travel-height 10
+            max-depth 5
+        }
+        """#
+}
+
 // ---------------------------------------------------------------- Bed mesh
 
 node "bed-mesh" parent="" {

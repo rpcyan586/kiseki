@@ -42,6 +42,7 @@ const GROUP_OF: Record<string, GroupId> = {
   'eddy-probe': 'probing',
   probing: 'probing',
   'z-tilt': 'probing',
+  'quad-gantry-level': 'probing',
   'bed-mesh': 'probing',
   'gcode-offset': 'probing',
   'i2c-bus': 'extras',
@@ -347,6 +348,7 @@ const KEY: { id: string; name: string; label: string; help?: string }[] = [
   { id: 'probing', name: 'probing', label: 'Probing' },
   { id: 'bed-mesh', name: 'bed-mesh', label: 'Bed mesh' },
   { id: 'z-tilt', name: 'z-tilt', label: 'Z tilt' },
+  { id: 'quad-gantry-level', name: 'quad-gantry-level', label: 'Quad gantry level' },
 ];
 
 /** The entries that may be added, key ones first, filtered by `query`

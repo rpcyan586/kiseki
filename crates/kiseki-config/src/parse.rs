@@ -40,7 +40,9 @@ pub(crate) enum Top {
     Probing(crate::probing::RawProbing),
     GcodeOffset(crate::gcode_offset::GcodeOffsetConfig),
     ExcludeObject(crate::exclude_object::ExcludeObjectConfig),
-    BedBounds(crate::bed_bounds::RawBedBounds),
+    /// `None`: there, but it did not parse (its errors are reported).
+    BedBounds(Option<crate::bed_bounds::RawBedBounds>),
+    GantryLevel(Box<crate::gantry_level::RawGantryLevel>),
     BedMesh(crate::mesh::RawMesh),
     Macro(crate::macros::RawMacro),
     /// Its manifest is read with the node (`None`: it did not load, the
@@ -79,6 +81,7 @@ pub(crate) const MERGE_RULES: MergeRules = MergeRules {
     ],
     lists: &[
         ("z-tilt", "point"),
+        ("quad-gantry-level", "point"),
         ("sensor-type", "point"),
         ("calibration", "point"),
     ],
@@ -106,7 +109,7 @@ pub(crate) const NAMED_TYPES: &[&str] = &[
     crate::plugin::NODE,
 ];
 
-pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, bed-mesh, gcode-offset, exclude-object, accelerometer, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
+pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, quad-gantry-level, bed-mesh, gcode-offset, exclude-object, accelerometer, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
 
 /// Top-level node types of the planned vocabulary that this format version
 /// does not have yet (reported as such rather than as typos).
@@ -554,6 +557,14 @@ fn parse_top(ctx: &mut Ctx<'_>, node: &KdlNode, mode: Mode) -> Option<Item> {
             shape(ctx, node, 0, &[], true);
             ("z-tilt", None, Top::ZTilt(crate::ztilt::z_tilt(ctx, node)?))
         }
+        "quad-gantry-level" => {
+            shape(ctx, node, 0, &[], true);
+            (
+                "quad-gantry-level",
+                None,
+                Top::GantryLevel(Box::new(crate::gantry_level::gantry_level(ctx, node)?)),
+            )
+        }
         "probing" => {
             shape(ctx, node, 0, &[], true);
             (
@@ -613,7 +624,7 @@ fn parse_top(ctx: &mut Ctx<'_>, node: &KdlNode, mode: Mode) -> Option<Item> {
             (
                 "bed-bounds",
                 None,
-                Top::BedBounds(crate::bed_bounds::bed_bounds(ctx, node)?),
+                Top::BedBounds(crate::bed_bounds::bed_bounds(ctx, node)),
             )
         }
         "bed-mesh" => {

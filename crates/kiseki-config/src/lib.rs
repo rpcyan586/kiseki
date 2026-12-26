@@ -32,6 +32,7 @@ pub use data_dir::data_dir;
 pub mod eddy_probe;
 pub mod exclude_object;
 pub mod firmware_options;
+pub mod gantry_level;
 pub mod gcode_offset;
 pub(crate) mod i2c_bus;
 pub(crate) mod spi_bus;
@@ -976,6 +977,9 @@ pub struct HomingConfig {
     pub direction: Direction,
     /// Axis position when the endstop triggers (default: that end).
     pub position: f64,
+    /// The config says `position`; without it a probe's trigger height is
+    /// not known yet.
+    pub position_set: bool,
     /// First approach speed, mm/s.
     pub speed: f64,
     /// Second (slow) approach speed, mm/s (default speed / 5); `None`
@@ -1402,6 +1406,8 @@ pub struct PrinterConfig {
     pub eddy_probe: Option<eddy_probe::EddyProbeConfig>,
     /// Z tilt levelling, if configured.
     pub z_tilt: Option<ztilt::ZTiltConfig>,
+    /// Quad gantry levelling, if configured.
+    pub gantry_level: Option<gantry_level::GantryLevelConfig>,
     /// Point-probing settings (Z tilt, bed mesh); defaults without a
     /// `probing` node.
     pub probing: probing::ProbingConfig,
@@ -2139,6 +2145,9 @@ impl PrinterConfig {
                 "bed-bounds: printable area X{}..{} Y{}..{}",
                 b.min.0, b.max.0, b.min.1, b.max.1
             );
+        }
+        if let Some(q) = &self.gantry_level {
+            s.push_str(&q.summary(&self.steppers));
         }
         if let Some(t) = &self.z_tilt {
             let _ = writeln!(
@@ -4346,6 +4355,8 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     let mut raw_load_cells = Vec::new();
     let mut raw_resonance_test = None;
     let mut raw_bed_bounds = None;
+    let mut has_bed_bounds = false;
+    let mut raw_gantry_level = None;
     let mut raw_mesh = None;
     let mut raw_macros = Vec::new();
     let mut raw_plugins = Vec::new();
@@ -4385,7 +4396,11 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             Top::Accelerometer(a) => raw_accels.push(a),
             Top::LoadCell(l) => raw_load_cells.push(l),
             Top::ResonanceTest(r) => raw_resonance_test = Some(r),
-            Top::BedBounds(b) => raw_bed_bounds = Some(b),
+            Top::BedBounds(b) => {
+                has_bed_bounds = true;
+                raw_bed_bounds = b;
+            }
+            Top::GantryLevel(g) => raw_gantry_level = Some(*g),
             Top::BedMesh(m) => raw_mesh = Some(m),
             Top::Macro(m) => raw_macros.push(m),
             Top::Plugin(p) => raw_plugins.extend(p.map(|b| *b)),
@@ -5228,6 +5243,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             Some(HomingConfig {
                 direction,
                 position,
+                position_set: h.position.is_some(),
                 speed,
                 second_speed,
                 retract,
@@ -5770,6 +5786,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             );
         }
     }
+    let z_tilt_at = raw_ztilt.as_ref().map(|t| t.origin.clone());
     let z_tilt = ztilt::resolve(
         raw_ztilt,
         &steppers,
@@ -5780,6 +5797,18 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         &mut e,
     );
     let bed_bounds = bed_bounds::resolve(raw_bed_bounds, &axes, &axis_spots, &mut e);
+    let gantry_level = gantry_level::resolve(
+        raw_gantry_level,
+        &gantry_level::Around {
+            steppers: &steppers,
+            axes: &axes,
+            probing: &probing,
+            bed_bounds: bed_bounds.as_ref(),
+            has_bed_bounds,
+            z_tilt: z_tilt_at.as_ref(),
+        },
+        &mut e,
+    );
     let bed_mesh = mesh::resolve(
         raw_mesh,
         &axes,
@@ -5943,6 +5972,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         toolheads,
         eddy_probe,
         z_tilt,
+        gantry_level,
         probing,
         bed_bounds,
         bed_mesh,
