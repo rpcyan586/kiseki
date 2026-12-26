@@ -43,6 +43,7 @@
 //! | `SET_TMC_FIELD STEPPER=<name> FIELD=toff VALUE=<0..15>` | one field of a stepper's TMC2209/TMC5160 (only `toff`, `CHOPCONF.TOFF`; 0: bridges off, the motor unpowered while its steps still run) after queued motion; homing kept, except that TOFF from 0 back to non-zero unhomes the stepper's axes | `set_tmc_field` |
 //! | `FORCE_MOVE [X=<mm>] [Y=<mm>] [Z=<mm>] [SPEED=<mm/s>]` | relative move (default 5 mm/s, capped by the axis limits) of the named axes, homed or not, no limit checks; every moved axis becomes unhomed (its offset resets); flushes the queue | `force_move` |
 //! | `Z_TILT_ADJUST` | level the Z motors from probed heights (`z-tilt` in the config), then home Z again; flushes the queue; resets the Z offset | `z_tilt_adjust` |
+//! | `QUAD_GANTRY_LEVEL [TOLERANCE=<mm>] [RETRIES=<n>] [MAX_CORRECTION=<mm>] [TRAVEL_HEIGHT=<mm>]` | level a gantry on four Z motors from probed heights (`quad-gantry-level` in the config; the parameters replace its values for this run), then home Z again; flushes the queue; resets the Z offset | `quad_gantry_level` |
 //! | `BED_MESH_CALIBRATE`, `G29` | measure the bed mesh (`bed-mesh` in the config) and apply it to later moves; flushes the queue; prints the mesh. `BED_MESH_CALIBRATE MESH_MIN=x,y MESH_MAX=x,y`: only that area; `ADAPTIVE=1 [ADAPTIVE_MARGIN=mm]`: only the running job's print area, grown by the margin or by 10 % ([`extents`]); `METHOD=scan` or `static` on any of them: how it is measured (default the config's `method`) | `bed_mesh_calibrate_with` |
 //! | `BED_MESH_CLEAR` | stop compensating (drop the mesh); flushes the queue | `bed_mesh_clear` |
 //! | `SET_PRESSURE_ADVANCE [ADVANCE=<s>] [SMOOTH_TIME=<s>]`, `M900 K<s>` | pressure advance for moves queued after it (0: off); inside a run without a stop when the run can take it, else waits for queued motion to end; no parameters: report | `set_pressure_advance` |
@@ -229,6 +230,8 @@ pub enum Command {
     ForceMove([Option<f64>; 3], Option<f64>),
     /// Z_TILT_ADJUST.
     ZTiltAdjust,
+    /// QUAD_GANTRY_LEVEL, with what it changes for this run.
+    QuadGantryLevel(kiseki_machine::GantryLevelParams),
     /// SET_TMC_FIELD STEPPER= FIELD= VALUE=: one field of a stepper's TMC
     /// driver ([`kiseki_machine::Machine::set_tmc_field`]).
     SetTmcField {
@@ -439,6 +442,102 @@ fn parse_bed_mesh_calibrate(args: &[Arg]) -> Result<Command, String> {
         return Err(format!("{CMD}: ADAPTIVE_MARGIN needs ADAPTIVE=1"));
     }
     Ok(Command::BedMeshCalibrate { area: req, method })
+}
+
+fn parse_quad_gantry_level(args: &[Arg]) -> Result<Command, String> {
+    use kiseki_config::gantry_level::{MAX_CORRECTION, MAX_RETRIES};
+    const NAME: &str = "QUAD_GANTRY_LEVEL";
+    const USAGE: &str = "QUAD_GANTRY_LEVEL [TOLERANCE=<mm>] [RETRIES=<n>] [MAX_CORRECTION=<mm>] [TRAVEL_HEIGHT=<mm>]; its other settings are the config's `quad-gantry-level`";
+    let mut p = kiseki_machine::GantryLevelParams::default();
+    for (k, v) in kv(NAME, args, &[], USAGE)? {
+        let key = k.to_ascii_uppercase();
+        let length = |most: f64| {
+            let bad = || format!("{NAME}: {key} must be above 0 and at most {most} mm, got `{v}`");
+            let d = finite(&v, bad)?;
+            if d > 0.0 && d <= most {
+                Ok(d)
+            } else {
+                Err(bad())
+            }
+        };
+        let twice = match key.as_str() {
+            "TOLERANCE" => p.tolerance.replace(length(1.0)?).is_some(),
+            "MAX_CORRECTION" => p.max_correction.replace(length(MAX_CORRECTION)?).is_some(),
+            "TRAVEL_HEIGHT" => p.travel_height.replace(length(100.0)?).is_some(),
+            "RETRIES" => {
+                let n = v
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MAX_RETRIES).contains(n))
+                    .ok_or_else(|| {
+                        format!(
+                            "{NAME}: RETRIES must be a whole number 1..{MAX_RETRIES}, got `{v}`"
+                        )
+                    })?;
+                p.retries.replace(n).is_some()
+            }
+            _ => return Err(format!("{NAME}: unexpected `{k}={v}` ({USAGE})")),
+        };
+        if twice {
+            return Err(format!("{NAME}: `{k}` given twice"));
+        }
+    }
+    Ok(Command::QuadGantryLevel(p))
+}
+
+/// One line of quad gantry level progress.
+pub fn format_gantry_level_event(ev: &kiseki_machine::GantryLevelEvent) -> String {
+    match ev {
+        kiseki_machine::GantryLevelEvent::Probed {
+            round,
+            points,
+            spread,
+        } => format!(
+            "quad-gantry-level: probe pass {round} ({} probe): {} -> spread {spread:.4} mm",
+            points.first().map_or("no", |p| p.kind.as_str()),
+            points
+                .iter()
+                .map(|p| format!("X{:.1} Y{:.1} z={:.4}", p.probe.0, p.probe.1, p.z))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        kiseki_machine::GantryLevelEvent::Corrected {
+            round,
+            scale,
+            limit,
+            corrections,
+        } => format!(
+            "quad-gantry-level: correction {round}{}: {}",
+            limit.map_or_else(String::new, |l| {
+                use kiseki_machine::CorrectionLimit as L;
+                let why = match l {
+                    L::MaxCorrection => "more than max-correction",
+                    L::NozzleClear => "smaller, to keep the nozzle clear",
+                    L::CoilRange => "smaller, to keep the coil in its range",
+                };
+                format!(" ({:.0} % of the need, {why})", scale * 100.0)
+            }),
+            corner_moves(corrections)
+        ),
+    }
+}
+
+/// The summary line of a quad gantry level run.
+pub fn format_gantry_level_report(r: &kiseki_machine::GantryLevelReport) -> String {
+    format!(
+        "quad-gantry-level: done after {} correction(s), spread {:.4} mm; total {}; Z homed again",
+        r.rounds,
+        r.spreads.last().copied().unwrap_or(0.0),
+        corner_moves(&r.total)
+    )
+}
+
+fn corner_moves(v: &[(&'static str, String, f64)]) -> String {
+    v.iter()
+        .map(|(corner, name, d)| format!("{corner} ({name}) {d:+.4} mm"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One line of Z tilt progress.
@@ -1685,6 +1784,7 @@ pub fn parse_call(name: &str, args: &[Arg]) -> Result<Command, String> {
             Command::ZTiltAdjust,
             "; its settings are the config's `z-tilt`",
         ),
+        "QUAD_GANTRY_LEVEL" => parse_quad_gantry_level(args),
         "GET_GCODE_OFFSET" => none(Command::GetGcodeOffset, ""),
         "SET_LED" => parse_set_led(args),
         "SET_FAN_SPEED" => parse_set_fan(args),
@@ -2556,6 +2656,25 @@ impl Interpreter {
                 self.offset_applied[2] = 0.0;
                 let r = r?;
                 out.push(format_ztilt_report(&r));
+                return Ok(Some(out.join("\n")));
+            }
+            Command::QuadGantryLevel(params) => {
+                // A flush point like Z_TILT_ADJUST, and Z is homed again
+                // (or left unhomed) in the same way.
+                m.wait_idle()?;
+                let mut out = Vec::new();
+                let sink = self.progress.clone();
+                let r = m.quad_gantry_level(&params, &mut |ev| {
+                    let l = format_gantry_level_event(ev);
+                    if let Some(p) = &sink {
+                        (p.0)("quad-gantry-level", &l);
+                    }
+                    out.push(l);
+                });
+                self.offset[2] = 0.0;
+                self.hop = 0.0;
+                self.offset_applied[2] = 0.0;
+                out.push(format_gantry_level_report(&r?));
                 return Ok(Some(out.join("\n")));
             }
             Command::BedMeshCalibrate { area: req, method } => {
@@ -4309,6 +4428,42 @@ mod tests {
             Some(Command::ZTiltAdjust)
         );
         assert!(parse_line("Z_TILT_ADJUST RETRIES=3").is_err());
+        assert_eq!(
+            parse_line("QUAD_GANTRY_LEVEL").unwrap(),
+            Some(Command::QuadGantryLevel(Default::default()))
+        );
+        assert_eq!(
+            parse_line(
+                "quad_gantry_level tolerance=0.03 RETRIES=4 MAX_CORRECTION=2.5 TRAVEL_HEIGHT=20 ; x"
+            )
+            .unwrap(),
+            Some(Command::QuadGantryLevel(
+                kiseki_machine::GantryLevelParams {
+                    tolerance: Some(0.03),
+                    retries: Some(4),
+                    max_correction: Some(2.5),
+                    travel_height: Some(20.0),
+                }
+            ))
+        );
+        for bad in [
+            "RETRIES=0",
+            "RETRIES=2.5",
+            "RETRIES=51",
+            "TOLERANCE=0",
+            "TOLERANCE=nan",
+            "MAX_CORRECTION=-1",
+            "MAX_CORRECTION=11",
+            "TRAVEL_HEIGHT=101",
+            "TOLERANCE=0.1 TOLERANCE=0.2",
+            "MARGIN=3",
+            "3",
+        ] {
+            assert!(
+                parse_line(&format!("QUAD_GANTRY_LEVEL {bad}")).is_err(),
+                "{bad}"
+            );
+        }
         assert_eq!(
             parse_line("FORCE_MOVE X=-10 y=5 Z=-5 ; down").unwrap(),
             Some(Command::ForceMove(

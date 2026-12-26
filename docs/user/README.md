@@ -42,7 +42,7 @@ Questions, test reports and discussion go on the
 | 3e | [Devices and links](03e-devices-and-links.md) | boards, links, device ids, jumpers, buses |
 | 3f | [Motion](03f-motion.md) | kinematics, steppers, the extruder, axes, homing, input shaping |
 | 3g | [Heaters, fans and lights](03g-heaters-fans-and-lights.md) | heaters, fans, temperature sensors, LEDs |
-| 3h | [Probes and bed levelling](03h-probes-and-bed-levelling.md) | how the bed is measured, bed mesh, Z tilt |
+| 3h | [Probes and bed levelling](03h-probes-and-bed-levelling.md) | how the bed is measured, bed mesh, Z tilt, quad gantry level |
 | 3i | [Other settings](03i-other-settings.md) | the G-code offset, excluded objects, macros, the accelerometer |
 | 3j | [A mainboard as the CAN adapter](03j-can-adapter.md) | a mainboard that carries the CAN bus to the host |
 | 4 | [Building firmware](04-building-firmware.md) | making a firmware image for each board |

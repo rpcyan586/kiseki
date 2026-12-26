@@ -108,6 +108,7 @@ endstop and a `homing` block in each axis.
 | `probing` | How the bed is measured at one point: travel speed and height, the number of readings, the travel guard. Shared by the bed mesh, Z tilt and `probe-at`. | [Probing](03h-probes-and-bed-levelling.md#probing) |
 | `bed-mesh` | The grid of points measured on the bed, and how the compensation fades with height. | [Bed mesh](03h-probes-and-bed-levelling.md#bed-mesh) |
 | `z-tilt` | Levelling a bed that rides on several Z motors, or a gantry lifted by two: the position of each screw, the points to probe, the limits of a correction. | [Z tilt](03h-probes-and-bed-levelling.md#z-tilt) |
+| `quad-gantry-level` | Levelling a gantry that hangs from four Z motors: its corners, the motor at each, the limits of a run. | [Quad gantry level](03h-probes-and-bed-levelling.md#quad-gantry-level) |
 
 A switch probe has no node of its own. It is the `endstop` of the Z
 axis, with a `probe-offset` beside it; see

@@ -90,6 +90,7 @@ file yet.
 | switch probe | tested |
 | Z homing and probing with a load cell | tested |
 | Z tilt | tested |
+| quad gantry level | built |
 | bed mesh | tested |
 | bed mesh scanned while moving (eddy probe) | tested |
 

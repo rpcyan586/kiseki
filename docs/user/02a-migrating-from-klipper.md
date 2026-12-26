@@ -19,7 +19,7 @@ Kiseki.
 | boards | the boards in [Hardware status](14e-hardware-status.md#boards), and boards you write a [board file](03b-example-board.md) for with the same chips | other chips |
 | geometry | cartesian, CoreXY | delta, CoreXZ, polar and others |
 | toolheads | one, with one extruder | tool changers, IDEX, multi-material units |
-| Z motors | one or several; levelling with two or more | `[quad_gantry_level]` |
+| Z motors | one or several; levelling with two or more, or a gantry on four | |
 | Z probe | LDC1612 eddy probe, HX711 load cell, a switch | BLTouch and other probes that deploy |
 | stepper drivers | TMC2209 and TMC5160; any other as a plain driver, whose current you set on the module itself | settings of other TMC drivers |
 | temperature sensors | thermistors and PT1000 on an analogue input | thermocouples, MAX31865 |
@@ -195,6 +195,7 @@ out exchanged or mirrored.
 | a `virtual_endstop` with `driver_SGTHRS` | `endstop stall=... threshold=...` ([Sensorless homing](13d-sensorless-homing.md)) |
 | `[bed_mesh]` | [`bed-mesh`](03h-probes-and-bed-levelling.md#bed-mesh) for the grid, and [`probing`](03h-probes-and-bed-levelling.md#probing) for the speed, height and samples |
 | `[z_tilt]` | [`z-tilt`](03h-probes-and-bed-levelling.md#z-tilt): `z_positions` are the `pivot` lines, `points` the `point` lines |
+| `[quad_gantry_level]` | [`quad-gantry-level`](03h-probes-and-bed-levelling.md#quad-gantry-level): the gantry's two corners are `gantry-min` and `gantry-max`, and each Z stepper is named at its corner. The probe points come from [`bed-bounds`](03f-motion.md#bed-bounds). |
 | `[input_shaper]` | `input-shaper` in [`axis "x"` and `axis "y"`](03f-motion.md#input-shaping) |
 | `[adxl345]`, `[lis2dw]`, `[resonance_tester]` | [`accelerometer` and `resonance-test`](13e-accelerometer.md) |
 | `[firmware_retraction]` | `retraction` in the toolhead's [`extruder`](03f-motion.md#firmware-retraction) |
@@ -415,7 +416,8 @@ interface has buttons for most of them; the table gives what to type.
 | `SET_KINEMATIC_POSITION` | none; use `FORCE_MOVE` to move an axis that is not homed |
 | `TUNING_TOWER` | the tower macros in [Macros](12-macros.md#pressure-advance-tower) |
 
-`G28`, `Z_TILT_ADJUST`, `BED_MESH_CALIBRATE`, `BED_MESH_CLEAR`,
+`G28`, `Z_TILT_ADJUST`, `QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`,
+`BED_MESH_CLEAR`,
 `SET_GCODE_OFFSET`, `SET_VELOCITY_LIMIT`, `SET_HEATER_TEMPERATURE`,
 `TURN_OFF_HEATERS`, `SET_FAN_SPEED`, `SET_LED` and `EXCLUDE_OBJECT` keep
 their names.

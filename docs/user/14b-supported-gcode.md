@@ -162,8 +162,9 @@ the others still turn and move the toolhead, or tilt the gantry or bed,
 off the path the machine tracks.
 
 While a driver is at 0, do not home, probe, measure a bed mesh, run
-`Z_TILT_ADJUST` or `STALLGUARD_TUNE`, or measure resonances: they rely on
-the motor moving, nothing refuses them, and their results mean nothing.
+`Z_TILT_ADJUST`, `QUAD_GANTRY_LEVEL` or `STALLGUARD_TUNE`, or measure
+resonances: they rely on the motor moving, nothing refuses them, and their
+results mean nothing.
 
 To go back to normal operation, set the value back (or restart the
 daemon), then home again and redo any levelling. Setting a value from 1
@@ -340,12 +341,13 @@ the first layer while it prints.
 
 These commands first wait for the queued moves to finish. Their settings
 are in the printer config. [Calibration](11-calibration.md) explains Z
-tilt and the bed mesh, and [Sensors](13-sensors.md) has a page for each
-kind of probe.
+tilt, the quad gantry level and the bed mesh, and
+[Sensors](13-sensors.md) has a page for each kind of probe.
 
 | command | parameters | effect |
 |---|---|---|
 | `Z_TILT_ADJUST` | | Level the bed with the Z motors, using the Z probe, then home Z again. |
+| `QUAD_GANTRY_LEVEL` | `TOLERANCE=<mm>` (above 0, at most 1), `RETRIES=<n>` (1 to 50), `MAX_CORRECTION=<mm>` (above 0, at most 10), `TRAVEL_HEIGHT=<mm>` (above 0, at most 100), all optional | Level a gantry that hangs from four Z motors, then home Z again. A parameter replaces the setting of `quad-gantry-level` for this run. |
 | `BED_MESH_CALIBRATE`, `G29` | | Probe the whole region of the config's `bed-mesh` block and apply the mesh. |
 | `BED_MESH_CALIBRATE` | `MESH_MIN=<x>,<y> MESH_MAX=<x>,<y>` (mm) | Probe only that rectangle. |
 | `BED_MESH_CALIBRATE` | `ADAPTIVE=1`, `ADAPTIVE_MARGIN=<mm>` (0 to 100) | Probe only the area the running print extrudes in, grown on every side by the margin. Without `ADAPTIVE_MARGIN`, by 10 % of the area's width in X and of its depth in Y. |

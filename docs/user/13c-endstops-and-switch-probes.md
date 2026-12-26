@@ -149,6 +149,7 @@ a few times. It prints each measurement and their spread.
 | `G28`, `ks home` | Homes the axes against their endstops. |
 | `ks probe-at X Y` | Measures the bed at one point. |
 | `Z_TILT_ADJUST` | Levels the bed with the Z motors. |
+| `QUAD_GANTRY_LEVEL` | Levels a gantry that hangs from four Z motors. |
 | `BED_MESH_CALIBRATE` | Measures the bed mesh. |
 
 ## When something goes wrong

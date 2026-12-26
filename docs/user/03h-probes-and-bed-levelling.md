@@ -1,8 +1,8 @@
 # 3h. Probes and bed levelling
 
 This page describes how a printer measures its bed: the `probing` node
-that says how one point is measured, and the two procedures built on it,
-`bed-mesh` and `z-tilt`. Read [Motion](03f-motion.md) first; a probe is
+that says how one point is measured, and the procedures built on it,
+`bed-mesh`, `z-tilt` and `quad-gantry-level`. Read [Motion](03f-motion.md) first; a probe is
 the endstop of the Z axis. The snippets come from
 `configs/printers/ender3-skr-mini-test-fixture.kdl` unless the text says
 otherwise.
@@ -188,3 +188,76 @@ failed at that moment, pivots 10 mm off would cost about 0.1 mm of the
 0.5 mm safety margin above the bed (0.2 mm with the Trident's limits),
 and more at a homing point outside the triangle of the pivots. A bed
 that bends, instead of tilting as a rigid plate, is not covered.
+
+## Quad gantry level
+
+Some CoreXY printers have a fixed bed and a gantry that hangs from four Z
+motors, one at each corner. Such a gantry can tilt, and it can also twist,
+with two opposite corners high and the other two low. The
+`quad-gantry-level` node describes it. It takes the place of `z-tilt`; a
+config with both is refused.
+
+```kdl
+bed-bounds {
+    min 0 0
+    max 350 350
+}
+quad-gantry-level {
+    gantry-min -10 -10
+    gantry-max 360 360
+    front-left "z1"
+    back-left "z2"
+    back-right "z3"
+    front-right "z4"
+}
+```
+
+`gantry-min` and `gantry-max` are the front left and the back right corner
+of the gantry, at the places where the motors carry it. Give them in the
+same coordinates as the nozzle's X and Y. They may lie outside the bed.
+Measure them to within a few millimetres.
+
+The next four lines name the Z stepper at each corner. Front is where Y is
+lowest, left is where X is lowest. Check them on the printer before the
+first run: a config that has two motors exchanged makes the gantry worse
+with each correction. Kiseki notices, undoes the correction and stops.
+
+The probe measures near each corner of the bed, 15 mm inside
+[`bed-bounds`](03f-motion.md#bed-bounds). `margin` changes that distance.
+Where the toolhead cannot bring the probe so far out, it measures at the
+nearest place it can reach. `ks-printer check` prints the four points. To
+choose them yourself, write four `point X Y` lines. A `point` here is where
+the probe measures.
+
+These settings have defaults that suit most printers:
+
+| setting | default | meaning |
+|---|---|---|
+| `tolerance` | 0.02 mm | The run is done when the four heights agree within this. It cannot be smaller than `sample-tolerance` in `probing`. |
+| `max-correction` | 1 mm | The most one corner moves in one correction. |
+| `retries` | 10 | The most corrections in one run. |
+| `travel-height` | 10 mm | How high the nozzle travels before the bed has been measured. |
+| `max-depth` | 5 mm, less for a switch probe that triggers low | How far off the expected bed a corner may be at first. |
+
+If your gantry sags further than `max-depth` while the motors are off,
+level it roughly by hand before you home, or raise `max-depth`, and
+`travel-height` with it. `travel-height` has to be at least 1 mm more than
+`max-depth`, counted from the height at which the probe triggers.
+
+A gantry further out than `max-depth` can bring the nozzle to the bed
+when the probe triggers low. So if you see that it sags that far, level it
+roughly by hand first.
+
+On a gantry far out of level the bed under the nozzle can be higher than
+under the probe. A switch probe that triggers low would then find the bed
+after the nozzle does. So a `max-depth` that is too large for the probe's
+trigger height is refused, and the message says how much fits. Without a
+`max-depth` line Kiseki chooses what fits, up to 5 mm. `ks-printer check`
+prints it. Such a probe also needs its
+[trigger height](13c-endstops-and-switch-probes.md#setting-the-trigger-height),
+the `position` of the Z homing, before it can level.
+
+A switch probe or a load cell is needed. Levelling a gantry with an eddy
+probe is not available. How to run it:
+[Quad gantry level](11-calibration.md#quad-gantry-level). Every rule is
+under "Quad gantry level" in [`docs/config.md`](../config.md).

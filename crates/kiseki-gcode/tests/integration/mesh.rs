@@ -170,6 +170,41 @@ fn trident_z_tilt_coarse_step_on_the_console() {
     assert!(!r.state.contains("fault"), "{}", r.state);
 }
 
+/// `QUAD_GANTRY_LEVEL` in a file: its parameters, its lines, and an error
+/// that ends the file.
+#[test]
+fn sv08_quad_gantry_level_on_the_console() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cfg = PrinterConfig::load(
+        root.join("configs/sim/sovol-sv08-burst-groups.kdl"),
+        &LoadOptions::default(),
+    )
+    .unwrap();
+    let so = SimOptions {
+        start: Some([175.0, 175.0, 12.0]),
+        gantry_corners: [0.4, -0.5, 0.4, -0.3],
+        ..SimOptions::default()
+    };
+    let file =
+        b"G28\nquad_gantry_level max_correction=0.3 RETRIES=3\nG1 X100 Y100 Z1 F6000\nM400\n";
+    let r = kiseki_gcode::sim::run(&cfg, &so, file.as_slice()).unwrap();
+    let out = r.output.join("\n");
+    println!("{out}");
+    assert!(r.stats.error.is_none(), "{:?}", r.stats.error);
+    for want in [
+        "quad-gantry-level: probe pass 0 (switch probe): X15.0 Y15.0 z=",
+        "quad-gantry-level: correction 1 (60 % of the need, more than max-correction): front-left (z1) -0.2",
+        "quad-gantry-level: correction 2: front-left (z1) -0.1",
+        "quad-gantry-level: done after 2 correction(s), spread 0.0",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    let file = b"G28\nQUAD_GANTRY_LEVEL RETRIES=1 MAX_CORRECTION=0.1\nM400\nM114\n";
+    let r = kiseki_gcode::sim::run(&cfg, &so, file.as_slice()).unwrap();
+    let e = format!("{:?}", r.stats.error.expect("the file ends"));
+    assert!(e.contains("too far out of level"), "{e}");
+}
+
 #[test]
 fn ender_home_mesh_and_a_heated_print() {
     let cfg = load("ender3-skr-mini-test-fixture.kdl");

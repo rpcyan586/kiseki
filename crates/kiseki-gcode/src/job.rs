@@ -1984,6 +1984,7 @@ pub(crate) fn flushes(c: &Command) -> bool {
             | Command::Plugin { still: false, .. }
             | Command::SetTmcField { .. }
             | Command::ZTiltAdjust
+            | Command::QuadGantryLevel(_)
             | Command::StallGuardTune { .. }
             | Command::LoadCellRead { .. }
             | Command::LoadCellCalibrateDelay { .. }
@@ -2013,6 +2014,7 @@ fn command_name(c: &Command) -> String {
         Command::ForceMove(..) => "FORCE_MOVE".into(),
         Command::SetTmcField { .. } => "SET_TMC_FIELD".into(),
         Command::ZTiltAdjust => "Z_TILT_ADJUST".into(),
+        Command::QuadGantryLevel(_) => "QUAD_GANTRY_LEVEL".into(),
         Command::StallGuardTune { .. } => "STALLGUARD_TUNE".into(),
         Command::LoadCellRead { .. } => "LOAD_CELL_READ".into(),
         Command::LoadCellCalibrateDelay { .. } => "LOAD_CELL_CALIBRATE_DELAY".into(),

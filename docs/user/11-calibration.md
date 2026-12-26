@@ -23,12 +23,13 @@ skip the ones that do not apply:
 | 2 | [Eddy probe](13a-eddy-probe.md#calibrating-the-eddy-probe) | if Z homes with one; it cannot home before | **Calibrate**, **Eddy probe** | `ks eddy start` |
 | 2 | [Load cell delay](13b-load-cell.md#calibrating-the-delay) | optional, with a load cell | **Calibrate**, **Load cell** | `LOAD_CELL_CALIBRATE_DELAY` |
 | 3 | [Z tilt](#z-tilt) | if several Z motors can level the bed or the gantry | **Calibrate**, **Bed mesh**, **Level Z** | `Z_TILT_ADJUST` |
+| 3 | [Quad gantry level](#quad-gantry-level) | if the gantry hangs from four Z motors | **Calibrate**, **Bed mesh**, **Level Z** | `QUAD_GANTRY_LEVEL` |
 | 4 | [Bed mesh](#bed-mesh) | if the bed is not flat enough without one | **Calibrate**, **Bed mesh** | `BED_MESH_CALIBRATE` |
 | 5 | [Input shaping](#measuring-resonances) | to print fast without ringing | **Calibrate**, **Input shaper** | `ks resonance measure` |
 | 6 | [Pressure advance](12-macros.md#pressure-advance-tower) | for sharp corners | the **Macros** panel, `PA_TOWER` | `ks print --run PA_TOWER` |
 
-Z tilt and the bed mesh are measured at the start of each print, from the
-slicer's start G-code. The others are measured once.
+Z tilt, the quad gantry level and the bed mesh are measured at the start of
+each print, from the slicer's start G-code. The others are measured once.
 
 Their results are saved by the printer, in the config's
 [saved data](03d-your-own-printers-file.md#saved-data), and used at once:
@@ -212,9 +213,10 @@ each motor by the difference. That is *Z tilt*. A bed that is level but
 not flat is followed by a *bed mesh*: a grid of measured heights that
 later moves follow.
 
-Both need a Z probe, a switch, a load cell or an eddy probe, and X, Y and Z homed. The
-config's `z-tilt` and `bed-mesh` nodes say where to probe
-([Probes and bed levelling](03h-probes-and-bed-levelling.md)).
+Both need a Z probe, a switch, a load cell or an eddy probe, and X, Y
+and Z homed. The config's `z-tilt` (or `quad-gantry-level`) and
+`bed-mesh` nodes say where to probe ([Probes and bed
+levelling](03h-probes-and-bed-levelling.md)).
 
 In the web interface, the **Bed mesh** tool of the **Calibrate** tab goes
 through both: home, **Level Z**, measure, and look at the map
@@ -312,6 +314,45 @@ A bed that needs more than the limits allow is refused before any Z motor
 moves. The message says how far to turn each screw by hand. Release the
 motors, turn the screws, then home with `G28` and run Z tilt again.
 `z-tilt { coarse #false }` turns coarse steps off.
+
+### Quad gantry level
+
+A gantry that hangs from four Z motors is levelled by **Level Z**, or
+the command `QUAD_GANTRY_LEVEL`. Home first. The command probes near the
+four corners of the bed and moves the four motors, until the heights
+agree. Then it homes Z again:
+
+```text
+quad-gantry-level: probe pass 0 (switch probe): X15.0 Y15.0 z=-0.1600, X15.0 Y335.0 z=1.4400, X335.0 Y335.0 z=0.1600, X335.0 Y15.0 z=-1.4425 -> spread 2.8825 mm
+quad-gantry-level: correction 1 (60 % of the need, more than max-correction): front-left (z1) -0.1100 mm, back-left (z2) +1.0000 mm, back-right (z3) +0.1125 mm, front-right (z4) -1.0000 mm
+quad-gantry-level: probe pass 1 (switch probe): X15.0 Y15.0 z=-0.0650, X15.0 Y335.0 z=0.5725, X335.0 Y335.0 z=0.0625, X335.0 Y15.0 z=-0.5775 -> spread 1.1500 mm
+quad-gantry-level: correction 2: front-left (z1) -0.0725 mm, back-left (z2) +0.6650 mm, back-right (z3) +0.0750 mm, front-right (z4) -0.6650 mm
+quad-gantry-level: probe pass 2 (switch probe): X15.0 Y15.0 z=-0.0025, X15.0 Y335.0 z=-0.0025, X335.0 Y335.0 z=-0.0025, X335.0 Y15.0 z=-0.0025 -> spread 0.0000 mm
+quad-gantry-level: done after 2 correction(s), spread 0.0000 mm; total front-left (z1) -0.1825 mm, back-left (z2) +1.6650 mm, back-right (z3) +0.1875 mm, front-right (z4) -1.6650 mm; Z homed again
+```
+
+Each `z` is the height of the bed at that point, relative to where Z homing
+measured it. A corner whose bed reads high is moved up. When a corner needs
+more than `max-correction`, all four make the same part of their way, and
+the rest follows in the next rounds.
+
+The gantry follows the bed. If the bed itself is twisted, the gantry is
+twisted to match it. A bed mesh covers a bed that is uneven between the
+points.
+
+Four parameters change a setting for one run, for example
+`QUAD_GANTRY_LEVEL TOLERANCE=0.05 RETRIES=5`. The others are
+`MAX_CORRECTION` and `TRAVEL_HEIGHT`.
+
+A run can end in these ways without a level gantry, and each stops a print:
+
+| what happened | what Kiseki does | what you do |
+|---|---|---|
+| The probe does not find the bed in the first pass, or reads triggered before it goes down. | Nothing is corrected, and Z stays homed. | Check the probe. Release the motors, level the gantry roughly by hand, then home and run again. |
+| The probe fails after a correction: it is stuck, for example. | Every correction of the run is undone, and Z stays homed. | Check the probe and its cable. |
+| A corner needs more than `retries` times `max-correction`. | Nothing is corrected, and Z stays homed. The message lists what each corner needs. | Level the gantry roughly by hand, or raise a limit. |
+| A corner does not move as it should. | Every correction of the run is undone, and Z stays homed. The message says which motors would explain the readings, when they tell. | Check which motor is at which corner, and that each lifts its own corner. |
+| The heights still differ after `retries` corrections. | The corrections stay, and Z is unhomed. The message lists what is left at each corner. | Look for a loose belt, a rail that binds or an unsteady probe. Home, and run again. |
 
 ### Bed mesh
 

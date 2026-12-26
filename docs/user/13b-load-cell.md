@@ -199,6 +199,7 @@ tab shows the newest reading.
 | `G28 Z` | Homes Z on the load cell. |
 | `ks probe-at X Y` | Measures the bed at one point. |
 | `Z_TILT_ADJUST` | Levels the bed with the Z motors. |
+| `QUAD_GANTRY_LEVEL` | Levels a gantry that hangs from four Z motors. |
 | `BED_MESH_CALIBRATE` | Measures the bed mesh. |
 
 [Supported G-code](14b-supported-gcode.md#load-cells) lists the parameters
