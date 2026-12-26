@@ -12,7 +12,7 @@
 
 use crate::{Errs, Origin, Ref, SpiBusConfig, parse};
 use kiseki_board::model::ResourceKind;
-use kiseki_board::rtd::{RtdSpec, bus_pins};
+use kiseki_board::rtd::{Channels, RtdSpec, bus_pins};
 use kiseki_kdl::kdl::KdlNode;
 use kiseki_kdl::*;
 
@@ -47,8 +47,8 @@ pub struct RtdConfig {
     pub name: String,
     /// Index of the device that reads it.
     pub device: usize,
-    /// Its channel in the device's thermal report: after the board's
-    /// thermistors, in config order.
+    /// Its channel in the device's thermal report
+    /// ([`kiseki_board::rtd::Channels`]).
     pub index: u8,
     /// The printer `spi-bus` it is on.
     pub bus: String,
@@ -173,9 +173,25 @@ pub(crate) fn rtd(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<Raw
     })
 }
 
-/// Resolve the `rtd` nodes. `motors`: (device, board motor, who uses it)
+/// The board thermistors the sensors `refs` name, (device, thermistor): what
+/// a heater or `temperature-sensor` reads. The full load and the firmware
+/// view both select the channels with it.
+pub(crate) fn thermistors_used<'a>(
+    devices: &[crate::DeviceConfig],
+    refs: impl Iterator<Item = &'a Ref>,
+) -> Vec<(usize, String)> {
+    refs.filter_map(|r| {
+        let di = devices.iter().position(|d| d.name == r.device)?;
+        let res = devices[di].board.resource(&r.resource)?;
+        matches!(res.kind, ResourceKind::Thermistor(_)).then(|| (di, res.name.clone()))
+    })
+    .collect()
+}
+
+/// Resolve the `rtd` nodes, and every device's report channels (a device
+/// whose rtds do not resolve has none, and an error). `motors`: (device, board motor, who uses it)
 /// of every motor in use; `accels`: (device, board accelerometer) of every
-/// one the config reads.
+/// one the config reads; `thermistors`: [`thermistors_used`].
 #[allow(clippy::too_many_arguments)] // the config's facts, as the two callers have them
 pub(crate) fn resolve(
     devices: &[crate::DeviceConfig],
@@ -184,9 +200,10 @@ pub(crate) fn resolve(
     spi_buses: &[SpiBusConfig],
     motors: &[(usize, String, String)],
     accels: &[crate::accelerometer::AccelerometerConfig],
+    thermistors: &[(usize, String)],
     raw: Vec<RawRtd>,
     e: &mut Errs,
-) -> Vec<RtdConfig> {
+) -> (Vec<RtdConfig>, Vec<Channels>) {
     let mut out: Vec<RtdConfig> = Vec::new();
     for r in raw {
         let Some(di) = find_dev(e, &r.chip) else {
@@ -301,9 +318,20 @@ pub(crate) fn resolve(
             origin: r.origin,
         });
     }
+    let mut channels = vec![Channels::default(); devices.len()];
     for (di, d) in devices.iter().enumerate() {
         let mine: Vec<usize> = (0..out.len()).filter(|&i| out[i].device == di).collect();
-        let Some(&first) = mine.first() else { continue };
+        let used: Vec<&str> = thermistors
+            .iter()
+            .filter(|t| t.0 == di)
+            .map(|t| t.1.as_str())
+            .collect();
+        let Some(&first) = mine.first() else {
+            if let Ok(c) = Channels::new(&d.board, &used, &[]) {
+                channels[di] = c;
+            }
+            continue;
+        };
         let Some(bus) = spi_buses.iter().find(|b| b.name == out[first].bus) else {
             continue;
         };
@@ -341,7 +369,7 @@ pub(crate) fn resolve(
             continue;
         }
         let specs: Vec<RtdSpec> = mine.iter().map(|&i| out[i].spec.clone()).collect();
-        let used: Vec<(&str, String)> = motors
+        let motors: Vec<(&str, String)> = motors
             .iter()
             .filter(|m| m.0 == di)
             .map(|m| (m.1.as_str(), m.2.clone()))
@@ -355,6 +383,7 @@ pub(crate) fn resolve(
             &bus.option_value(),
             &specs,
             &used,
+            &motors,
             other.as_deref(),
         );
         let made = match made {
@@ -364,19 +393,16 @@ pub(crate) fn resolve(
                 continue;
             }
         };
-        let thermistors = d
-            .board
-            .resources
-            .iter()
-            .filter(|r| matches!(r.kind, ResourceKind::Thermistor(_)))
-            .count();
-        for (n, (&i, c)) in mine.iter().zip(made.chips).enumerate() {
-            // `resolve` bounds the channels to the report's four.
-            out[i].index = (thermistors + n) as u8;
+        channels[di] = made.channels;
+        for (&i, c) in mine.iter().zip(made.chips) {
+            let Some(index) = channels[di].index(&c.name) else {
+                continue;
+            };
+            out[i].index = index;
             let (at, user) = (out[i].origin.clone(), format!("rtd `{}`", out[i].name));
             claim(e, &at, di, &c.cs, user);
             out[i].cs = c.cs;
         }
     }
-    out
+    (out, channels)
 }

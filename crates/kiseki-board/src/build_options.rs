@@ -68,6 +68,7 @@ option_keys! {
     SpiBus, "spi-bus", false;
     RtdBus, "rtd-bus", false;
     Rtd, "rtd", false;
+    Thermistors, "thermistors", false;
     Accelerometer, "accelerometer", false;
     LoadCell, "load-cell", false;
     Watchdog, "watchdog", false;
@@ -1048,7 +1049,7 @@ pub fn canonical_value(key: OptionKey, v: &str) -> Option<String> {
     let dflt = |v: &str, d: &str| (v != d).then(|| v.to_string());
     match key {
         OptionKey::Watchdog => dflt(v.trim(), "on"),
-        OptionKey::SparePins | OptionKey::UnusedMotors => list(v),
+        OptionKey::SparePins | OptionKey::UnusedMotors | OptionKey::Thermistors => list(v),
         // Groups separated by `,`, members by `+`; whitespace dropped, the
         // order kept (the resolver refuses any but board order).
         OptionKey::MotorGroups => {

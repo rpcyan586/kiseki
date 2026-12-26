@@ -67,7 +67,7 @@ fn options(p: &std::path::Path) -> Result<Vec<(OptionKey, String)>, String> {
 }
 
 #[test]
-fn a_board_rtd_feeds_a_heater_after_the_thermistors() {
+fn a_board_rtd_feeds_a_heater() {
     let p = whole(
         "ok",
         "btt-ebb36-v1.2",
@@ -76,13 +76,122 @@ fn a_board_rtd_feeds_a_heater_after_the_thermistors() {
     let c = PrinterConfig::load(&p, &opts()).unwrap();
     let h = second(&c);
     assert_eq!(h.input, SensorInput::Rtd { reference: 430.0 });
-    // One board thermistor: the converter is channel 1.
-    assert_eq!((h.sensor.index, h.sensor.name.as_str()), (1, "nozzle"));
+    // The board's thermistor is not used: the converter is the only channel.
+    assert_eq!((h.sensor.index, h.sensor.name.as_str()), (0, "nozzle"));
     assert!((h.model(12, 16).raw(0.0) - 100.0 / 430.0 * 65_536.0).abs() < 1.0);
     let o = options(&p).unwrap();
     assert!(o.contains(&(OptionKey::RtdBus, "SPI1-BUS".into())), "{o:?}");
     assert!(o.contains(&(OptionKey::Rtd, "PT100=2w50".into())), "{o:?}");
+    assert!(
+        o.contains(&(OptionKey::Thermistors, "none".into())),
+        "{o:?}"
+    );
     assert!(!o.iter().any(|(k, _)| *k == OptionKey::SpiBus));
+}
+
+const OCTOPUS: &str = "btt-octopus-v1.1-f446";
+/// A module on the Octopus's SPI header, whose wires reach no socket.
+const MODULE: &str = "spi-bus \"rtd\" sck=\"main:@PB3\" miso=\"main:@PB4\" mosi=\"main:@PB5\"\n\
+    rtd \"nozzle\" kind=\"max31865\" cs=\"main:@PA15\" bus=\"rtd\" { wires 3; reference-ohm 430; }\n";
+
+fn sensor(name: &str, input: &str) -> String {
+    format!(
+        "temperature-sensor \"{name}\" sensor=\"main:{input}\" {{ sensor-type \"ntc-100k-3950\"; }}\n"
+    )
+}
+
+/// On a board of five thermistor inputs the ones the config uses have the
+/// first channels, in board order, whatever they are and however written;
+/// the image's options say which, from both views.
+#[test]
+fn an_octopus_gives_its_channels_to_the_thermistors_used() {
+    // T3 is written before T1; TB, T0 and T2 are not used.
+    let text = format!(
+        "{}{MODULE}{}{}",
+        sensor("late", "T3"),
+        heater("pt100", 300),
+        sensor("early", "T1")
+    );
+    let p = whole("octo", OCTOPUS, &text);
+    let c = PrinterConfig::load(&p, &opts()).unwrap();
+    let dev = c.devices.len() - 1;
+    let of = |n: &str| c.sensors.iter().find(|s| s.name == n).unwrap().sensor.index;
+    assert_eq!(
+        (of("early"), of("late"), second(&c).sensor.index),
+        (0, 1, 2)
+    );
+    assert_eq!(c.channels[dev].thermistors(), ["T1", "T3"]);
+    let o = options(&p).unwrap();
+    assert!(
+        o.contains(&(OptionKey::Thermistors, "T1,T3".into())),
+        "{o:?}"
+    );
+    // What the build makes of those options, and the firmware view.
+    let mut b = kiseki_board::build_options::BuildOptions::empty();
+    o.iter().for_each(|(k, v)| b.set(*k, v.clone()));
+    let built = kiseki_board::rtd::from_options(&c.devices[dev].board, &b);
+    assert_eq!(built.unwrap().unwrap().channels, c.channels[dev]);
+    let v = PrinterConfig::load_firmware(&p, &opts()).unwrap();
+    assert_eq!(v.channels, c.channels);
+    assert_eq!(c.firmware_view().channels, c.channels);
+    // The other device has no rtd: its board's order, and no option.
+    assert_eq!(c.channels[0].option_value(), None);
+
+    // A thermistor added before them moves the channels: another image.
+    let q = whole(
+        "octo2",
+        OCTOPUS,
+        &format!("{text}{}", sensor("plate", "TB")),
+    );
+    let d = PrinterConfig::load(&q, &opts()).unwrap();
+    assert_eq!(second(&d).sensor.index, 3);
+    assert_ne!(c.expected_build(dev).hash, d.expected_build(dev).hash);
+    // One more is a channel too many, in both views, and names them.
+    let r = whole(
+        "octo3",
+        OCTOPUS,
+        &format!("{text}{}{}", sensor("plate", "TB"), sensor("more", "T0")),
+    );
+    for e in [
+        PrinterConfig::load(&r, &opts()).unwrap_err().to_string(),
+        PrinterConfig::load_firmware(&r, &opts())
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(
+            e.contains("(TB, T0, T1, T3, @PA15); a device reports 4"),
+            "{e}"
+        );
+    }
+}
+
+/// The sockets' SPI lines are a TMC2209 module's address pins: refused
+/// with a motor in use, allowed with none, and free on other wires.
+#[test]
+fn an_octopus_socket_bus_is_for_a_board_without_motors() {
+    let sockets = "spi-bus \"rtd\" from=\"main:SPI1-BUS\"\n\
+        rtd \"nozzle\" kind=\"max31865\" cs=\"main:@PE8\" bus=\"rtd\" { wires 3; reference-ohm 430; }\n";
+    let motor = "stepper \"left\" motor=\"main:MOTOR3\" { rotation-distance 40; full-steps-per-rotation 200; microsteps 16; run-current 0.5; driver \"tmc2209\" sense-ohm=0.11; }\n";
+    let view = |test: &str, text: String| {
+        PrinterConfig::load_firmware(write(test, OCTOPUS, &text), &opts())
+            .map_err(|e| e.to_string())
+    };
+    let e = view("sock1", format!("{sockets}{motor}")).unwrap_err();
+    assert!(e.contains("motor `MOTOR3` (stepper `left`)"), "{e}");
+    let v = view("sock2", sockets.into()).unwrap();
+    let mut b = kiseki_board::build_options::BuildOptions::empty();
+    for (k, val, _) in firmware_options::derive(&v, 0).unwrap().options {
+        b.set(k, val);
+    }
+    let bus = kiseki_board::rtd::from_options(&v.devices[0].board, &b)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        bus.chip_selects().count(),
+        9,
+        "the module's and eight sockets'"
+    );
+    view("sock3", format!("{MODULE}{motor}")).unwrap();
 }
 
 /// The reference resistor is the host's: the same image, other options.
@@ -117,7 +226,7 @@ fn an_rp2040_reads_its_board_rtd() {
     .replace("wires 2;", "wires 2; reference-ohm 4300;");
     let p = whole("rp", "mellow-fly-sht36-v3", &all);
     let c = PrinterConfig::load(&p, &opts()).unwrap();
-    assert_eq!(second(&c).sensor.index, 2);
+    assert_eq!(second(&c).sensor.index, 0);
     let o = options(&p).unwrap();
     assert!(o.contains(&(OptionKey::RtdBus, "SPI0-BUS".into())), "{o:?}");
 }
@@ -130,7 +239,6 @@ fn wiring_refusals_agree() {
     let zero = "sovol-zero-main";
     let zbus = "spi-bus \"rtd\" from=\"main:DRV-SPI-BUS\"\n";
     let module = "rtd \"nozzle\" kind=\"max31865\" cs=\"main:@PE15\" bus=\"rtd\" { wires 3; reference-ohm 430; }\n";
-    let five = "rtd \"nozzle\" kind=\"max31865\" cs=\"main:@PC7\" bus=\"rtd\" { wires 3; reference-ohm 430; }\n";
     for (i, (board, text, want)) in [
         (ebb, RTD.to_string(), "no spi-bus `rtd`"),
         (ebb, format!("{BUS}{}", RTD.replace("PT100", "NOPE")), "has no rtd `NOPE`"),
@@ -140,7 +248,7 @@ fn wiring_refusals_agree() {
         (ebb, format!("{}{RTD}", BUS.replace("SPI1", "SPI2")), "is on board spi-bus `SPI1-BUS`"),
         (ebb, format!("{}{RTD}{accel}", BUS.replace("SPI1", "SPI2")), "accelerometer `a`'s"),
         (zero, format!("{zbus}{}", module.replace(" reference-ohm 430;", "")), "needs `reference-ohm`"),
-        ("btt-octopus-v1.1-f446", format!("{BUS}{five}"), "5 thermistor inputs"),
+        (OCTOPUS, format!("{MODULE}{}", ["TB", "T0", "T1", "T2"].map(|t| sensor(t, t)).concat()), "5 temperatures on a device with an rtd (TB, T0, T1, T2, @PA15)"),
         (ebb, format!("{BUS}{RTD}temperature-sensor \"c\" sensor=\"main:PT100\" {{ sensor-type \"pt100\"; }}\n"), "needs an `rtd` node"),
     ]
     .into_iter()
@@ -206,4 +314,110 @@ fn sensors_that_do_not_fit_the_reference_are_refused() {
     let p = whole("none", "btt-ebb36-v1.2", &heater("pt100", 300));
     let e = PrinterConfig::load(&p, &opts()).unwrap_err().to_string();
     assert!(e.contains("no rtd named `nozzle`"), "{e}");
+}
+
+/// A converter feeds one heater or temperature sensor, as a thermistor
+/// does: a second one is refused by name.
+#[test]
+fn a_converter_already_read_is_refused() {
+    let h = heater("pt100", 300);
+    let second = h
+        .replace("heater \"hotend\"", "heater \"third\"")
+        .replace("main:HE0", "main:HE1");
+    let probe = |n: &str| {
+        format!("temperature-sensor \"{n}\" sensor=\"nozzle\" {{ sensor-type \"pt100\"; }}\n")
+    };
+    let ntc = |t: &str| {
+        t.replace("nozzle", "main:T0")
+            .replace("pt100", "ntc-100k-3950")
+            .replace("max-temp 300", "max-temp 280")
+    };
+    for (i, (text, users)) in [
+        (
+            format!("{h}{second}"),
+            ["heater `third`", "heater `second`"],
+        ),
+        (
+            format!("{h}{}", probe("s")),
+            ["temperature-sensor `s`", "heater `second`"],
+        ),
+        (
+            format!("{}{}", probe("s"), probe("t")),
+            ["temperature-sensor `t`", "temperature-sensor `s`"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let load = |test: &str, text: &str| {
+            let p = whole(&format!("{test}{i}"), OCTOPUS, text);
+            let r = PrinterConfig::load(&p, &opts());
+            r.err().map_or_else(String::new, |e| e.to_string())
+        };
+        // The rule of a thermistor's pin, and the same for a converter.
+        let e = load("shared-ntc", &ntc(&text));
+        let [a, b] = users;
+        let by = format!("is used twice: by {a} and by {b}");
+        assert!(e.contains(&by), "{e}");
+        let e = load("shared-rtd", &format!("{MODULE}{text}"));
+        assert!(e.contains(&format!("rtd `nozzle` {by}")), "{e}");
+    }
+}
+
+/// Two `rtd` nodes on one converter or one chip select are refused, in both
+/// views.
+#[test]
+fn two_rtds_on_one_chip_select_are_refused() {
+    let ebb = "btt-ebb36-v1.2";
+    let again = |t: &str| t.replace("rtd \"nozzle\"", "rtd \"other\"");
+    let module = MODULE.lines().last().unwrap();
+    // The board converter's own chip select, as a module's.
+    let b = kiseki_board::Board::load(opts().board_dirs[0].join(format!("{ebb}.board.kdl")));
+    let Some(kiseki_board::model::ResourceKind::Rtd(d)) =
+        b.unwrap().resource("PT100").map(|r| r.kind.clone())
+    else {
+        panic!("no PT100")
+    };
+    let kiseki_board::model::DeviceBus::Spi { cs, .. } = d.bus else {
+        panic!("not on SPI")
+    };
+    let on_cs = format!(
+        "rtd \"other\" kind=\"max31865\" cs=\"main:@{}\" bus=\"rtd\" {{ wires 2; reference-ohm 430; }}\n",
+        cs.as_str()
+    );
+    for (i, (board, text)) in [
+        (ebb, format!("{BUS}{RTD}{}", again(RTD))),
+        (ebb, format!("{BUS}{RTD}{on_cs}")),
+        (OCTOPUS, format!("{MODULE}{}\n", again(module))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = write(&format!("cs{i}"), board, &text);
+        for e in [
+            PrinterConfig::load(&p, &opts()).unwrap_err().to_string(),
+            PrinterConfig::load_firmware(&p, &opts())
+                .unwrap_err()
+                .to_string(),
+        ] {
+            assert!(e.contains("is used twice"), "{i}: {e}");
+        }
+    }
+}
+
+/// The summary words a thermistor as before there were converters, which
+/// people may read by script.
+#[test]
+fn the_summary_keeps_its_words_for_a_thermistor() {
+    let text = format!("{MODULE}{}{}", heater("pt100", 300), sensor("s", "T1"));
+    let p = whole("summary", OCTOPUS, &text);
+    let s = PrinterConfig::load(&p, &opts()).unwrap().summary();
+    for want in [
+        "sensor main:TH0 (ADC 0) ",
+        " on 4700 Ω pull-up, ",
+        "temperature-sensor s: tool:T1 (ADC 0) ntc-100k-3950 on 4700 Ω pull-up, valid ",
+        "sensor tool:nozzle (channel 1) pt100 on an rtd converter with a 430 Ω reference, ",
+    ] {
+        assert!(s.contains(want), "{want}\n{s}");
+    }
 }

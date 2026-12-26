@@ -521,6 +521,16 @@ impl SensorInput {
     }
 }
 
+impl SensorInput {
+    /// Its place in the device's report and its wiring, for [`summary`].
+    fn summary_words(&self, index: u8) -> (String, String) {
+        match self {
+            Self::Divider { pullup, .. } => (format!("ADC {index}"), format!("{pullup} Ω pull-up")),
+            Self::Rtd { .. } => (format!("channel {index}"), self.to_string()),
+        }
+    }
+}
+
 /// "a 4700 Ω pull-up", "an rtd converter with a 430 Ω reference".
 impl std::fmt::Display for SensorInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -805,7 +815,7 @@ pub(crate) struct RawHeater {
     name: String,
     kind: Option<HeaterKind>,
     output: Option<Ref>,
-    sensor: Option<Ref>,
+    pub(crate) sensor: Option<Ref>,
     sensor_type: Option<SensorType>,
     min_temp: f64,
     max_temp: Option<f64>,
@@ -850,7 +860,7 @@ struct RawCool {
 #[derive(Clone, Debug)]
 pub(crate) struct RawSensor {
     name: String,
-    sensor: Option<Ref>,
+    pub(crate) sensor: Option<Ref>,
     sensor_type: Option<SensorType>,
     min_temp: f64,
     max_temp: f64,
@@ -879,18 +889,20 @@ pub(crate) fn refuse_board_rtd(e: &mut Errs, devices: &[DeviceConfig], node: &st
 }
 
 /// The device channel and wiring of a `sensor=` (`user`: the node): an
-/// `rtd` node by name, or a board thermistor, whose pin is claimed.
+/// `rtd` node by name, or a board thermistor, whose pin is claimed. Either
+/// feeds one node: `read` has the converters taken so far, (name, user).
 #[allow(clippy::too_many_arguments)] // the resolver's state
 fn input_of(
     devices: &[DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
     claim: &mut dyn FnMut(&mut Errs, &Origin, usize, &str, String),
-    rtds: &[crate::RtdConfig],
+    (rtds, channels): (&[crate::RtdConfig], &[kiseki_board::rtd::Channels]),
     user: &str,
     r: &Ref,
     origin: &Origin,
     e: &mut Errs,
     warnings: &mut Vec<kiseki_kdl::Diagnostic>,
+    read: &mut Vec<(String, String)>,
 ) -> Option<(ThermalRef, SensorInput)> {
     if r.device.is_empty() {
         let name = &r.resource;
@@ -911,6 +923,15 @@ fn input_of(
             );
             return None;
         };
+        if let Some((_, by)) = read.iter().find(|(n, _)| *n == t.name) {
+            e.at(
+                &r.origin,
+                format!("rtd `{name}` is used twice: by {user} and by {by}"),
+                Some("one converter feeds one heater or temperature-sensor; name the rtd this one is wired to".into()),
+            );
+            return None;
+        }
+        read.push((t.name.clone(), user.to_string()));
         let at = ThermalRef {
             device: t.device,
             index: t.index,
@@ -926,7 +947,22 @@ fn input_of(
     if e.0.len() > before {
         return None;
     }
-    let sen = lookup(devices, find_dev, e, r, "thermistor")?;
+    let mut sen = lookup(devices, find_dev, e, r, "thermistor")?;
+    // On a device with an rtd the channel is not the board's number.
+    let Some(index) = channels.get(sen.device).and_then(|c| c.index(&sen.name)) else {
+        if e.0.is_empty() {
+            e.at(
+                &r.origin,
+                format!(
+                    "{user}: `{}` has no channel in the device's report",
+                    sen.name
+                ),
+                None,
+            );
+        }
+        return None;
+    };
+    sen.index = index;
     let Some(ResourceKind::Thermistor(th)) = devices[sen.device]
         .board
         .resource(&sen.name)
@@ -1873,12 +1909,13 @@ pub(crate) fn resolve(
     devices: &[crate::DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
     claim: &mut dyn FnMut(&mut Errs, &Origin, usize, &str, String),
-    rtds: &[crate::RtdConfig],
+    (rtds, channels): (&[crate::RtdConfig], &[kiseki_board::rtd::Channels]),
     raw: (Vec<RawHeater>, Vec<RawFan>, Vec<RawSensor>),
     steppers: &[String],
     e: &mut Errs,
     warnings: &mut Vec<kiseki_kdl::Diagnostic>,
 ) -> (Vec<HeaterConfig>, Vec<SensorConfig>, Vec<FanConfig>) {
+    let mut read: Vec<(String, String)> = Vec::new();
     let (raw_heaters, raw_fans, raw_sensors) = raw;
     let kind_of = |h: &RawHeater| h.kind.unwrap_or_else(|| HeaterKind::from_name(&h.name));
     // At most one bed (user decision 2026-12-14, K-792).
@@ -1910,7 +1947,16 @@ pub(crate) fn resolve(
         };
         let user = format!("heater `{}`", h.name);
         let Some((sen, input)) = input_of(
-            devices, find_dev, claim, rtds, &user, s, &h.origin, e, warnings,
+            devices,
+            find_dev,
+            claim,
+            (rtds, channels),
+            &user,
+            s,
+            &h.origin,
+            e,
+            warnings,
+            &mut read,
         ) else {
             continue;
         };
@@ -2321,7 +2367,16 @@ pub(crate) fn resolve(
         }
         let user = format!("temperature-sensor `{}`", s.name);
         let Some((sen, input)) = input_of(
-            devices, find_dev, claim, rtds, &user, r, &s.origin, e, warnings,
+            devices,
+            find_dev,
+            claim,
+            (rtds, channels),
+            &user,
+            r,
+            &s.origin,
+            e,
+            warnings,
+            &mut read,
         ) else {
             continue;
         };
@@ -2646,18 +2701,17 @@ pub(crate) fn summary(c: &crate::PrinterConfig) -> String {
     let mut s = String::new();
     for h in &c.heaters {
         let d = h.model(CHECK_ADC_BITS, CHECK_OVERSAMPLE);
+        let (at, input) = h.input.summary_words(h.sensor.index);
         let _ = writeln!(
             s,
-            "  heater {}: {}:{} (heater {}), sensor {}:{} (channel {}) {} on {}, {}..{} °C, {}, {:.2} °C/code at max-temp",
+            "  heater {}: {}:{} (heater {}), sensor {}:{} ({at}) {} on {input}, {}..{} °C, {}, {:.2} °C/code at max-temp",
             h.name,
             c.devices[h.output.device].name,
             h.output.name,
             h.output.index,
             c.devices[h.sensor.device].name,
             h.sensor.name,
-            h.sensor.index,
             h.sensor_type,
-            h.input,
             h.min_temp,
             h.max_temp,
             match &h.control {
@@ -2676,15 +2730,14 @@ pub(crate) fn summary(c: &crate::PrinterConfig) -> String {
         );
     }
     for t in &c.sensors {
+        let (at, input) = t.input.summary_words(t.sensor.index);
         let _ = writeln!(
             s,
-            "  temperature-sensor {}: {}:{} (channel {}) {} on {}, valid {}..{} °C",
+            "  temperature-sensor {}: {}:{} ({at}) {} on {input}, valid {}..{} °C",
             t.name,
             c.devices[t.sensor.device].name,
             t.sensor.name,
-            t.sensor.index,
             t.sensor_type,
-            t.input,
             t.min_temp,
             t.max_temp
         );

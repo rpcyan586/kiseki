@@ -1582,11 +1582,20 @@ impl Machine {
                         why,
                     });
                 }
+                // With an rtd in the config or in the image the channels are
+                // not the board's thermistors in order: only the matching
+                // image is sure to have the config's.
+                let rtd = cfg.channels.get(idx).is_some_and(|c| !c.rtds().is_empty())
+                    || client.identity().is_some_and(|i| {
+                        let v = i.firmware.as_str();
+                        v.ends_with(kiseki_board::rtd::VERSION_SUFFIX)
+                    });
                 warnings.push(crate::devices::firmware_mismatch_warning(
                     &d.name,
                     info.board_hash,
                     build.hash,
                     &why,
+                    rtd,
                 ));
             }
             let want = match d.link.kind {

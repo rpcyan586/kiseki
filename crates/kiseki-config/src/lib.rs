@@ -1436,6 +1436,9 @@ pub struct PrinterConfig {
     pub accelerometers: Vec<accelerometer::AccelerometerConfig>,
     /// RTD converters (`rtd`), in channel order per device.
     pub rtds: Vec<RtdConfig>,
+    /// Which sensor each channel of a device's thermal report is, per
+    /// device.
+    pub channels: Vec<kiseki_board::rtd::Channels>,
     /// Load cells (`load-cell`; at most one per device).
     pub load_cells: Vec<load_cell::LoadCellConfig>,
     /// Declared SPI buses (`spi-bus`; at most one per device: the board's
@@ -2693,6 +2696,9 @@ pub struct FirmwareView {
     pub accelerometers: Vec<accelerometer::AccelerometerConfig>,
     /// RTD converters (`rtd`), in channel order per device.
     pub rtds: Vec<RtdConfig>,
+    /// Which sensor each channel of a device's thermal report is, per
+    /// device.
+    pub channels: Vec<kiseki_board::rtd::Channels>,
     /// Load cells (each device's image reads the one it carries).
     pub load_cells: Vec<load_cell::LoadCellConfig>,
     /// The declared SPI buses (`spi-bus`): each opens its device's SPI
@@ -3041,13 +3047,14 @@ fn build_firmware(
             })
             .collect()
     };
-    let rtds = rtd::resolve(
+    let (rtds, channels) = rtd::resolve(
         &devices,
         &mut find,
         &mut no_claim,
         &spi_buses,
         &rtd_motors,
         &accelerometers,
+        &rtd::thermistors_used(&devices, sensor_uses.iter().map(|(_, r)| r)),
         raw_rtds,
         &mut e,
     );
@@ -3073,6 +3080,7 @@ fn build_firmware(
             neopixels,
             accelerometers,
             rtds,
+            channels,
             load_cells,
             spi_buses,
             i2c_buses: buses,
@@ -5618,7 +5626,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         &mut warnings,
         &mut e,
     );
-    let rtds = rtd::resolve(
+    let (rtds, channels) = rtd::resolve(
         &devices,
         &mut find,
         &mut claim,
@@ -5631,6 +5639,13 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             })
             .collect::<Vec<_>>(),
         &accelerometers,
+        &rtd::thermistors_used(
+            &devices,
+            raw_heaters
+                .iter()
+                .filter_map(|h| h.sensor.as_ref())
+                .chain(raw_sensors.iter().filter_map(|s| s.sensor.as_ref())),
+        ),
         raw_rtds,
         &mut e,
     );
@@ -5638,7 +5653,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         &devices,
         &mut find,
         &mut claim,
-        &rtds,
+        (&rtds, &channels),
         (raw_heaters, raw_fans, raw_sensors),
         &steppers.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
         &mut e,
@@ -6065,6 +6080,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         exclude_object: raw_exclude_object.unwrap_or_default(),
         accelerometers,
         rtds,
+        channels,
         load_cells,
         spi_buses,
         i2c_buses,

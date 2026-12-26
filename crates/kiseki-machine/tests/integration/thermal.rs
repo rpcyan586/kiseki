@@ -1948,8 +1948,19 @@ fn rtd_config(test: &str, ty: &str) -> PrinterConfig {
 fn an_rtd_converter_heats_and_holds() {
     for ty in ["pt100", "pt1000"] {
         let cfg = rtd_config(&format!("rtd-{ty}"), ty);
-        assert_eq!(cfg.heaters[0].sensor.index, 2, "after the two thermistors");
+        // TH0 is not used: the bed's THB, the board's second thermistor, is
+        // channel 0 and the converter channel 1.
+        let ch = |n: &str| {
+            cfg.heaters
+                .iter()
+                .find(|h| h.name == n)
+                .unwrap()
+                .sensor
+                .index
+        };
+        assert_eq!((ch("bed"), ch("hotend")), (0, 1));
         let (m, sim) = up(&cfg);
+        m.set_temperature("bed", 60.0).unwrap();
         m.set_temperature("hotend", 200.0).unwrap();
         let (_, lo, hi) = watch(&m, 240.0, 180.0);
         println!("{ty}: {lo:.2}..{hi:.2} °C after 180 s");
@@ -1957,33 +1968,133 @@ fn an_rtd_converter_heats_and_holds() {
         assert!(!matches!(m.state(), State::Faulted(_)));
         let real = sim.device(0).thermal().lock().unwrap().plants[HOTEND_PLANT].sensor;
         assert!((temp(&m, "hotend") - real).abs() < 0.5);
+        let bed = sim.device(0).thermal().lock().unwrap().plants[1].sensor;
+        assert!(
+            (temp(&m, "bed") - bed).abs() < 1.0 && bed > 40.0,
+            "bed {bed}"
+        );
     }
 }
 
+/// The channel of the converter in [`rtd_config`].
+const RTD_CHANNEL: usize = 1;
+
+/// A converter that loses its registers gives nothing for two cycles: no
+/// fault while the heater runs, when it comes on or while it is configured,
+/// at any phase of the report period.
+#[test]
+fn a_converter_reset_is_no_fault() {
+    let cfg = rtd_config("rtd-reset", "pt100");
+    for phase in 0..8u64 {
+        let so = SimOptions {
+            clock: Some(kiseki_time::World::new(4)),
+            ..SimOptions::default()
+        };
+        let (sim, links) = SimPrinter::spawn(&cfg, &so).unwrap();
+        let th = sim.device(0).thermal();
+        let reset = || {
+            th.lock().unwrap().channel_fault[RTD_CHANNEL] = Some(ChannelFault::Reset);
+        };
+        // While the heaters are configured (and armed) ...
+        let m = Machine::connect(cfg.clone(), links, MachineOptions::default()).unwrap();
+        let clk = m.clock().clone();
+        clk.sleep(Duration::from_millis(500 + 37 * phase));
+        reset();
+        m.configure().unwrap();
+        // ... as the heater comes on ...
+        clk.sleep(Duration::from_millis(1_000 + 37 * phase));
+        reset();
+        m.set_temperature("hotend", 200.0).unwrap();
+        clk.sleep(Duration::from_secs(20));
+        // ... and as it heats, three times.
+        for _ in 0..3 {
+            assert_eq!(th.lock().unwrap().channel_fault[RTD_CHANNEL], None, "taken");
+            reset();
+            clk.sleep(Duration::from_millis(2_000 + 37 * phase));
+        }
+        assert!(
+            !matches!(m.state(), State::Faulted(_)),
+            "phase {phase}: {:?}",
+            m.state()
+        );
+        assert!(temp(&m, "hotend") > 60.0, "it heated");
+        drop(m);
+        sim.stop();
+    }
+}
+
+/// The device's own fan link takes an RTD channel: with the host gone and
+/// the fan last commanded off, the device alone runs the heat-sink fan while
+/// the hot end is above `on-above`.
+#[test]
+fn a_fan_link_follows_a_converter() {
+    let cfg = rtd_config("rtd-fan", "pt100");
+    let (m, sim) = up(&cfg);
+    let clk = m.clock().clone();
+    clk.sleep(Duration::from_secs(1));
+    sim.device(0).mute(true);
+    let th = sim.device(0).thermal();
+    let fan_at = |t: f64| {
+        // Held there: the plant cools while the report comes round.
+        for _ in 0..100 {
+            {
+                let p = &mut th.lock().unwrap().plants[HOTEND_PLANT];
+                (p.block, p.sensor) = (t, t);
+            }
+            clk.sleep(Duration::from_millis(10));
+        }
+        th.lock().unwrap().pwm_on[1]
+    };
+    assert!(!fan_at(25.0), "cold");
+    assert!(!fan_at(47.0), "below on-above");
+    assert!(fan_at(53.0), "above on-above");
+    assert!(!fan_at(47.0), "cool again");
+    drop(m);
+}
+
 /// An open, shorted or silent converter turns the heater off within the
-/// bounds docs/thermal.md states, at every phase of the report period.
+/// bounds docs/thermal.md states. The fault comes just after a reading was
+/// taken, the longest wait for the next: three readings in a row at seven
+/// phases of the converter's cycle in the report period (they drift apart
+/// by a millisecond a report).
 #[test]
 fn rtd_converter_faults_turn_the_heater_off() {
     let cfg = rtd_config("rtd-faults", "pt100");
-    for (fault, code, bound) in [
-        (ChannelFault::Open, "SensorRange", 700),
-        (ChannelFault::Short, "SensorRange", 700),
-        (ChannelFault::Stalled, "SensorStale", 1_000),
+    for (fault, code) in [
+        (ChannelFault::Open, "SensorRange"),
+        (ChannelFault::Short, "SensorRange"),
+        (ChannelFault::Stalled, "SensorStale"),
     ] {
         let mut worst = Duration::ZERO;
-        for phase in 0..6 {
+        for phase in 0..21u64 {
             let (m, sim) = up(&cfg);
             let clk = m.clock().clone();
             m.set_temperature("hotend", 200.0).unwrap();
-            clk.sleep(Duration::from_millis(20_000 + 43 * phase));
+            clk.sleep(Duration::from_millis(2_000 + 3_000 * (phase / 3)));
             let th = sim.device(0).thermal();
-            th.lock().unwrap().channel_fault[2] = Some(fault);
-            let (dt, why) = faulted_within(&m, Duration::from_secs(5));
-            worst = worst.max(dt);
-            assert!(why.contains(code) || why.contains("SensorJump"), "{why}");
+            let taken = || th.lock().unwrap().rtd_cycles(RTD_CHANNEL);
+            let next = taken() + 1 + phase % 3;
+            for _ in 0..400 {
+                if taken() >= next {
+                    break;
+                }
+                clk.sleep(Duration::from_millis(1));
+            }
+            assert_eq!(taken(), next);
+            assert!(heater_on(&sim, HOTEND));
+            th.lock().unwrap().channel_fault[RTD_CHANNEL] = Some(fault);
+            // The heater output itself: it heats at full duty until then.
+            let t0 = clk.now();
+            while heater_on(&sim, HOTEND) {
+                clk.sleep(Duration::from_millis(1));
+                assert!(clk.elapsed(t0) < Duration::from_secs(5), "{fault:?}");
+            }
+            worst = worst.max(clk.elapsed(t0));
+            let (_, why) = faulted_within(&m, Duration::from_millis(100));
+            assert!(why.contains(code), "{why}");
             assert!(!th.lock().unwrap().heater_on[HOTEND], "{fault:?}");
         }
         println!("rtd {fault:?}: heater off within {worst:?}");
-        assert!(worst <= Duration::from_millis(bound), "{fault:?} {worst:?}");
+        assert!(worst <= Duration::from_millis(750), "{fault:?} {worst:?}");
     }
 }

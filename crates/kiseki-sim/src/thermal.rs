@@ -35,6 +35,8 @@ struct RtdPace {
     cycles: u64,
     /// Finished with the fault bits set, in a row.
     faulted: u32,
+    /// The next cycle sets the chip up again and reads nothing.
+    set_up: bool,
 }
 
 /// What the simulated device's thermal side has.
@@ -42,7 +44,7 @@ struct RtdPace {
 pub struct SimThermalSpec {
     /// Plants.
     pub plants: Vec<PlantParams>,
-    /// ADC channels in board order.
+    /// Channels of the report (`kiseki_board::rtd::Channels`).
     pub channels: Vec<SimChannelSpec>,
     /// Heater outputs in board order: the plant each one heats.
     pub heaters: Vec<Option<usize>>,
@@ -63,6 +65,10 @@ pub enum ChannelFault {
     Short,
     /// The ADC stalls, or the converter is silent (no new conversions).
     Stalled,
+    /// An RTD converter loses its registers once (a power dip): the cycle
+    /// that finds them wrong and the next one, which sets it up, give
+    /// nothing. Clears itself; an ADC channel takes no notice.
+    Reset,
 }
 
 /// State of the simulated thermal hardware (shared with the test).
@@ -185,7 +191,14 @@ impl SimThermal {
         }
         let first = pace.cycles == 0;
         pace.cycles = done;
-        if first || fault == Some(ChannelFault::Stalled) {
+        if first || fault == Some(ChannelFault::Stalled) || std::mem::take(&mut pace.set_up) {
+            return None;
+        }
+        if fault == Some(ChannelFault::Reset) {
+            pace.set_up = true;
+            if let Some(f) = self.channel_fault.get_mut(ch) {
+                *f = None;
+            }
             return None;
         }
         if let Some(f) = fault {
@@ -202,6 +215,12 @@ impl SimThermal {
         // Two raw units per code, noise in codes.
         let raw = self.spec.channels.get(ch)?.divider.raw(t) + 2.0 * self.noise();
         Some(((raw / 2.0).round() * 2.0).clamp(0.0, kiseki_thermal::sensor::RTD_RAW_FULL) as u16)
+    }
+
+    /// Cycles of the converter on channel `ch` the device has taken so far:
+    /// one more at the poll that takes a reading.
+    pub fn rtd_cycles(&self, ch: usize) -> u64 {
+        self.rtd.get(ch).map_or(0, |p| p.cycles)
     }
 
     /// What the sensor on channel `ch` is at, °C.
@@ -224,7 +243,7 @@ impl SimThermal {
             Some(ChannelFault::Open) => return Some(full as u16),
             Some(ChannelFault::Short) => return Some(0),
             Some(ChannelFault::Stalled) => return None,
-            None => {}
+            Some(ChannelFault::Reset) | None => {}
         }
         let t = self.channel_temp(ch);
         let one = Divider {

@@ -443,8 +443,135 @@ fn allow_firmware_mismatch_warns_and_continues() {
     assert!(w.contains("0x1111222233334444"), "{w}");
     assert!(w.contains(&format!("{:#018x}", b.hash)), "{w}");
     assert!(w.contains("--allow-firmware-mismatch"), "{w}");
+    assert!(!w.contains("RTD"), "no converter here: {w}");
     drop(m);
     sim.stop();
+}
+
+/// The escape hatch on a device with an RTD converter in the config or in
+/// the image, whose channels may differ: refused without it, and with it the
+/// warning says what a heater risks. A channel the image lacks is the
+/// ordinary error, and one of the other kind ends in a fault, not a panic.
+#[test]
+fn allow_firmware_mismatch_with_an_rtd_warns_of_the_channels() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rtd-channels");
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = root().join("configs/printers/ender3-skr-mini-test-fixture.kdl");
+    let base = std::fs::read_to_string(base).unwrap();
+    let rtd = "\nspi-bus \"rtd\" from=\"main:SPI1-BUS\"\n\
+        rtd \"r\" kind=\"max31865\" cs=\"main:@PD9\" bus=\"rtd\" { wires 2; reference-ohm 430; }\n";
+    let load = |name: &str, text: String| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        kiseki_machine::sim::with_model_calibration(
+            kiseki_config::PrinterConfig::load(&p, &opts()).unwrap(),
+        )
+    };
+    // The hot end on the converter: TH0 is not read. Then TH0 is added, which
+    // moves every channel.
+    let on_rtd = format!(
+        "{}{rtd}",
+        base.replacen("sensor=\"main:TH0\"", "sensor=\"r\"", 1)
+            .replacen(
+                "sensor-type \"ntc-100k-3950\"   // VERIFY the thermistor part",
+                "sensor-type \"pt100\"",
+                1
+            )
+    );
+    let added = format!(
+        "{on_rtd}temperature-sensor \"bay\" sensor=\"main:TH0\" {{ sensor-type \"ntc-100k-3950\"; }}\n"
+    );
+    let stale = load("stale.kdl", on_rtd.clone());
+    let added = load("added.kdl", added);
+    let plain = load("plain.kdl", base);
+    let other = load("other.kdl", on_rtd.replace("wires 2;", "wires 3;"));
+    let bed = |c: &kiseki_config::PrinterConfig| {
+        c.heaters
+            .iter()
+            .find(|h| h.name == "bed")
+            .unwrap()
+            .sensor
+            .index
+    };
+    assert_eq!((bed(&stale), bed(&added), bed(&plain)), (0, 1, 1));
+    for (name, image, cfg, want) in [
+        ("same channels", &other, &stale, "heats"),
+        ("rtd in the image only", &added, &plain, "heats"),
+        ("a channel too few", &stale, &added, "no channel"),
+        (
+            "rtd where a thermistor is expected",
+            &stale,
+            &plain,
+            "fault SensorRange (Heater(0)",
+        ),
+        (
+            "thermistor where an rtd is expected",
+            &plain,
+            &stale,
+            "fault SensorRange (Heater(1)",
+        ),
+    ] {
+        let start = |allow| {
+            let (sim, links) = SimPrinter::spawn(image, &sim_opts([100.0, 100.0, 10.0])).unwrap();
+            let opts = MachineOptions {
+                allow_firmware_mismatch: allow,
+                ..MachineOptions::default()
+            };
+            (Machine::connect(cfg.clone(), links, opts), sim)
+        };
+        let (r, sim) = start(false);
+        assert!(
+            matches!(r, Err(MachineError::BoardMismatch { .. })),
+            "{name}: {r:?}"
+        );
+        sim.stop();
+        let (r, sim) = start(true);
+        if want == "no channel" {
+            let e = r.unwrap_err();
+            assert!(matches!(e, MachineError::MissingResource { .. }), "{e:?}");
+            let e = e.to_string();
+            assert!(
+                e.contains("ADC channel 2; the device has 2 heaters and 2 channels"),
+                "{e}"
+            );
+            sim.stop();
+            continue;
+        }
+        let m = r.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let of_channels = "so the sensor channels of device `main` may differ from the config's, \
+            and a heater may be regulated and limited by another sensor. Building and flashing \
+            the image for this config removes the risk";
+        let w: Vec<_> = m
+            .warnings()
+            .iter()
+            .filter(|w| w.contains(of_channels))
+            .collect();
+        assert_eq!(w.len(), 1, "{name}: {:?}", m.warnings());
+        assert!(w[0].starts_with("warning: device `main` runs firmware that was not built"));
+        // A sensor of the other kind reads far out of the heater's range.
+        // Either call may already meet that fault.
+        let _ = m.configure().and_then(|()| m.set_temperature("bed", 60.0));
+        m.clock().sleep(std::time::Duration::from_secs(30));
+        let bed = m
+            .temperatures()
+            .into_iter()
+            .find(|h| h.name == "bed")
+            .unwrap();
+        if want == "heats" {
+            assert_eq!(m.state(), State::Configured, "{name}");
+            assert!(
+                bed.duty > 0.0 && bed.temp.unwrap() > 25.0,
+                "{name}: {bed:?}"
+            );
+        } else {
+            let State::Faulted(why) = m.state() else {
+                panic!("{name}: {:?}", m.state())
+            };
+            assert!(why.contains(want), "{name}: {why}");
+        }
+        drop(m);
+        sim.stop();
+    }
 }
 
 /// The escape hatch is about the build hash only: the link kind check stays.

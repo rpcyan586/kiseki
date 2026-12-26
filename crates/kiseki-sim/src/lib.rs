@@ -1962,6 +1962,18 @@ impl DeviceIdentity for SimHal {
     fn image_id(&self) -> kiseki_proto::ImageId {
         self.resources.image_id
     }
+    /// As the firmware's: an image with RTD converters says so.
+    fn firmware_version(&self) -> kiseki_proto::FirmwareVersion {
+        let g = self.thermal.lock();
+        let rtd = g.is_ok_and(|t| (0..t.spec.channels.len()).any(|c| t.is_rtd(c)));
+        let suffix = if rtd {
+            kiseki_board::rtd::VERSION_SUFFIX
+        } else {
+            ""
+        };
+        let v = format!("{}{suffix}", env!("CARGO_PKG_VERSION"));
+        kiseki_proto::FirmwareVersion::new(&v).unwrap_or_default()
+    }
     fn schema_hash(&self) -> u64 {
         self.resources.schema_hash
     }

@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The RTD converters (MAX31865) an image reads, and the wires they are
-//! on: the values of the `rtd-bus` and `rtd` build options, and the rules
+//! on: the values of the `rtd-bus`, `rtd` and `thermistors` build options,
+//! which sensor each channel of the thermal report is, and the rules
 //! both the printer config's loader and the firmware build apply, so one
 //! never accepts what the other refuses (`docs/thermal.md` "RTD
 //! converters").
@@ -11,9 +12,140 @@
 use crate::Board;
 use crate::model::{BusKind, DeviceBus, ResourceKind};
 
-/// Channels of a thermal report: the board's thermistors, then the
-/// converters.
+/// Channels of a thermal report.
 pub const MAX_CHANNELS: usize = kiseki_proto::MAX_WIRE_ADC;
+
+/// What the firmware version of an image with converters ends with in
+/// identify: a host that goes on with an image not built for its config
+/// (`--allow-firmware-mismatch`) warns that its channels may not be the
+/// config's.
+pub const VERSION_SUFFIX: &str = "-rtd";
+
+/// The `thermistors` value of an image that reads none.
+const NO_THERMISTORS: &str = "none";
+
+/// Which sensor each channel of a device's thermal report is: the one
+/// mapping the config's loader, the build scripts, the machine and the
+/// simulator use, because a heater's limits go to a channel by number.
+///
+/// Without a converter: every board `thermistor` in board order. With one:
+/// the thermistors the printer config uses on the device in board order,
+/// then its converters; the selection is then the build option
+/// `thermistors`, so an image made for another one is refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Channels {
+    names: Vec<String>,
+    thermistors: usize,
+}
+
+impl Channels {
+    /// The channels of an image that reads the converters `rtds` (as in
+    /// [`RtdSpec::chip`]) and, if there are any, the thermistors `used`, in
+    /// any order.
+    pub fn new(board: &Board, used: &[&str], rtds: &[&str]) -> Result<Channels, String> {
+        let all = || {
+            let th = |r: &&crate::model::Resource| matches!(r.kind, ResourceKind::Thermistor(_));
+            board.resources.iter().filter(th).map(|r| r.name.as_str())
+        };
+        if let Some(u) = used.iter().find(|u| !all().any(|t| t == **u)) {
+            return Err(format!("board {} has no thermistor `{u}`", board.id));
+        }
+        let read = all().filter(|t| rtds.is_empty() || used.contains(t));
+        let mut names: Vec<String> = read.map(str::to_string).collect();
+        let thermistors = names.len();
+        names.extend(rtds.iter().map(|r| r.to_string()));
+        if !rtds.is_empty() && names.len() > MAX_CHANNELS {
+            return Err(format!(
+                "{} temperatures on a device with an rtd ({}); a device reports {MAX_CHANNELS}",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        Ok(Channels { names, thermistors })
+    }
+
+    /// The channel of a thermistor or converter by name; `None`: not read.
+    pub fn index(&self, name: &str) -> Option<u8> {
+        let i = self.names.iter().position(|n| n == name)?;
+        u8::try_from(i).ok()
+    }
+
+    /// The thermistors read, in channel order.
+    pub fn thermistors(&self) -> &[String] {
+        &self.names[..self.thermistors]
+    }
+
+    /// The converters read, in channel order after the thermistors.
+    pub fn rtds(&self) -> &[String] {
+        &self.names[self.thermistors..]
+    }
+
+    /// The `thermistors` build option; `None` without a converter (the
+    /// image reads them all).
+    pub fn option_value(&self) -> Option<String> {
+        if self.rtds().is_empty() {
+            None
+        } else if self.thermistors == 0 {
+            Some(NO_THERMISTORS.to_string())
+        } else {
+            Some(self.thermistors().join(","))
+        }
+    }
+}
+
+/// The names of a `thermistors` value, as written.
+pub fn parse_thermistors(v: &str) -> Vec<&str> {
+    let names: Vec<&str> = v
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names == [NO_THERMISTORS] {
+        Vec::new()
+    } else {
+        names
+    }
+}
+
+/// The converters' bus of an image from its build options (`rtd-bus`,
+/// `rtd`, `thermistors`, `spi-bus`, `unused-motors`); `None`: it reads no converter. An
+/// image is refused unless its options are complete and in the order
+/// [`Channels`] gives, so equal options mean equal channels.
+pub fn from_options(
+    board: &Board,
+    opts: &crate::build_options::BuildOptions,
+) -> Result<Option<RtdBus>, String> {
+    use crate::build_options::OptionKey;
+    let get = |k| opts.get(k).map(str::trim).filter(|v| !v.is_empty());
+    let (bus, rtds) = (get(OptionKey::RtdBus), get(OptionKey::Rtd));
+    let thermistors = get(OptionKey::Thermistors);
+    let (Some(bus), Some(rtds), Some(th)) = (bus, rtds, thermistors) else {
+        if bus.is_none() && rtds.is_none() && thermistors.is_none() {
+            return Ok(None);
+        }
+        return Err(
+            "`rtd-bus`, `rtd` and `thermistors` go together: an image has all or none".into(),
+        );
+    };
+    let other = get(OptionKey::SpiBus).filter(|v| *v != "off");
+    let used = parse_thermistors(th);
+    let unused: Vec<&str> = get(OptionKey::UnusedMotors)
+        .map(|v| v.split(',').map(str::trim).collect())
+        .unwrap_or_default();
+    let motors: Vec<(&str, String)> = board
+        .steppers()
+        .filter(|(r, _)| !unused.contains(&r.name.as_str()))
+        .map(|(r, _)| (r.name.as_str(), String::new()))
+        .collect();
+    let made = resolve(board, bus, &parse_rtds(rtds)?, &used, &motors, other)?;
+    if made.channels.thermistors() != used.as_slice() {
+        return Err(format!(
+            "`thermistors` \"{th}\": expected each once, in board order: {}",
+            made.channels.thermistors().join(",")
+        ));
+    }
+    Ok(Some(made))
+}
 
 /// One converter as the image is built for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +238,9 @@ pub struct RtdChip {
 pub struct RtdBus {
     /// SCK, MISO, MOSI (bit-banged, whatever peripheral the board names).
     pub pins: [String; 3],
-    /// The converters, in channel order after the thermistors.
+    /// Which sensor each channel is.
+    pub channels: Channels,
+    /// The converters, in channel order.
     pub chips: Vec<RtdChip>,
     /// Chip selects of the board's other chips on these wires, (name,
     /// pin): held high from early boot, so they stay off MISO.
@@ -123,6 +257,7 @@ impl RtdBus {
 
 /// Settle the converters `rtds` on `bus` (an `rtd-bus` value).
 ///
+/// `thermistors`: those the config uses on the device ([`Channels`]);
 /// `motors_used`: the board motors in use, with who uses each (empty: not
 /// known); `others`: the `spi-bus` value of the image's other bus, if any.
 /// Refused: more channels than a report carries, a converter on other
@@ -132,6 +267,7 @@ pub fn resolve(
     board: &Board,
     bus: &str,
     rtds: &[RtdSpec],
+    thermistors: &[&str],
     motors_used: &[(&str, String)],
     other: Option<&str>,
 ) -> Result<RtdBus, String> {
@@ -154,17 +290,8 @@ pub fn resolve(
             "the rtd bus ({wires}) shares wires with SPI bus `{o}` of the drivers or the accelerometer"
         ));
     }
-    let thermistors = board
-        .resources
-        .iter()
-        .filter(|r| matches!(r.kind, ResourceKind::Thermistor(_)))
-        .count();
-    if thermistors + rtds.len() > MAX_CHANNELS {
-        return Err(format!(
-            "{} rtds after the board's {thermistors} thermistor inputs; a device reports {MAX_CHANNELS} temperatures",
-            rtds.len()
-        ));
-    }
+    let names: Vec<&str> = rtds.iter().map(|r| r.chip.as_str()).collect();
+    let channels = Channels::new(board, thermistors, &names)?;
     let mut chips: Vec<RtdChip> = Vec::new();
     for r in rtds {
         let cs = match r.chip.strip_prefix('@') {
@@ -227,7 +354,9 @@ pub fn resolve(
                         r.name
                     ));
                 }
-                sp.cs.as_ref()
+                // A socket's line is its SPI module's chip select.
+                let line = s.driver.as_ref().and_then(|d| d.comm_pin.as_ref());
+                sp.cs.as_ref().or(line)
             }
             ResourceKind::Eeprom(d)
             | ResourceKind::SdCard(d)
@@ -247,6 +376,7 @@ pub fn resolve(
     }
     Ok(RtdBus {
         pins,
+        channels,
         chips,
         idle_cs,
     })

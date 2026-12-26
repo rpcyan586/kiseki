@@ -321,6 +321,15 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
                 kiseki_board::rtd::render_rtds(&specs),
                 from.collect::<Vec<_>>().join(", "),
             );
+            // Which thermistors come before them in the thermal report: an
+            // image for another selection has other channels.
+            if let Some(v) = view.channels.get(index).and_then(|c| c.option_value()) {
+                out.set(
+                    OptionKey::Thermistors,
+                    v,
+                    format!("thermistors used on {device_node}, which has an rtd"),
+                );
+            }
             continue;
         }
         if rp {
@@ -853,6 +862,7 @@ impl crate::PrinterConfig {
                 .collect(),
             accelerometers: self.accelerometers.clone(),
             rtds: self.rtds.clone(),
+            channels: self.channels.clone(),
             spi_buses: self.spi_buses.clone(),
             i2c_buses: self.i2c_buses.clone(),
             socket_modules: {

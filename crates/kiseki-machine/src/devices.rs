@@ -69,13 +69,31 @@ pub fn board_mismatch_error(device: &str, why: &str) -> String {
 }
 
 /// The warning of a bring-up that went on with an image not built for the
-/// config (`--allow-firmware-mismatch`): the one line the CLI prints.
-pub fn firmware_mismatch_warning(device: &str, got: u64, expected: u64, why: &str) -> String {
+/// config (`--allow-firmware-mismatch`): the one line the CLI prints. `rtd`:
+/// the config or the image has an RTD converter on this device, so their
+/// sensor channels may differ (docs/thermal.md "RTD converters").
+pub fn firmware_mismatch_warning(
+    device: &str,
+    got: u64,
+    expected: u64,
+    why: &str,
+    rtd: bool,
+) -> String {
+    let channels = if rtd {
+        format!(
+            ". The config or the image has an RTD converter, so the sensor channels of device \
+             `{device}` may differ from the config's, and a heater may be regulated and limited \
+             by another sensor. Building and flashing the image for this config removes the risk \
+             (`cargo fw build --config <printer config> --device {device}`)"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "warning: device `{device}` runs firmware that was not built for this config (reports \
          build hash {got:#018x}, the config implies {expected:#018x}: {why}); continuing because \
          --allow-firmware-mismatch was given. The image may not have the options this config \
-         relies on; every other check stays in force",
+         relies on; every other check stays in force{channels}",
     )
 }
 

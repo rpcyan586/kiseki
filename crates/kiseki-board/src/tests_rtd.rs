@@ -18,7 +18,7 @@ fn board(name: &str) -> Board {
 
 fn go(b: &Board, bus: &str, rtds: &str, used: &[&str]) -> Result<RtdBus, String> {
     let used: Vec<(&str, String)> = used.iter().map(|m| (*m, "stepper `s`".into())).collect();
-    resolve(b, bus, &parse_rtds(rtds).unwrap(), &used, None)
+    resolve(b, bus, &parse_rtds(rtds).unwrap(), &[], &used, None)
 }
 
 #[test]
@@ -67,16 +67,79 @@ fn a_motor_in_use_on_the_wires_is_refused() {
     }
 }
 
-/// Five thermistor inputs leave no channel of the report.
+/// Without a converter the channels are the board's thermistors in board
+/// order, used or not, and there is no option.
 #[test]
-fn a_board_with_five_thermistors_has_no_channel_left() {
-    for (b, bus) in [
-        ("btt-octopus-v1.1-f446", "SPI1-BUS"),
-        ("btt-manta-m8p-v2.0", "SPI3-BUS"),
-    ] {
-        let e = go(&board(b), bus, "@PC7=2w50", &[]).unwrap_err();
-        assert!(e.contains("after the board's 5 thermistor inputs"), "{e}");
+fn without_a_converter_nothing_is_selected() {
+    let b = board("btt-octopus-v1.1-f446");
+    let c = Channels::new(&b, &["T2"], &[]).unwrap();
+    assert_eq!(c.thermistors(), ["TB", "T0", "T1", "T2", "T3"]);
+    assert_eq!(c.option_value(), None);
+    for t in c.thermistors() {
+        assert_eq!(c.index(t), b.thermal_index(t));
     }
+}
+
+/// With one, only the thermistors used have a channel, in board order
+/// whatever the order they are given in, then the converters.
+#[test]
+fn a_converter_follows_the_thermistors_used() {
+    let b = board("btt-octopus-v1.1-f446");
+    let c = Channels::new(&b, &["T3", "T1", "T3"], &["@PE8", "@PE9"]).unwrap();
+    let at = |n: &str| c.index(n);
+    assert_eq!(
+        (at("T1"), at("T3"), at("@PE8"), at("@PE9")),
+        (Some(0), Some(1), Some(2), Some(3))
+    );
+    assert_eq!((at("TB"), at("T0"), at("T2")), (None, None, None));
+    assert_eq!(c.option_value().as_deref(), Some("T1,T3"));
+    let none = Channels::new(&b, &[], &["@PE8"]).unwrap();
+    assert_eq!(
+        (none.index("@PE8"), none.option_value().as_deref()),
+        (Some(0), Some("none"))
+    );
+    let e = Channels::new(&b, &["TB", "T0", "T1", "T2"], &["@PE8"]).unwrap_err();
+    assert!(
+        e.contains("5 temperatures") && e.contains("TB, T0, T1, T2, @PE8"),
+        "{e}"
+    );
+    assert!(Channels::new(&b, &["NOPE"], &["@PE8"]).is_err());
+}
+
+/// The build's side: the same channels from the options, and every
+/// incomplete or reordered set refused.
+#[test]
+fn an_image_takes_its_channels_from_the_options() {
+    use crate::build_options::{BuildOptions, OptionKey};
+    let b = board("btt-octopus-v1.1-f446");
+    let go = |th: Option<&str>, rtd: Option<&str>| {
+        let mut o = BuildOptions::empty();
+        o.set(OptionKey::RtdBus, "@PB3,@PB4,@PB5");
+        if let Some(t) = th {
+            o.set(OptionKey::Thermistors, t);
+        }
+        if let Some(r) = rtd {
+            o.set(OptionKey::Rtd, r);
+        }
+        from_options(&b, &o)
+    };
+    let r = go(Some("T1,T3"), Some("@PE8=3w50")).unwrap().unwrap();
+    assert_eq!(
+        r.channels,
+        Channels::new(&b, &["T3", "T1"], &["@PE8"]).unwrap()
+    );
+    let none = go(Some("none"), Some("@PE8=3w50")).unwrap().unwrap();
+    assert!(none.channels.thermistors().is_empty());
+    for bad in ["T3,T1", "T1,T1", "T1,NOPE"] {
+        assert!(go(Some(bad), Some("@PE8=3w50")).is_err(), "{bad}");
+    }
+    assert!(
+        go(None, Some("@PE8=3w50"))
+            .unwrap_err()
+            .contains("go together")
+    );
+    assert!(go(Some("T1"), None).unwrap_err().contains("go together"));
+    assert_eq!(from_options(&b, &BuildOptions::empty()), Ok(None));
 }
 
 #[test]
@@ -97,12 +160,13 @@ fn refusals() {
         })
         .unwrap();
     assert!(e("SPI1-BUS", &format!("@{heater}=2w50")).contains("is the board's"));
-    let many = "PT100=2w50,@PB3=2w50,@PB4=2w50,@PB5=2w50";
-    assert!(e("SPI1-BUS", many).contains("a device reports 4 temperatures"));
+    let many = "PT100=2w50,@PB3=2w50,@PB4=2w50,@PB5=2w50,@PB6=2w50";
+    assert!(e("SPI1-BUS", many).contains("5 temperatures"));
     let shared = resolve(
         &ebb,
         "SPI1-BUS",
         &parse_rtds("PT100=2w50").unwrap(),
+        &[],
         &[],
         Some("SPI1-BUS"),
     );

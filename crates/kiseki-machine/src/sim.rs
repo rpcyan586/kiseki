@@ -1966,8 +1966,8 @@ pub const ELECTRONICS_PLANT: kiseki_thermal::plant::PlantParams =
         loss_rise: 0.0,
     };
 
-/// The simulated thermal hardware of device `dev`: every board
-/// `thermistor` an ADC channel (the divider of the heater using it, else a
+/// The simulated thermal hardware of device `dev`: a channel for each
+/// sensor its image reads (`PrinterConfig::channels`; the divider of the heater using it, else a
 /// 100k NTC on its pull-up at ambient), every board `heater` an output
 /// heating the plant of the config heater on it, every board `fan` an
 /// output; a fan cools the plants of the heaters whose model names it, and
@@ -2023,28 +2023,6 @@ pub fn thermal_spec(
     let mut fans = Vec::new();
     for r in &board.resources {
         match &r.kind {
-            ResourceKind::Thermistor(t) => {
-                let index = board.thermal_index(&r.name);
-                let user = heaters.iter().position(|h| Some(h.sensor.index) == index);
-                let sens = sensors.iter().position(|t| Some(t.sensor.index) == index);
-                let divider = match (user, sens) {
-                    (Some(p), _) => heaters[p].model(12, 1),
-                    (None, Some(p)) => sensors[p].model(12, 1),
-                    (None, None) => Divider {
-                        curve: Curve::builtin("ntc-100k-3950")
-                            .unwrap_or(Curve::Platinum { r0: 1000.0 }),
-                        pullup: f64::from(t.pullup_ohm),
-                        series: 0.0,
-                        bits: 12,
-                        oversample: 1,
-                    }
-                    .into(),
-                };
-                channels.push(kiseki_sim::SimChannelSpec {
-                    divider,
-                    plant: user.or(sens.map(|p| heaters.len() + p)),
-                });
-            }
             ResourceKind::Heater(_) => {
                 outs.push(heaters.iter().position(|h| h.output.name == r.name));
             }
@@ -2085,23 +2063,43 @@ pub fn thermal_spec(
             _ => {}
         }
     }
-    // The converters follow the thermistors, in channel order.
-    for r in cfg.rtds.iter().filter(|r| r.device == dev) {
-        let user = heaters.iter().position(|h| h.sensor.index == r.index);
-        let sens = sensors.iter().position(|t| t.sensor.index == r.index);
-        let model = match (user, sens) {
-            (Some(p), _) => heaters[p].model(12, 1),
-            (None, Some(p)) => sensors[p].model(12, 1),
-            (None, None) => kiseki_thermal::sensor::RtdConverter {
+    // The channels the image has, by the mapping it is built with.
+    let map = &cfg.channels[dev];
+    for (index, name) in map.thermistors().iter().chain(map.rtds()).enumerate() {
+        let user = heaters
+            .iter()
+            .position(|h| usize::from(h.sensor.index) == index);
+        let sens = sensors
+            .iter()
+            .position(|t| usize::from(t.sensor.index) == index);
+        let rtd = cfg
+            .rtds
+            .iter()
+            .find(|r| r.device == dev && r.spec.chip == *name);
+        let divider = match (user, sens, rtd) {
+            (Some(p), _, _) => heaters[p].model(12, 1),
+            (None, Some(p), _) => sensors[p].model(12, 1),
+            (None, None, Some(r)) => kiseki_thermal::sensor::RtdConverter {
                 curve: Curve::Platinum {
                     r0: r.reference / 4.3,
                 },
                 reference: r.reference,
             }
             .into(),
+            (None, None, None) => Divider {
+                curve: Curve::builtin("ntc-100k-3950").unwrap_or(Curve::Platinum { r0: 1000.0 }),
+                pullup: match board.resource(name).map(|r| &r.kind) {
+                    Some(ResourceKind::Thermistor(t)) => f64::from(t.pullup_ohm),
+                    _ => 4700.0,
+                },
+                series: 0.0,
+                bits: 12,
+                oversample: 1,
+            }
+            .into(),
         };
         channels.push(kiseki_sim::SimChannelSpec {
-            divider: model,
+            divider,
             plant: user.or(sens.map(|p| heaters.len() + p)),
         });
     }
