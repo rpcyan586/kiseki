@@ -6,6 +6,7 @@
 // printer has, and what runs now and in which tool. All read from the
 // daemon's objects and logs, so a reload or another browser agrees.
 import type { Objects, Want } from '../api/objects';
+import { isLevelOp, LEVEL_LINE } from '../control/capabilities';
 import type { DaemonObj, EddyCalibrationObj, Event, HeaterObj, ProbeObj } from '../api/types';
 
 export type ToolId = 'heaters' | 'eddy-probe' | 'load-cell' | 'bed-mesh' | 'input-shaper';
@@ -25,7 +26,9 @@ export const CALIBRATION_WANT: Want = {
   machine: ['state', 'mesh_correction'],
   toolhead: ['homed'],
   mesh: null,
-  capabilities: ['bed_mesh', 'z_tilt'],
+  // Whole: a daemon refuses a field it does not have, and an older one has
+  // no `quad_gantry_level`.
+  capabilities: null,
   'heaters.*': ['control'],
   'probes.*': ['kind', 'z_endstop'],
   'calibration.eddy': ['session', 'probe'],
@@ -82,7 +85,7 @@ export const HALTING = { stop: 'machine.abort', halts: true } as const;
 /** The tool a console line belongs to, or null. */
 export function lineTool(line: string): 'load-cell' | 'bed-mesh' | null {
   if (/^\s*LOAD_CELL_(READ|CALIBRATE_DELAY)\b/i.test(line)) return 'load-cell';
-  if (/^\s*(BED_MESH_CALIBRATE|Z_TILT_ADJUST)\b/i.test(line)) return 'bed-mesh';
+  if (/^\s*BED_MESH_CALIBRATE\b/i.test(line) || LEVEL_LINE.test(line)) return 'bed-mesh';
   return null;
 }
 
@@ -135,8 +138,8 @@ export function runningTool(o: Objects, logs: Logs): Running | null {
     }
     const e = logs.events.filter((x) => x.progress !== null).at(-1);
     const since = logs.console.at(-1)?.t_s ?? -Infinity;
-    if (e && e.t_s > since && (e.progress === 'bed-mesh' || e.progress === 'z-tilt')) {
-      return { tool: 'bed-mesh', text: e.progress === 'z-tilt' ? 'levelling Z' : 'measuring the bed mesh', ...HALTING };
+    if (e && e.t_s > since && (e.progress === 'bed-mesh' || isLevelOp(e.progress))) {
+      return { tool: 'bed-mesh', text: isLevelOp(e.progress) ? 'levelling Z' : 'measuring the bed mesh', ...HALTING };
     }
     return { tool: null, text: 'A G-code command', stop: 'machine.abort', halts: 'maybe' };
   }

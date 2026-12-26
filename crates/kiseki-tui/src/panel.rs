@@ -17,7 +17,8 @@ use crate::history::History;
 use crate::shell::Tab;
 use crate::theme::{self, Theme};
 use kiseki_api::objects::{
-    DeviceObj, FanObj, HeaterObj, JobObj, Model, Object, SensorObj, TOOLHEAD_VIEW, ToolheadObj,
+    DeviceObj, FanObj, HeaterObj, JobObj, LevelBy, Model, Object, SensorObj, TOOLHEAD_VIEW,
+    ToolheadObj,
 };
 use kiseki_api::{Call, Summary};
 use kiseki_cli::editor::Key;
@@ -498,7 +499,6 @@ impl Cx<'_> {
         let c = match name {
             "probe" => &c.probe,
             "bed_mesh" => &c.bed_mesh,
-            "z_tilt" => &c.z_tilt,
             "eddy_calibration" => &c.eddy_calibration,
             "resonance_x" => &c.resonance_x,
             "resonance_y" => &c.resonance_y,
@@ -510,6 +510,18 @@ impl Cx<'_> {
                 .as_deref()
                 .map_or_else(|| "The printer config does not allow it.".into(), clean),
         )
+    }
+
+    /// What "Level Z" runs, and why the daemon's config cannot (`None` as
+    /// for [`Cx::cap_why`]).
+    pub fn level_z(&self) -> (LevelBy, Option<String>) {
+        match self.m.and_then(|m| m.get("capabilities")) {
+            Some(Object::Capabilities(c)) => {
+                let (by, why) = c.level_z();
+                (by, why.as_deref().map(clean))
+            }
+            _ => (LevelBy::ZTilt, None),
+        }
     }
 
     /// The shapers in force.

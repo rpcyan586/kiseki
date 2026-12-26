@@ -3414,7 +3414,7 @@ pub struct Event {
     pub level: Level,
     /// The text.
     pub message: String,
-    /// A progress line of a long operation: its name (`z-tilt`,
+    /// A progress line of a long operation: its name (`z-tilt`, `quad-gantry-level`,
     /// `bed-mesh`, `heater-calibrate`); `null` for any other event.
     #[serde(default)]
     pub progress: Option<String>,

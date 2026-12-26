@@ -201,6 +201,10 @@
         "available": false,
         "reason": "the Z axis has no homing"
       },
+      "quad_gantry_level": {
+        "available": false,
+        "reason": "no `quad-gantry-level` in the printer config (docs/config.md \"Quad gantry level\")"
+      },
       "resonance_x": {
         "available": false,
         "reason": "no accelerometer measures X: name one in resonance-test (`accel \"NAME\" axes=\"x\"`)"
@@ -2192,6 +2196,10 @@
             "available": false,
             "reason": "the Z axis has no homing"
           },
+          "quad_gantry_level": {
+            "available": false,
+            "reason": "no `quad-gantry-level` in the printer config (docs/config.md \"Quad gantry level\")"
+          },
           "resonance_x": {
             "available": false,
             "reason": "no accelerometer measures X: name one in resonance-test (`accel \"NAME\" axes=\"x\"`)"
@@ -2865,6 +2873,36 @@
               "items": null,
               "nullable": true,
               "path": "probe.reason",
+              "type": "string",
+              "unit": "none"
+            },
+            {
+              "class": "static",
+              "doc": "Quad gantry levelling (`QUAD_GANTRY_LEVEL`): `quad-gantry-level` in the config, and `probe`. A config has this or `z-tilt`, never both.",
+              "enum": null,
+              "items": null,
+              "nullable": true,
+              "path": "quad_gantry_level",
+              "type": "object",
+              "unit": "none"
+            },
+            {
+              "class": "static",
+              "doc": "The config allows the procedure.",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "quad_gantry_level.available",
+              "type": "boolean",
+              "unit": "none"
+            },
+            {
+              "class": "static",
+              "doc": "Why not (`null` when available): the text the daemon refuses the procedure with.",
+              "enum": null,
+              "items": null,
+              "nullable": true,
+              "path": "quad_gantry_level.reason",
               "type": "string",
               "unit": "none"
             },
@@ -5941,6 +5979,10 @@
           "probe": {
             "available": false,
             "reason": "the Z axis has no homing"
+          },
+          "quad_gantry_level": {
+            "available": false,
+            "reason": "no `quad-gantry-level` in the printer config (docs/config.md \"Quad gantry level\")"
           },
           "resonance_x": {
             "available": false,

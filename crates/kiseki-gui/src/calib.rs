@@ -48,7 +48,7 @@ pub const CELL_DELAY: &str = "load-cell-delay";
 /// What the daemon runs now, from its state and the operation name of
 /// the progress events seen while it runs (`op`, kept by the view only
 /// while the daemon's running method stays the same). An operation name
-/// counts only with its own method (`bed-mesh` and `z-tilt` with
+/// counts only with its own method (`bed-mesh`, `z-tilt` and `quad-gantry-level` with
 /// `gcode.run`): it never names another command.
 pub fn running(doc: &StateDoc, op: Option<&str>) -> Option<Running> {
     let method = doc.queue.running.as_deref();
@@ -77,7 +77,7 @@ pub fn running(doc: &StateDoc, op: Option<&str>) -> Option<Running> {
         ("heater.calibrate", _) => run("Calibrating a heater", false, m, true),
         ("resonance.measure", _) => run("Measuring resonances", false, m, true),
         ("gcode.run", Some("bed-mesh")) => run("Measuring the bed mesh", true, m, true),
-        ("gcode.run", Some("z-tilt")) => run("Levelling Z", true, m, true),
+        ("gcode.run", Some("z-tilt" | "quad-gantry-level")) => run("Levelling Z", true, m, true),
         // Named by this display's own request: the daemon sends no
         // progress for these.
         ("gcode.run", Some(CELL_READ)) => run("Reading the load cell", false, m, true),
@@ -524,11 +524,13 @@ mod tests {
             assert!(!r.abortable, "{m}");
         }
         d.queue.running = Some("gcode.run".into());
-        let r = running(&d, Some("z-tilt")).unwrap();
-        assert_eq!(
-            (r.label.as_str(), r.halts, r.abortable),
-            ("Levelling Z", true, true)
-        );
+        for op in ["z-tilt", "quad-gantry-level"] {
+            let r = running(&d, Some(op)).unwrap();
+            assert_eq!(
+                (r.label.as_str(), r.halts, r.abortable),
+                ("Levelling Z", true, true)
+            );
+        }
         d.queue.running = None;
         d.eddy = Some(eddy());
         d.eddy.as_mut().unwrap().session = Some(EddySessionState {

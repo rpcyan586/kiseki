@@ -235,6 +235,7 @@ fn capabilities(c: &PrinterConfig) -> CapabilitiesObj {
         probe: Some(Capability::of(&k.probe)),
         bed_mesh: Some(Capability::of(&k.bed_mesh)),
         z_tilt: Some(Capability::of(&k.z_tilt)),
+        quad_gantry_level: Some(Capability::of(&k.quad_gantry_level)),
         eddy_calibration: Some(Capability::of(&k.eddy_calibration)),
         resonance_x: Some(Capability::of(&k.resonance_x)),
         resonance_y: Some(Capability::of(&k.resonance_y)),
@@ -1155,6 +1156,14 @@ mod tests {
             v["capabilities"]["z_tilt"],
             json!({"available": true, "reason": null})
         );
+        let gantry = &v["capabilities"]["quad_gantry_level"];
+        assert_eq!(gantry["available"], json!(false));
+        assert!(
+            gantry["reason"]
+                .as_str()
+                .unwrap()
+                .contains("no `quad-gantry-level`")
+        );
         assert_eq!(
             v["capabilities"]["eddy_calibration"]["available"],
             json!(false)
@@ -1181,6 +1190,20 @@ mod tests {
         let cell: Vec<&String> = v.keys().filter(|k| k.starts_with("probes.")).collect();
         assert_eq!(cell.len(), 1, "{cell:?}");
         assert_eq!(v[cell[0]]["kind"], json!("load_cell"));
+        // A gantry on four Z motors levels with its own procedure.
+        let v = model_of("../../configs/sim/sovol-sv08-eddy.kdl").values();
+        assert_eq!(
+            v["capabilities"]["quad_gantry_level"],
+            json!({"available": true, "reason": null})
+        );
+        assert_eq!(v["capabilities"]["z_tilt"]["available"], json!(false));
+        // One with neither: `level_z` tells them apart by the config's reasons.
+        let v = model_of("../../configs/printers/ender3-skr-mini-eddy.kdl").values();
+        let caps: CapabilitiesObj = serde_json::from_value(v["capabilities"].clone()).unwrap();
+        assert_eq!(
+            caps.level_z().1.as_deref(),
+            Some("no `z-tilt` or `quad-gantry-level` in the printer config")
+        );
         // Without a config every capability is null.
         let m = Model {
             seq: 1,
@@ -1192,6 +1215,7 @@ mod tests {
             "probe",
             "bed_mesh",
             "z_tilt",
+            "quad_gantry_level",
             "eddy_calibration",
             "resonance_x",
             "resonance_y",

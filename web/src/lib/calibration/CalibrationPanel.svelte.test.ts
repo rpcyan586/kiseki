@@ -19,7 +19,7 @@ import { ALL, delta, serve, tick } from '../api/objects-testkit';
 import type { ConsoleEntry, HeaterCalibrateResult, HeaterLast, ObjectValue } from '../api/types';
 import { panelDef } from '../panels/registry';
 import { cleanup, panel, type Rig } from '../panels/printing/testkit.svelte';
-import { CAPS_ALL, fixture, session } from './testkit';
+import { CAPS_ALL, CAPS_GANTRY, fixture, session } from './testkit';
 import { askGuard } from '../control/ask.svelte';
 import { calibrationBusy, runningTool, sectionOf, stopText } from './tools';
 
@@ -498,6 +498,28 @@ describe('bed mesh', () => {
     expect(p.step()).toBe('Step 3 of 4: Measure');
   });
 
+  it('a quad gantry: the same step levels with its own command', async () => {
+    const p = await mesh({ capabilities: v(CAPS_GANTRY) });
+    expect(p.step()).toBe('Step 2 of 4: Level Z');
+    expect(document.body.textContent).toContain('level the gantry');
+    p.click(p.q('mesh-tilt'));
+    p.click(p.q('mesh-ask-tilt-yes'));
+    expect(p.sent('gcode.run').map((r) => r.params)).toEqual([{ line: 'QUAD_GANTRY_LEVEL' }]);
+    row(p, 'QUAD_GANTRY_LEVEL', ['done']);
+    p.s.answer('gcode.run', { output: ['done'] });
+    await p.flush();
+    expect(p.step()).toBe('Step 3 of 4: Measure');
+  });
+
+  it('a quad gantry another client levels: the step, its progress and a stop', async () => {
+    const p = await mesh({ capabilities: v(CAPS_GANTRY), daemon: daemon({ queue_running: 'gcode.run' }) });
+    event(p, 'quad-gantry-level: quad-gantry-level: correction 1: z +0.1 mm', 'quad-gantry-level', 70);
+    await p.flush();
+    expect(p.step()).toContain('Level Z');
+    expect(p.text('mesh-progress')).toBe('correction 1: z +0.1 mm');
+    expect(p.text('mesh-stop')).toBe('Stop (halts the printer)');
+  });
+
   it('without z-tilt there is no levelling step', async () => {
     const p = await mesh({ capabilities: v({ ...CAPS_ALL, z_tilt: { available: false, reason: 'the config has no `z-tilt`' } }) });
     expect(p.step()).toBe('Step 2 of 3: Measure');
@@ -710,6 +732,7 @@ describe('what a press can start', () => {
     expect(await at(run('gcode.run'), 'LOAD_CELL_CALIBRATE_DELAY')).toEqual(['load-cell', HALTS]);
     expect(await at(run('gcode.run'), 'BED_MESH_CALIBRATE')).toEqual(['bed-mesh', HALTS]);
     expect(await at(run('gcode.run'), 'Z_TILT_ADJUST')).toEqual(['bed-mesh', HALTS]);
+    expect(await at(run('gcode.run'), 'QUAD_GANTRY_LEVEL TOLERANCE=0.05')).toEqual(['bed-mesh', HALTS]);
     expect(await at(run('gcode.run'))).toEqual([null, 'Stop (may halt the printer)']);
     expect(await at({ 'calibration.eddy': eddy({ session: session('sweeping') }) })).toEqual(['eddy-probe', HALTS]);
     expect(await at({ 'calibration.eddy': eddy({ session: session() }) })).toEqual(['eddy-probe', 'Abort']);

@@ -11,12 +11,13 @@
   // each point's height on hover and keyboard focus (one tab stop, arrows
   // move) and in the cell when it is large enough; the range, highest,
   // lowest, points, fade, whether it is in force; Measure
-  // (`BED_MESH_CALIBRATE`) and Level Z (`Z_TILT_ADJUST`), both asking
+  // (`BED_MESH_CALIBRATE`) and Level Z (`Z_TILT_ADJUST`, or
+  // `QUAD_GANTRY_LEVEL` where the config has that instead), both asking
   // first, both needing X, Y and Z homed (the daemon refuses otherwise:
   // Home all is offered). Advanced: mean and RMS from plane, where the
   // mesh is zero, Clear (`BED_MESH_CLEAR`), the points as a table, the
   // mesh correction applied at the toolhead now. Measure and Level Z
-  // follow `capabilities.bed_mesh` and `.z_tilt`: when the config rules one
+  // follow `capabilities.bed_mesh` and `levelZ`: when the config rules one
   // out it is disabled with the daemon's reason shown. The console lines are
   // idle only (the job's allow-list), disabled with the reason. Nothing
   // is polled: the `mesh` object follows the daemon.
@@ -24,7 +25,7 @@
   import { Ask } from '../../control/ask.svelte';
   import BedRest from '../../control/BedRest.svelte';
   import { bedText, homeAsk } from '../../control/homing';
-  import { capabilityWhy } from '../../control/capabilities';
+  import { capabilityWhy, isLevelOp, LEVEL_LINE, levelZ } from '../../control/capabilities';
   import { reasons, stateWhy } from '../../control/controls';
   import { dash, fmt } from '../../monitor/format';
   import { cssVar, theme } from '../../theme.svelte';
@@ -51,8 +52,9 @@
   const mesh = $derived(meshObj?.mesh ?? null);
   const homed = $derived(objs.get<ToolheadObj>('toolhead')?.homed ?? null);
   const caps = $derived(objs.get<CapabilitiesObj>('capabilities'));
+  const level = $derived(levelZ(caps));
   /** Why the config rules the action out (`capabilities`), or null. */
-  const capWhy = $derived<Record<Key, string | null>>({ measure: capabilityWhy(caps, 'bed_mesh'), tilt: capabilityWhy(caps, 'z_tilt') });
+  const capWhy = $derived<Record<Key, string | null>>({ measure: capabilityWhy(caps, 'bed_mesh'), tilt: level.why });
   const correction = $derived(objs.get<MachineObj>('machine')?.mesh_correction ?? null);
   const fig = $derived(mesh ? meshFigures(mesh) : null);
 
@@ -138,7 +140,7 @@
         : null,
   );
   const ids = $derived({ lock: `${uid}-lock`, homed: `${uid}-homed`, measure: `${uid}-cap-measure`, tilt: `${uid}-cap-tilt` });
-  const LINES: Record<Key, string> = { measure: 'BED_MESH_CALIBRATE', tilt: 'Z_TILT_ADJUST' };
+  const LINES = $derived<Record<Key, string>>({ measure: 'BED_MESH_CALIBRATE', tilt: level.line });
   // Another client's (or this page's earlier) mesh, tilt or homing runs:
   // a second one would only queue behind it.
   const running = $derived(daemon?.queue_running ? `${daemon.queue_running} is running` : app.isBusy('machine.force_move') ? 'Z is being lifted' : null);
@@ -149,12 +151,13 @@
   const pointsText = $derived(fig ? `${fig.nx} × ${fig.ny}` : null);
   const ASKS = $derived<Record<Key, string>>({
     measure: `Measure the bed mesh? The toolhead moves over the whole bed and probes every point of the config's mesh${pointsText ? ` (the mesh held has ${pointsText})` : ''}; the new mesh replaces the one held.`,
-    tilt: 'Level Z? The Z motors move to level the bed, each by its own correction, then Z is homed again.',
+    tilt: `Level Z? The Z motors move to level the ${level.levels}, each by its own correction, then Z is homed again.`,
   });
   // This copy's own question; withdrawn when its action stops being possible.
   // `home`: homing after the nozzle was said to rest on the bed.
   const pressed = $derived(app.onBed.text !== null);
-  const ask = new Ask<null>((k) => (k === 'home' ? homeAllWhy === null && pressed : actWhy(k as Key) === null));
+  // The target is the line asked about: a reload can change what levels Z.
+  const ask = new Ask<string | null>((k, line) => (k === 'home' ? homeAllWhy === null && pressed : actWhy(k as Key) === null && line === LINES[k as Key]));
   function homeAll() {
     if (homeAllWhy !== null) return;
     if (pressed) ask.arm('home', null);
@@ -165,11 +168,12 @@
   }
   function arm(k: Key) {
     if (actWhy(k) !== null) return;
-    ask.arm(k, null);
+    ask.arm(k, LINES[k]);
   }
   function confirm(k: Key) {
-    if (actWhy(k) !== null || !ask.take(k)) return;
-    void app.run('gcode.run', { line: LINES[k] });
+    if (actWhy(k) !== null) return;
+    const line = ask.take(k)?.target;
+    if (line && line === LINES[k]) void app.run('gcode.run', { line });
   }
   function clear() {
     if (clearWhy !== null) return;
@@ -179,7 +183,7 @@
   // ---- The steps of the guided form. Whether Z was levelled is read from
   // the console and the motors' log: levelled since they last went off.
   const levelled = $derived.by(() => {
-    const at = app.console.filter((r) => !r.error && /^\s*Z_TILT_ADJUST\b/i.test(r.line)).at(-1)?.t_s ?? null;
+    const at = app.console.filter((r) => !r.error && LEVEL_LINE.test(r.line)).at(-1)?.t_s ?? null;
     const off = app.events.filter((e) => e.motors?.change === 'disabled' || e.motors?.change === 'faulted').at(-1)?.t_s ?? -Infinity;
     return at !== null && at > off;
   });
@@ -195,9 +199,9 @@
   /** The running operation's own lines: those after the last answered line. */
   const progress = $derived.by(() => {
     const since = app.console.at(-1)?.t_s ?? -Infinity;
-    return app.events.filter((e) => (e.progress === 'bed-mesh' || e.progress === 'z-tilt') && e.t_s > since).map((e) => e.message.replace(/^((bed-mesh|z-tilt): )+/, ''));
+    return app.events.filter((e) => (e.progress === 'bed-mesh' || isLevelOp(e.progress)) && e.t_s > since).map((e) => e.message.replace(/^((bed-mesh|z-tilt|quad-gantry-level): )+/, ''));
   });
-  const lastFailed = $derived(app.console.filter((r) => /^\s*(BED_MESH_CALIBRATE|Z_TILT_ADJUST)\b/i.test(r.line)).at(-1)?.error ?? null);
+  const lastFailed = $derived(app.console.filter((r) => /^\s*BED_MESH_CALIBRATE\b/i.test(r.line) || LEVEL_LINE.test(r.line)).at(-1)?.error ?? null);
   const homeAllWhy = $derived(why.move ?? running ?? (homing ? 'Homing is running' : null));
   const done = $derived(steps.map((k): Done => (k === 'home' ? (unhomed.length || !homed ? 'open' : null) : k === 'tilt' && !levelled ? false : null)));
   const HALT = stopText(HALTING);
@@ -331,7 +335,7 @@
     {#if !(capWhy.measure && capWhy.tilt)}<p class="hint" data-testid="mesh-what">{[capWhy.measure ? '' : 'Measuring moves the head over the whole bed.', capWhy.tilt ? '' : 'Level Z homes Z again.'].filter(Boolean).join(' ')}</p>{/if}
     <div class="row wrap btns">
       {@render act('measure', guided ? 'Measure again' : 'Measure mesh', true)}
-      {@render act('tilt', 'Level Z (tilt)', false)}
+      {@render act('tilt', 'Level Z', false)}
       {#if view === 'advanced' || guided}
         <button class="btn ghost" disabled={clearWhy !== null} aria-describedby={why.tuneLine ? ids.lock : undefined} title={clearWhy ?? 'BED_MESH_CLEAR: drop the mesh held'} onclick={clear} data-testid="mesh-clear">Clear mesh</button>
       {/if}
@@ -362,7 +366,7 @@
         <div class="row">{@render homeButton(pressed ? 'btn big' : 'btn big primary')}</div>
         {#if homeAllWhy && !why.tuneLine}<p class="muted">{homeAllWhy}</p>{/if}
       {:else}
-        <p>{stepNow === 'tilt' ? 'The Z motors move to level the bed, then Z is homed again. Do it first: the mesh then only has to correct the bed’s shape.' : 'The toolhead probes the bed at every point of the config’s mesh. The mesh is in force at once, until the printer restarts.'}</p>
+        <p>{stepNow === 'tilt' ? `The Z motors move to level the ${level.levels}, then Z is homed again. Do it first: the mesh then only has to correct the bed’s shape.` : 'The toolhead probes the bed at every point of the config’s mesh. The mesh is in force at once, until the printer restarts.'}</p>
         {@render locks()}
         {#if commonWhy && !why.tuneLine}<p class="muted" id={ids.homed}>{commonWhy}</p>{/if}
         <div class="row">

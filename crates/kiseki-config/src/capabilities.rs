@@ -292,6 +292,8 @@ pub struct Capabilities {
     pub bed_mesh: Result<(), String>,
     /// [`z_tilt`].
     pub z_tilt: Result<(), String>,
+    /// [`gantry_level`].
+    pub quad_gantry_level: Result<(), String>,
     /// [`eddy_calibration`].
     pub eddy_calibration: Result<(), String>,
     /// [`resonance`] on X.
@@ -307,6 +309,7 @@ impl PrinterConfig {
             probe: probe(self).map(|_| ()),
             bed_mesh: bed_mesh(self).map(|_| ()),
             z_tilt: z_tilt(self).map(|_| ()),
+            quad_gantry_level: gantry_level(self).map(|_| ()),
             eddy_calibration: eddy_calibration(self).map(|_| ()),
             resonance_x: resonance(self, Axis::X).map(|_| ()),
             resonance_y: resonance(self, Axis::Y).map(|_| ()),

@@ -440,6 +440,10 @@ pub struct CapabilitiesObj {
     /// Z tilt (`Z_TILT_ADJUST`): `z-tilt` in the config, and `probe`.
     #[schemars(extend("x-unit" = "none", "x-class" = "static"))]
     pub z_tilt: Option<Capability>,
+    /// Quad gantry levelling (`QUAD_GANTRY_LEVEL`): `quad-gantry-level` in
+    /// the config, and `probe`. A config has this or `z-tilt`, never both.
+    #[schemars(extend("x-unit" = "none", "x-class" = "static"))]
+    pub quad_gantry_level: Option<Capability>,
     /// The eddy probe's calibration (`eddy.start`, `eddy.accept`,
     /// `eddy.abort`): the config has an eddy probe.
     #[schemars(extend("x-unit" = "none", "x-class" = "static"))]
@@ -453,6 +457,86 @@ pub struct CapabilitiesObj {
     /// `resonance-test`.
     #[schemars(extend("x-unit" = "none", "x-class" = "static"))]
     pub resonance_y: Option<Capability>,
+}
+
+/// What a front end's one "Level Z" action runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LevelBy {
+    /// `z-tilt`: the bed, or a gantry on two Z motors.
+    ZTilt,
+    /// `quad-gantry-level`: a gantry on four Z motors.
+    QuadGantry,
+}
+
+impl LevelBy {
+    /// Every one.
+    pub const ALL: [LevelBy; 2] = [LevelBy::ZTilt, LevelBy::QuadGantry];
+
+    /// Its G-code line.
+    pub fn line(self) -> &'static str {
+        match self {
+            LevelBy::ZTilt => "Z_TILT_ADJUST",
+            LevelBy::QuadGantry => "QUAD_GANTRY_LEVEL",
+        }
+    }
+
+    /// Its config node, also the name of its progress events.
+    pub fn op(self) -> &'static str {
+        match self {
+            LevelBy::ZTilt => "z-tilt",
+            LevelBy::QuadGantry => "quad-gantry-level",
+        }
+    }
+
+    /// The one a G-code line runs, with or without parameters.
+    pub fn of_line(line: &str) -> Option<Self> {
+        let word = line.split_whitespace().next()?;
+        Self::ALL
+            .into_iter()
+            .find(|b| word.eq_ignore_ascii_case(b.line()))
+    }
+
+    /// The one progress events named `op` belong to.
+    pub fn of_op(op: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.op() == op)
+    }
+}
+
+impl CapabilitiesObj {
+    /// What "Level Z" runs on this printer, and why it cannot (`None`: it
+    /// can, or the daemon does not say, and then its own refusal stands).
+    /// A daemon without `quad_gantry_level` is judged by `z_tilt` alone.
+    pub fn level_z(&self) -> (LevelBy, Option<String>) {
+        let off = |c: &Option<Capability>| {
+            c.as_ref().filter(|c| !c.available).map(|c| {
+                c.reason
+                    .clone()
+                    .unwrap_or_else(|| "The printer config does not allow it.".into())
+            })
+        };
+        if self.quad_gantry_level.as_ref().is_some_and(|c| c.available) {
+            return (LevelBy::QuadGantry, None);
+        }
+        let Some(tilt) = off(&self.z_tilt) else {
+            return (LevelBy::ZTilt, None);
+        };
+        let Some(gantry) = off(&self.quad_gantry_level) else {
+            return (LevelBy::ZTilt, Some(tilt));
+        };
+        // The reason of the one the config has, when it has one.
+        let lacks = |b: LevelBy, why: &str| why.starts_with(&format!("no `{}`", b.op()));
+        match (
+            lacks(LevelBy::ZTilt, &tilt),
+            lacks(LevelBy::QuadGantry, &gantry),
+        ) {
+            (true, true) => (
+                LevelBy::ZTilt,
+                Some("no `z-tilt` or `quad-gantry-level` in the printer config".into()),
+            ),
+            (true, false) => (LevelBy::QuadGantry, Some(gantry)),
+            (false, _) => (LevelBy::ZTilt, Some(tilt)),
+        }
+    }
 }
 
 /// `machine`: the machine of the session, as last looked at.
@@ -2695,6 +2779,67 @@ mod tests {
         );
     }
 
+    /// "Level Z" runs what the config has; with neither its reason names
+    /// both; a daemon without the newer field is judged by `z_tilt`.
+    #[test]
+    fn level_z_follows_the_capabilities() {
+        let level = |v: serde_json::Value| {
+            let c: CapabilitiesObj = serde_json::from_value(v).unwrap();
+            let (by, why) = c.level_z();
+            (by.line(), why)
+        };
+        let yes = || serde_json::json!({"available": true, "reason": null});
+        let no = |why: &str| serde_json::json!({"available": false, "reason": why});
+        let no_tilt = || no("no `z-tilt` in the printer config (more)");
+        let no_quad = || no("no `quad-gantry-level` in the printer config (more)");
+        let both = |t, q| level(serde_json::json!({"z_tilt": t, "quad_gantry_level": q}));
+        assert_eq!(both(no_tilt(), yes()), ("QUAD_GANTRY_LEVEL", None));
+        assert_eq!(both(yes(), no_quad()), ("Z_TILT_ADJUST", None));
+        assert_eq!(
+            both(no_tilt(), no_quad()),
+            (
+                "Z_TILT_ADJUST",
+                Some("no `z-tilt` or `quad-gantry-level` in the printer config".into())
+            )
+        );
+        // Configured, without a probe: that one's own reason.
+        assert_eq!(
+            both(no_tilt(), no("no probe")),
+            ("QUAD_GANTRY_LEVEL", Some("no probe".into()))
+        );
+        assert_eq!(
+            both(no("no probe"), no_quad()),
+            ("Z_TILT_ADJUST", Some("no probe".into()))
+        );
+        // An older daemon.
+        let old = |t| level(serde_json::json!({"z_tilt": t}));
+        assert_eq!(old(yes()), ("Z_TILT_ADJUST", None));
+        assert_eq!(
+            old(no_tilt()),
+            (
+                "Z_TILT_ADJUST",
+                Some("no `z-tilt` in the printer config (more)".into())
+            )
+        );
+        // The config does not load.
+        assert_eq!(level(serde_json::json!({})), ("Z_TILT_ADJUST", None));
+    }
+
+    #[test]
+    fn a_levelling_is_known_by_its_line_and_its_progress() {
+        for b in LevelBy::ALL {
+            assert_eq!(LevelBy::of_line(b.line()), Some(b));
+            assert_eq!(LevelBy::of_op(b.op()), Some(b));
+        }
+        assert_eq!(
+            LevelBy::of_line(" quad_gantry_level TOLERANCE=0.05"),
+            Some(LevelBy::QuadGantry)
+        );
+        assert_eq!(LevelBy::of_line("BED_MESH_CALIBRATE"), None);
+        assert_eq!(LevelBy::of_line(""), None);
+        assert_eq!(LevelBy::of_op("bed-mesh"), None);
+    }
+
     /// The capabilities and the static facts of
     /// `docs/dev/09-host.md`, "The object model": every capability is a
     /// nullable `{available, reason}`, static, unit none; the new enums
@@ -2706,6 +2851,7 @@ mod tests {
             "probe",
             "bed_mesh",
             "z_tilt",
+            "quad_gantry_level",
             "eddy_calibration",
             "resonance_x",
             "resonance_y",
@@ -2723,7 +2869,7 @@ mod tests {
             let r = f(&format!("{name}.reason"));
             assert_eq!((r.ty.as_str(), r.nullable), ("string", true), "{name}");
         }
-        assert_eq!(c.fields.len(), 18);
+        assert_eq!(c.fields.len(), 21);
         let values = |k: Kind, p: &str| {
             kind_schema(k)
                 .fields

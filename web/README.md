@@ -438,12 +438,13 @@ above, front (min Y) at the bottom, on a diverging OKLab scale symmetric
 about 0 (`mesh-scale.ts`: `--cool` below, `--surface-2` at 0, `--hot`
 above; the ink of each cell's number chosen for contrast, with a halo of
 the other ink), with a hover and keyboard readout; Measure
-(`BED_MESH_CALIBRATE`) and Level Z (`Z_TILT_ADJUST`) ask first (`Ask`)
+(`BED_MESH_CALIBRATE`) and Level Z (`Z_TILT_ADJUST`, or `QUAD_GANTRY_LEVEL`
+where the config has that: `levelZ`) ask first (`Ask`)
 and need X, Y and Z homed (Home all offered; the daemon turns
 released motors on when it homes); they and Clear wait while the daemon runs a long
 command (`queue_running`: another client's mesh, tilt or homing);
 each is disabled, with the daemon's reason shown, when the config rules
-it out (`capabilities.bed_mesh`, `capabilities.z_tilt`: `control/capabilities.ts`);
+it out (`capabilities.bed_mesh`, `z_tilt`, `quad_gantry_level`: `control/capabilities.ts`);
 advanced: the points table, Clear mesh (`BED_MESH_CLEAR`,
 does not ask; refused during a job like the daemon), the correction now.
 Figures wrap rather than end in "…".
@@ -464,11 +465,11 @@ is it alone with fit rows, 8). It shows one tool at a time:
   (`toolsOf`), what runs and in which tool (`runningTool`), and the
   panel's `want` and `busy`. The daemon names a running console line only
   as `gcode.run`. Which line it is comes from `App.lines` (sent by this
-  page, not answered yet), else from the `bed-mesh` and `z-tilt` progress
-  events. Another client's load cell command, or a mesh before its first
-  progress, has no tool: it shows as "A G-code command" after a second.
-  `Running.halts` says whether its stop halts the machine; `stopText` is
-  the one text of every such stop button.
+  page, not answered yet), else from the `bed-mesh`, `z-tilt` and
+  `quad-gantry-level` progress events. Another client's load cell command,
+  or a mesh before its first progress, has no tool: it shows as "A G-code
+  command" after a second. `Running.halts` says whether its stop halts the
+  machine; `stopText` is the one text of every such stop button.
 - The tool that opens: the address's (`?section=heaters`, `eddy-probe`,
   `load-cell`, `bed-mesh`, `input-shaper`; `resonance` is the input
   shaper), else the running one, else the last one used in this browser
@@ -716,7 +717,8 @@ removed and Bed mesh added from the library, Save, reload; the
 Dashboard changed, then Reset on the Monitor tab restores that tab only;
 a version 2 document migrated (its Dashboard as stored, the Monitor and
 Calibrate tabs added). `confirm-check.mjs` asks Bed mesh's Measure (homed, idle) and Level Z
-(where the config has z-tilt; on the test fixture, which has none, it
+(where the config has z-tilt or quad-gantry-level; on the test fixture,
+which has neither, it
 checks that the button is disabled with its reason shown), and its minimum-size title pass reads every type
 from the registry, the monitor types, Bed mesh, Input shaper and
 Calibration included.

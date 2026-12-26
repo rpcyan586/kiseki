@@ -20,6 +20,7 @@ use crate::ask::{IGNORE, Topic};
 use crate::calib::{self, AbortBy, EddyStep, Running};
 use crate::msg::{Homing, Request};
 use crate::ui;
+use kiseki_api::objects::LevelBy;
 use kiseki_api::{HeaterCalibrateMethod, HeaterGains};
 
 /// The eddy session's Z keys, mm.
@@ -63,7 +64,7 @@ pub(super) fn pages(extra: &crate::msg::Extra, eddy: bool) -> Vec<i32> {
         .into_iter()
         .filter(|p| match *p {
             MESH => !off(|c| &c.bed_mesh),
-            LEVEL => !off(|c| &c.z_tilt),
+            LEVEL => extra.level_z().1.is_none(),
             PROBE => eddy && !off(|c| &c.eddy_calibration),
             LOAD_CELL => extra.load_cell,
             SHAPER => !shaper,
@@ -221,7 +222,11 @@ impl St {
             }
             // The capability first, as the daemon refuses in that order.
             Topic::Mesh => ok(&self.extra.unavailable(|c| &c.bed_mesh).or(w.probe)),
-            Topic::Level => ok(&self.extra.unavailable(|c| &c.z_tilt).or(w.probe)),
+            // The line: a reload that changes it withdraws the question.
+            Topic::Level => {
+                let (by, why) = self.extra.level_z();
+                why.or(w.probe).is_none().then(|| by.line().to_string())
+            }
             Topic::ClearMesh => ok(&w.clear),
             Topic::ShaperX | Topic::ShaperY => ok(&w.resonance[axis_of(t)]),
             // The result's identity: its axis, kind and frequency (the
@@ -284,7 +289,10 @@ impl St {
                 Some("bed-mesh"),
             ),
             Topic::ClearMesh => (gcode("BED_MESH_CLEAR", "Clear the mesh"), None),
-            Topic::Level => (gcode("Z_TILT_ADJUST", "Level Z"), Some("z-tilt")),
+            Topic::Level => {
+                let by = LevelBy::of_line(subject)?;
+                (gcode(by.line(), "Level Z"), Some(by.op()))
+            }
             Topic::ShaperX | Topic::ShaperY => (Request::Resonance(steps::axis(axis_of(t))), None),
             Topic::ApplyX | Topic::ApplyY => {
                 let mut p = subject.split(':');
@@ -574,7 +582,7 @@ impl St {
         self.flow_progress(&op, l);
         match op.as_str() {
             "bed-mesh" => self.cal_outcome[0].clear(),
-            "z-tilt" => self.cal_outcome[1].clear(),
+            "z-tilt" | "quad-gantry-level" => self.cal_outcome[1].clear(),
             _ => {}
         }
         self.cal_op = Some(op);
@@ -716,9 +724,17 @@ impl St {
             .into(),
         );
         c.set_level_text(
-            "Levels the bed or gantry with its Z motors, from the printer config's z-tilt \
-             (ks-printer refuses it without one), then homes Z."
-                .into(),
+            match self.extra.level_z().0 {
+                LevelBy::ZTilt => {
+                    "Levels the bed or gantry with its Z motors, from the printer config's \
+                     z-tilt (ks-printer refuses it without one), then homes Z."
+                }
+                LevelBy::QuadGantry => {
+                    "Levels the gantry with its four Z motors, from the printer config's \
+                     quad-gantry-level, then homes Z."
+                }
+            }
+            .into(),
         );
         c.set_lift(self.lift_now());
         c.set_need_home(self.doc.is_some() && self.homed() != [true; 3]);
@@ -767,7 +783,7 @@ impl St {
             .join(", ");
         [
             mesh,
-            "From the config's z-tilt".into(),
+            format!("From the config's {}", self.extra.level_z().0.op()),
             probe,
             shaper,
             heaters,
@@ -958,7 +974,7 @@ fn set_if<T: Clone + PartialEq + 'static>(
 mod tests {
     use super::{fallback_bed, pages};
     use crate::msg::Extra;
-    use kiseki_api::objects::{CapabilitiesObj, Capability};
+    use kiseki_api::objects::{CapabilitiesObj, Capability, LevelBy};
 
     fn cap(available: bool) -> Option<Capability> {
         Some(Capability {
@@ -972,6 +988,7 @@ mod tests {
             probe: cap(true),
             bed_mesh: cap(true),
             z_tilt: cap(true),
+            quad_gantry_level: cap(false),
             eddy_calibration: cap(true),
             resonance_x: cap(true),
             resonance_y: cap(true),
@@ -999,6 +1016,23 @@ mod tests {
             pages(&extra(|c| c.eddy_calibration = cap(false)), true),
             [4, 1, 0, 3]
         );
+        // Level Z is one page, for either levelling.
+        let gantry = extra(|c| {
+            c.z_tilt = cap(false);
+            c.quad_gantry_level = cap(true);
+        });
+        assert_eq!(pages(&gantry, true), [4, 2, 1, 0, 3]);
+        assert_eq!(gantry.level_z(), (LevelBy::QuadGantry, None));
+        // An older daemon: `z_tilt` alone decides.
+        let old = |tilt| {
+            extra(|c| {
+                c.z_tilt = cap(tilt);
+                c.quad_gantry_level = None;
+            })
+        };
+        assert_eq!(old(true).level_z(), (LevelBy::ZTilt, None));
+        assert_eq!(pages(&old(true), true), [4, 2, 1, 0, 3]);
+        assert_eq!(pages(&old(false), true), [4, 2, 0, 3]);
         // The probe capability alone does not hide a page: the mesh and
         // Level Z carry it in their own.
         assert_eq!(

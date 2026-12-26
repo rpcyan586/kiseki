@@ -2446,6 +2446,7 @@ impl<B: Backend> App<B> {
                         .iter()
                         .any(|o| o.name == name && !o.excluded)
             }
+            Target::Level(by) => cx.level_z().0 != *by,
             Target::Heater(name) => !cx.heaters().iter().any(|(n, _)| n == name),
             Target::Axis(_) => false,
             Target::Candidate {

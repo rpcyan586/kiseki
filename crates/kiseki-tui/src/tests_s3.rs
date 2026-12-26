@@ -843,7 +843,9 @@ fn ctrl_c_for_ours_not_yet_running() {
 fn an_abort_that_halts_says_so() {
     for (line, halts) in [
         (oper::MESH_LINE, true),
-        (oper::TILT_LINE, true),
+        ("Z_TILT_ADJUST", true),
+        ("QUAD_GANTRY_LEVEL", true),
+        ("QUAD_GANTRY_LEVEL TOLERANCE=0.05", true),
         ("heater", false),
     ] {
         let (mut a, clock) = app(DashFixture::Idle, (140, 42));
@@ -873,7 +875,8 @@ fn an_abort_that_halts_says_so() {
         // Another client's: the footer says it too (note 7).
         let name = match line {
             oper::MESH_LINE => "bed-mesh",
-            oper::TILT_LINE => "z-tilt",
+            "Z_TILT_ADJUST" => "z-tilt",
+            l if l.starts_with("QUAD_GANTRY_LEVEL") => "quad-gantry-level",
             _ => "heater-calibrate",
         };
         let seq = a.screen.objs.as_ref().unwrap().seq;

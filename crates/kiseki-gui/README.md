@@ -130,7 +130,8 @@ of heights seen from above) and the input shaper (one axis at a time:
 measure, then apply). The steps follow the daemon's state, and a
 heater's result is the daemon's (`heater.last`), so a run started
 elsewhere shows it too. A page is listed only while the daemon's
-`capabilities` object allows it (the mesh, Level Z, the eddy probe's
+`capabilities` object allows it (the mesh, Level Z with either
+levelling, the eddy probe's
 session, the input shaper by axis); a missing object or a `null` field
 leaves it listed. The load cell's page is listed when the printer has a
 load cell probe. A command sent from here and refused because the nozzle

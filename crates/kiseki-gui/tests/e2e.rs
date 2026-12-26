@@ -200,6 +200,15 @@ const TRIDENT: Printer = Printer {
     bed_tilt: [0.0, 0.002, -0.001],
 };
 
+/// The CoreXY with a gantry on four Z motors and a switch probe, on a
+/// tilted bed.
+const QUAD_GANTRY: Printer = Printer {
+    config: "sovol-sv08-burst-groups.kdl",
+    boards: "configs/sim",
+    start: [175.0, 175.0, 20.0],
+    bed_tilt: [0.0, 0.002, -0.001],
+};
+
 /// The Sovol SV06 ACE that homes Z on its load cell.
 const LOAD_CELL: Printer = Printer {
     config: "sovol-sv06-ace-load-cell.kdl",
@@ -2306,6 +2315,39 @@ fn level_z_to_completion_on_the_trident() {
             "the result line: {outcome:?}"
         );
         assert!(!outcome.contains('\n'), "{outcome:?}");
+        let doc = d.doc();
+        assert_eq!(doc.summary, Summary::Idle);
+        assert!(doc.machine.unwrap().homed[2], "Z homed again");
+    });
+}
+
+/// The same page on a gantry with four Z motors levels it with
+/// `QUAD_GANTRY_LEVEL`.
+#[test]
+fn level_z_to_completion_on_a_quad_gantry() {
+    let mut rig = Rig::on(42, QUAD_GANTRY);
+    rig.run(|d| {
+        d.connected();
+        home_all(&d);
+        cal_page(&d, 1);
+        ask_and_answer(&d, "level");
+        let seen = watch_run(&d, Duration::from_secs(600));
+        assert!(
+            seen.iter()
+                .any(|(r, p, a, _)| r == "Levelling Z" && !p.is_empty() && a == "Abort (halts)"),
+            "{seen:#?}"
+        );
+        assert!(
+            seen.iter()
+                .all(|(_, p, _, _)| !p.starts_with("quad-gantry-level")),
+            "the operation's name again: {seen:#?}"
+        );
+        let (running, _, _, outcome) = cal_line(&d);
+        assert_eq!(running, "");
+        assert!(
+            outcome.starts_with("quad-gantry-level: done after "),
+            "the result line: {outcome:?}"
+        );
         let doc = d.doc();
         assert_eq!(doc.summary, Summary::Idle);
         assert!(doc.machine.unwrap().homed[2], "Z homed again");

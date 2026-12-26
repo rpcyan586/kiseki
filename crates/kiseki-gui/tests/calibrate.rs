@@ -1483,6 +1483,7 @@ fn a_capability_that_goes_takes_its_page_and_axis_away() {
             probe: cap(true),
             bed_mesh: cap(true),
             z_tilt: cap(z_tilt),
+            quad_gantry_level: cap(false),
             eddy_calibration: cap(true),
             resonance_x: cap(true),
             resonance_y: cap(y),
@@ -1515,6 +1516,68 @@ fn a_capability_that_goes_takes_its_page_and_axis_away() {
         r.calib().get_why_resonance_y().as_str(),
         "no accelerometer measures Y"
     );
+}
+
+/// A gantry on four Z motors: the one Level Z page asks and sends
+/// `QUAD_GANTRY_LEVEL`, its text names the gantry, and its progress shows
+/// as Z levelling. A question open as the config goes to `z-tilt` is
+/// withdrawn: it was about the other command.
+#[test]
+fn level_z_on_a_quad_gantry() {
+    use kiseki_api::objects::{CapabilitiesObj, Capability};
+    let caps = |gantry: bool| {
+        let cap = |ok: bool| {
+            Some(Capability {
+                available: ok,
+                reason: (!ok).then(|| "not in the config".to_string()),
+            })
+        };
+        let mut e = extra();
+        e.capabilities = Some(CapabilitiesObj {
+            z_tilt: cap(!gantry),
+            quad_gantry_level: cap(gantry),
+            ..CapabilitiesObj::default()
+        });
+        e
+    };
+    let mut r = rig_with(800, 480, idle_homed(), Choices::default(), caps(true));
+    r.calib().set_page(1);
+    r.state(idle_homed());
+    let text = r.calib().get_level_text();
+    assert!(
+        text.contains("gantry") && text.contains("quad-gantry-level") && !text.contains("bed"),
+        "{text}"
+    );
+    r.wait(600);
+    r.arm("level");
+    assert_eq!(r.ask(), "level");
+    r.msg(SessionUi::Extra(Box::new(caps(false))));
+    r.state(idle_homed());
+    assert_eq!(r.ask(), "", "asked about the other command");
+    r.msg(SessionUi::Extra(Box::new(caps(true))));
+    r.state(idle_homed());
+    r.wait(600);
+    r.arm("level");
+    r.wait(600);
+    r.yes();
+    assert_eq!(
+        r.sent(),
+        vec![Request::Calibrate {
+            line: "QUAD_GANTRY_LEVEL".into(),
+            label: "Level Z".into(),
+        }]
+    );
+    r.state(runs("gcode.run"));
+    r.msg(SessionUi::Progress {
+        op: "quad-gantry-level".into(),
+        line: "quad-gantry-level: quad-gantry-level: correction 1: z +0.1000 mm".into(),
+    });
+    assert_eq!(r.calib().get_running().as_str(), "Levelling Z");
+    assert_eq!(
+        r.calib().get_progress().as_str(),
+        "correction 1: z +0.1000 mm"
+    );
+    assert_eq!(r.calib().get_abort_text().as_str(), "Abort (halts)");
 }
 
 fn runs(method: &str) -> StateDoc {

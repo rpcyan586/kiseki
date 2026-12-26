@@ -438,7 +438,7 @@ export interface Event {
   t_s: number;
   level: Level;
   message: string;
-  /** A progress line of a long operation (`z-tilt`, `bed-mesh`, `heater-calibrate`); null otherwise. */
+  /** A progress line of a long operation (`z-tilt`, `quad-gantry-level`, `bed-mesh`, `heater-calibrate`); null otherwise. */
   progress: S;
   /** Motors whose position reference changed; null for any other event. */
   motors: MotorsEvent | null;
@@ -1164,6 +1164,7 @@ export interface CapabilitiesObj {
   probe: Capability | null;
   bed_mesh: Capability | null;
   z_tilt: Capability | null;
+  quad_gantry_level: Capability | null;
   eddy_calibration: Capability | null;
   resonance_x: Capability | null;
   resonance_y: Capability | null;

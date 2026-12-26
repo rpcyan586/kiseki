@@ -1103,17 +1103,18 @@ from it; the TUI and the GUI still tell the bed and the chamber by name
 
 **What the printer can do.** The singleton `capabilities` has one field
 per machine-wide procedure that a valid config can lack: `probe`,
-`bed_mesh`, `z_tilt`, `eddy_calibration`, `resonance_x` and
-`resonance_y`. Each is `{available, reason}`, and `null` while the config
-does not load. Readiness (homed, calibrated, faulted) is not a
-capability.
+`bed_mesh`, `z_tilt`, `quad_gantry_level`, `eddy_calibration`,
+`resonance_x` and `resonance_y`. Each is `{available, reason}`, and
+`null` while the config does not load. Readiness (homed, calibrated,
+faulted) is not a capability.
 
 Each capability comes from one function of `kiseki_config::capabilities`
 (`PrinterConfig::capabilities` calls them all). The machine's refusal of
 the procedure calls the same function for its config check
-(`Inner::bed_probe`, `z_tilt_cfg`, `mesh_calibrate`, `resonance_plan`,
-`eddy_probe_ref`), so `reason` is the text of the refusal. Each such
-check comes before the procedure's check that the axes are homed.
+(`Inner::bed_probe`, `z_tilt_cfg`, `quad_gantry_level`,
+`mesh_calibrate`, `resonance_plan`, `eddy_probe_ref`), so `reason` is
+the text of the refusal. Each such check comes before the procedure's
+check that the axes are homed.
 
 The facts beside it are static fields of the objects:
 

@@ -16,6 +16,8 @@ import type { MeshState, ObjectValue } from "../../api/types";
 import type { Want } from "../../api/objects";
 import { askGuard } from "../../control/ask.svelte";
 import { FakeSocket } from "../../calibration/testkit";
+import { CALIBRATION_WANT } from "../../calibration/tools";
+import { panelDef } from "../registry";
 import { openApp } from "../../shell/app-testkit";
 import BedMeshPanel from "./BedMeshPanel.svelte";
 
@@ -27,7 +29,7 @@ const WANT: Want = {
   mesh: null,
   toolhead: ["homed"],
   machine: ["state", "mesh_correction"],
-  capabilities: ["bed_mesh", "z_tilt"],
+  capabilities: null,
 };
 
 const mounted: (() => void)[] = [];
@@ -312,6 +314,54 @@ describe("what the config allows (capabilities)", () => {
     expect(p.actions()).toEqual([]);
   });
 
+  const NO_GANTRY = {
+    available: false,
+    reason: "no `quad-gantry-level` in the printer config",
+  };
+
+  it("a quad gantry: Level Z asks about the gantry and sends its command", async () => {
+    const p = await rig({
+      ...idle,
+      capabilities: caps({ z_tilt: NO_TILT, quad_gantry_level: can }),
+    });
+    expect(p.q("mesh-cap-tilt")).toBeNull();
+    p.click(p.q("mesh-tilt"));
+    expect(p.text("mesh-ask-tilt-text")).toMatch(/level the gantry/);
+    p.click(p.q("mesh-ask-tilt-yes"));
+    expect(p.actions()).toEqual([
+      { method: "gcode.run", params: { line: "QUAD_GANTRY_LEVEL" } },
+    ]);
+  });
+
+  it("only z-tilt: Level Z sends Z_TILT_ADJUST", async () => {
+    const p = await rig({
+      ...idle,
+      capabilities: caps({ quad_gantry_level: NO_GANTRY }),
+    });
+    p.click(p.q("mesh-tilt"));
+    expect(p.text("mesh-ask-tilt-text")).toMatch(/level the bed/);
+    p.click(p.q("mesh-ask-tilt-yes"));
+    expect(p.actions()).toEqual([
+      { method: "gcode.run", params: { line: "Z_TILT_ADJUST" } },
+    ]);
+  });
+
+  it("neither: one reason that names both", async () => {
+    const p = await rig({
+      ...idle,
+      capabilities: caps({ z_tilt: NO_TILT, quad_gantry_level: NO_GANTRY }),
+    });
+    expect(p.q<HTMLButtonElement>("mesh-tilt")!.disabled).toBe(true);
+    expect(p.text("mesh-cap-tilt")).toBe(
+      "Level Z: no `z-tilt` or `quad-gantry-level` in the printer config",
+    );
+  });
+
+  it("no want names a capability an older daemon would refuse", () => {
+    expect(panelDef("bedmesh")!.want).toMatchObject({ capabilities: null });
+    expect(CALIBRATION_WANT.capabilities).toBeNull();
+  });
+
   it("disables Measure with the reason, Level Z stays", async () => {
     const p = await rig({ ...idle, capabilities: caps({ bed_mesh: NO_MESH }) });
     expect(p.q<HTMLButtonElement>("mesh-measure")!.disabled).toBe(true);
@@ -326,6 +376,23 @@ describe("what the config allows (capabilities)", () => {
     p.s.push(delta({ capabilities: { z_tilt: NO_TILT } }));
     await p.flush();
     expect(p.q("mesh-ask-tilt")).toBeNull();
+  });
+
+  it("withdraws the Level Z question when the config levels by the other command", async () => {
+    const p = await rig({
+      ...idle,
+      capabilities: caps({ quad_gantry_level: NO_GANTRY }),
+    });
+    p.click(p.q("mesh-tilt"));
+    expect(p.q("mesh-ask-tilt")).not.toBeNull();
+    p.s.push(
+      delta({ capabilities: { z_tilt: NO_TILT, quad_gantry_level: can } }),
+    );
+    // Pressed before the page has updated: nothing is sent either.
+    p.q("mesh-ask-tilt-yes")?.click();
+    await p.flush();
+    expect(p.q("mesh-ask-tilt")).toBeNull();
+    expect(p.actions()).toEqual([]);
   });
 
   it("offers both without the object (an older daemon), with it null, or a field missing", async () => {

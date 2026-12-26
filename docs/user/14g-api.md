@@ -50,6 +50,18 @@ once. There is no `state` topic: follow the objects instead.
 
 [`ks model`](10-ks-tool.md#scripting) does the same from the shell.
 
+A selection that names a field the daemon does not have is refused as a
+whole. To work with older daemons too, select the whole object and treat a
+missing field as not known.
+
+The `capabilities` object says which procedures the printer config allows:
+`probe`, `bed_mesh`, `z_tilt`, `quad_gantry_level`, `eddy_calibration`,
+`resonance_x` and `resonance_y`. Each is `{available, reason}`; `reason`
+says why it is not available. All are `null` while the config does not
+load. A printer has at most one of `z_tilt` and `quad_gantry_level`
+available: a "level Z" button sends `Z_TILT_ADJUST` for the first and
+`QUAD_GANTRY_LEVEL` for the second.
+
 The device lines of the state carry the image id
 (`machine.devices[].image_id`, `devices.<name>.image_id`).
 

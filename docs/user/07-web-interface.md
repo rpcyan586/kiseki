@@ -143,10 +143,12 @@ The panel library has more: **Fans and outputs**, **Events**, **Bed
 mesh**, **Input shaper**, **Camera** ([A camera](#a-camera)), the Monitor tab's
 charts and **Calibration**. **Bed mesh** draws the mesh as a height map
 seen from above, blue below 0 and orange above; hover or tap a point for
-its height. Its **Measure mesh** and **Level Z** buttons run
-`BED_MESH_CALIBRATE` and `Z_TILT_ADJUST`, ask first, and need X, Y and Z
-homed. A button the printer config rules out (no `bed-mesh` or `z-tilt`
-section, or no probe to measure with) is disabled and shows the reason.
+its height. Its **Measure mesh** button runs `BED_MESH_CALIBRATE`, and
+**Level Z** runs `Z_TILT_ADJUST`, or `QUAD_GANTRY_LEVEL` if the config has
+a `quad-gantry-level` section. Both ask first and need X, Y and Z homed. A
+button the printer config rules out (no `bed-mesh` section, neither
+`z-tilt` nor `quad-gantry-level`, or no probe to measure with) is disabled
+and shows the reason.
 **Input shaper** shows the shaper in force on each axis and the last
 resonance measurement; an axis no accelerometer measures says so.
 
@@ -366,10 +368,12 @@ says how to judge the reading.
 
 ### Bed mesh
 
-Home all axes, level Z if the config has a `z-tilt` section (you can
-skip it), and measure. While a mesh is held, the page shows its map, with
-**Measure again**, **Level Z** and **Clear mesh**. See
-[Z tilt and bed mesh](11-calibration.md#z-tilt-and-bed-mesh).
+Home all axes, level Z if the config has a `z-tilt` or
+`quad-gantry-level` section (you can skip it), and measure. While a mesh
+is held, the page shows its map, with **Measure again**, **Level Z** and
+**Clear mesh**. See [Z tilt and bed
+mesh](11-calibration.md#z-tilt-and-bed-mesh) and [Quad gantry
+level](11-calibration.md#quad-gantry-level).
 
 ### Input shaper
 

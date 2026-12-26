@@ -371,8 +371,10 @@ and compare. Then home, and `m` measures the delay. The nozzle touches
 the bed several times: it must be cold and clean. Z must be homed again
 after it. [Load cell](13b-load-cell.md) explains the numbers.
 
-**Bed mesh.** Home, level Z if the printer has `z-tilt` (you can skip
-it), and measure. The map shows with its figures beside it.
+**Bed mesh.** Home, level Z if the printer has `z-tilt` or
+`quad-gantry-level` (you can skip it), and measure. `l` runs the command
+of the one it has, `Z_TILT_ADJUST` or `QUAD_GANTRY_LEVEL`. The map shows
+with its figures beside it.
 
 **Input shaper.** Each axis has its own result, and `←→` changes the
 axis. Put the toolhead in the middle of the bed and clear of it before
@@ -383,14 +385,14 @@ you measure. `a` applies the shaper picked.
 The Calibrate tab offers only what the printer's config allows. The
 daemon reports it (`capabilities`) and the keys follow it: when the
 config has no `bed-mesh`, or no probe to measure with, `m` (measure) is
-dimmed with the daemon's reason, `l` (level Z) likewise without
-`z-tilt`, `e` (start) of the Eddy probe tool when the config cannot
-calibrate it, and `k` (check) and `r` (measure) of Input shaper when no
-accelerometer measures the axis shown (the arrows switch the axis, so one
-axis can be offered and the other not). The reason is the one the daemon would
-refuse with. Against a daemon that does not report capabilities, or
-while its config does not load, every key is offered as before and the
-daemon refuses what it cannot do.
+dimmed with the daemon's reason, `l` (level Z) likewise without `z-tilt`
+or `quad-gantry-level`, `e` (start) of the Eddy probe tool when the
+config cannot calibrate it, and `k` (check) and `r` (measure) of Input
+shaper when no accelerometer measures the axis shown (the arrows switch
+the axis, so one axis can be offered and the other not). The reason is
+the one the daemon would refuse with. Against a daemon that does not
+report capabilities, or while its config does not load, every key is
+offered as before and the daemon refuses what it cannot do.
 
 ## Stopping a calibration
 

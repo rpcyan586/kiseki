@@ -556,6 +556,13 @@ fn kinds() -> Vec<(&'static str, Object)> {
                             .into(),
                     ),
                 }),
+                quad_gantry_level: Some(Capability {
+                    available: false,
+                    reason: Some(
+                        "no `quad-gantry-level` in the printer config (docs/config.md \"Quad gantry level\")"
+                            .into(),
+                    ),
+                }),
                 eddy_calibration: Some(Capability {
                     available: false,
                     reason: Some("the config has no `eddy probe`".into()),

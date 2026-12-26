@@ -57,11 +57,12 @@ fn configs() -> Vec<PathBuf> {
 }
 
 /// The capabilities as (name, rule result), in the object's field order.
-fn named(k: &Capabilities) -> [(&'static str, &Result<(), String>); 6] {
+fn named(k: &Capabilities) -> [(&'static str, &Result<(), String>); 7] {
     [
         ("probe", &k.probe),
         ("bed_mesh", &k.bed_mesh),
         ("z_tilt", &k.z_tilt),
+        ("quad_gantry_level", &k.quad_gantry_level),
         ("eddy_calibration", &k.eddy_calibration),
         ("resonance_x", &k.resonance_x),
         ("resonance_y", &k.resonance_y),
@@ -94,6 +95,7 @@ fn call(c: &LocalClient, cfg: &PrinterConfig, name: &str) -> Result<(), String> 
             .map_err(|e| e.message),
         "bed_mesh" => gcode("BED_MESH_CALIBRATE"),
         "z_tilt" => gcode("Z_TILT_ADJUST"),
+        "quad_gantry_level" => gcode("QUAD_GANTRY_LEVEL"),
         "eddy_calibration" => c.call(Call::EddyStart).map(|_| ()).map_err(|e| e.message),
         "resonance_x" => resonance("x"),
         "resonance_y" => resonance("y"),
@@ -168,7 +170,7 @@ fn check(
     cfg: &PrinterConfig,
     k: &Capabilities,
     homed: bool,
-    seen: &mut [(usize, usize); 6],
+    seen: &mut [(usize, usize); 7],
 ) {
     for (i, (name, rule)) in named(k).into_iter().enumerate() {
         let r = call(c, cfg, name);
@@ -209,7 +211,7 @@ fn capabilities_agree_with_the_refusals_on_every_config() {
             (n, c)
         })
         .collect();
-    let mut seen = [(0usize, 0usize); 6];
+    let mut seen = [(0usize, 0usize); 7];
     let mut homed_configs = 0;
     for (seed, (n, cfg)) in loaded.into_iter().enumerate() {
         let k = cfg.capabilities();

@@ -14,6 +14,7 @@
 use crate::panel::{PanelId, Req};
 #[cfg(test)]
 use kiseki_api::Call;
+use kiseki_api::objects::LevelBy;
 use kiseki_cli::editor::Key;
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,8 @@ pub enum Target {
         /// The object's name, exactly as listed.
         name: String,
     },
+    /// What Level Z runs: valid while the config levels by it.
+    Level(LevelBy),
     /// A heater by name (a calibration): valid while it is listed.
     Heater(String),
     /// An axis (`x`, `y`) of a resonance measurement: valid while the

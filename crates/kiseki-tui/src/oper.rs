@@ -21,6 +21,7 @@
 //! of the answer's reason.
 
 use crate::panel::PanelId;
+use kiseki_api::objects::LevelBy;
 use kiseki_api::{Call, ErrorCode};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,8 +63,8 @@ pub struct Op {
     /// What it is, for people (`calibrate hotend at 210 °C`).
     pub what: String,
     /// The daemon's progress name of it (`bed-mesh`, `z-tilt`,
-    /// `resonance`, `heater-calibrate`); `None`: it has none (the eddy
-    /// sweep: its progress is in `calibration.eddy`).
+    /// `quad-gantry-level`, `resonance`, `heater-calibrate`); `None`: it
+    /// has none (the eddy sweep: its progress is in `calibration.eddy`).
     pub name: Option<String>,
     /// Our request's tag; `None`: another client started it.
     pub tag: Option<u64>,
@@ -247,7 +248,10 @@ impl Op {
 
 /// An abort of the operation of progress name `name` halts the machine.
 pub fn abort_halts(name: Option<&str>) -> bool {
-    matches!(name, Some("bed-mesh" | "z-tilt" | CELL_DELAY))
+    matches!(
+        name,
+        Some("bed-mesh" | "z-tilt" | "quad-gantry-level" | CELL_DELAY)
+    )
 }
 
 /// The quit question while ours runs: what goes on without this screen,
@@ -256,7 +260,7 @@ pub fn quit_text(o: &Op) -> String {
     let (it, and) = match o.name.as_deref() {
         Some("heater-calibrate") => ("The heater calibration", "the heater stays on"),
         Some("bed-mesh") => ("The bed mesh measure", "the toolhead keeps moving"),
-        Some("z-tilt") => ("Z levelling", "the toolhead keeps moving"),
+        Some("z-tilt" | "quad-gantry-level") => ("Z levelling", "the toolhead keeps moving"),
         Some(CELL_READ) => ("The load cell read", "nothing moves"),
         Some(CELL_DELAY) => (
             "The load cell's delay measure",
@@ -285,10 +289,8 @@ pub struct Long {
     pub heater: Option<(String, f64)>,
 }
 
-/// The G-code line of a bed mesh measurement, and of Z levelling.
+/// The G-code line of a bed mesh measurement.
 pub const MESH_LINE: &str = "BED_MESH_CALIBRATE";
-/// Z levelling.
-pub const TILT_LINE: &str = "Z_TILT_ADJUST";
 
 /// The G-code lines of the load cell's tool: 10 s of readings, and the
 /// delay measured.
@@ -309,10 +311,10 @@ pub fn long(call: &Call) -> Option<Long> {
             name: Some("bed-mesh"),
             heater: None,
         },
-        Call::GcodeRun(p) if p.line.trim().eq_ignore_ascii_case(TILT_LINE) => Long {
+        Call::GcodeRun(p) if LevelBy::of_line(&p.line).is_some() => Long {
             panel: PanelId::Mesh,
             what: "level Z".into(),
-            name: Some("z-tilt"),
+            name: LevelBy::of_line(&p.line).map(LevelBy::op),
             heater: None,
         },
         Call::GcodeRun(p) if p.line.trim().eq_ignore_ascii_case(CELL_READ_LINE) => Long {
@@ -363,7 +365,7 @@ pub fn long(call: &Call) -> Option<Long> {
 /// The panel of another client's operation by its progress name.
 pub fn panel_of(name: &str) -> PanelId {
     match name {
-        "bed-mesh" | "z-tilt" => PanelId::Mesh,
+        "bed-mesh" | "z-tilt" | "quad-gantry-level" => PanelId::Mesh,
         "heater-calibrate" => PanelId::Models,
         _ => PanelId::Shaper,
     }

@@ -264,9 +264,10 @@ fn every_question_fits(w: u32, h: u32, never: &[&str]) {
 fn calibrate_lines_fit(w: u32, h: u32) {
     let mut r = rig(w, h);
     let mut bad = Vec::new();
-    let runs: [(&str, Option<&str>, &str); 5] = [
+    let runs: [(&str, Option<&str>, &str); 6] = [
         ("gcode.run", Some("bed-mesh"), "Abort (halts)"),
         ("gcode.run", Some("z-tilt"), "Abort (halts)"),
+        ("gcode.run", Some("quad-gantry-level"), "Abort (halts)"),
         ("machine.home", None, "Abort (halts)"),
         ("resonance.measure", Some("resonance"), "Abort"),
         ("heater.calibrate", Some("heater-fit"), "Abort"),

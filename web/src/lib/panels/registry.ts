@@ -410,7 +410,8 @@ export const PANELS: PanelDef[] = [
       mesh: null,
       toolhead: ["homed"],
       machine: ["state", "mesh_correction"],
-      capabilities: ["bed_mesh", "z_tilt"],
+      // Whole: an older daemon refuses the newer fields by name.
+      capabilities: null,
     },
     "The bed mesh as a height map: range, highest, lowest; measure, level Z",
   ),

@@ -275,8 +275,8 @@ for (const width of [1440, 390]) {
   s = await open(width, { layout: tab([P('b', 'bedmesh', 0, 0, 6, 6)]) });
   const bm = s.page.locator('[data-type="bedmesh"]');
   await asking(s, bm.locator(T('mesh-measure')), 'mesh-ask-measure', 'gcode.run', `${width} Bed mesh Measure`);
-  // The test fixture config has no z-tilt: Level Z is then disabled, with
-  // the daemon's reason on the panel. With z-tilt it asks and sends.
+  // The test fixture config has no z-tilt or quad-gantry-level: Level Z is then disabled, with
+  // the daemon's reason on the panel. With either it asks and sends.
   if (await bm.locator(T('mesh-tilt')).isDisabled()) {
     const why = await bm.locator(T('mesh-cap-tilt')).count();
     check(why === 1, `${width} Bed mesh Level Z: disabled with its reason shown`);

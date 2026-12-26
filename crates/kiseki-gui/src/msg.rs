@@ -7,7 +7,7 @@
 //! message ([`crate::view`]).
 #![forbid(unsafe_code)]
 
-use kiseki_api::objects::{CapabilitiesObj, Capability, ShaperObj};
+use kiseki_api::objects::{CapabilitiesObj, Capability, LevelBy, ShaperObj};
 use kiseki_api::{
     EstopResult, Event, FileInfo, HeaterApplyResult, HeaterCalibrateMethod, HeaterCalibrateResult,
     HeaterGains, HeaterLastResult, MacroInfo, MeshState, ResonanceLastResult, StateDoc,
@@ -124,7 +124,8 @@ pub enum SessionUi {
         more: bool,
     },
     /// A progress event of a long operation (any client's): its name
-    /// (`bed-mesh`, `z-tilt`, `heater-calibrate`, `resonance`) and line.
+    /// (`bed-mesh`, `z-tilt`, `quad-gantry-level`, `heater-calibrate`,
+    /// `resonance`) and line.
     Progress {
         /// The operation.
         op: String,
@@ -215,6 +216,14 @@ impl Extra {
                 .clone()
                 .unwrap_or_else(|| "The printer config does not allow it.".to_string())
         })
+    }
+
+    /// What "Level Z" runs, and why it is not available (`None` as for
+    /// [`Extra::unavailable`]).
+    pub fn level_z(&self) -> (LevelBy, Option<String>) {
+        self.capabilities
+            .as_ref()
+            .map_or((LevelBy::ZTilt, None), CapabilitiesObj::level_z)
     }
 
     /// The highest target of `heater`, when served.
@@ -380,7 +389,7 @@ pub enum Request {
     /// with [`SessionUi::Events`]).
     Events(Option<u64>),
     /// `gcode.run` of a calibration command (`BED_MESH_CALIBRATE`,
-    /// `BED_MESH_CLEAR`, `Z_TILT_ADJUST`, `LOAD_CELL_READ`,
+    /// `BED_MESH_CLEAR`, `Z_TILT_ADJUST`, `QUAD_GANTRY_LEVEL`, `LOAD_CELL_READ`,
     /// `LOAD_CELL_CALIBRATE_DELAY`); `label` names it.
     Calibrate {
         /// The line.

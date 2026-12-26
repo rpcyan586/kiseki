@@ -31,6 +31,8 @@ fn load(file: &str) -> PrinterConfig {
 
 /// Ender 3 homing Z on the eddy probe.
 const ENDER_EDDY: &str = "configs/printers/ender3-skr-mini-test-fixture.kdl";
+/// The four-Z CoreXY: `quad-gantry-level` on a switch probe.
+const SV08: &str = "configs/sim/sovol-sv08-burst-groups.kdl";
 /// Trident: Z on a switch, `z-tilt`, `bed-mesh`.
 const TRIDENT: &str = "configs/printers/trident-manta-ebb36.kdl";
 /// The Trident with the EBB36's accelerometer measuring X and Y.
@@ -202,6 +204,26 @@ fn bed_mesh_and_z_tilt_need_their_nodes() {
     assert_eq!(k.probe, Ok(()));
     assert!(k.bed_mesh.unwrap_err().contains("no `bed-mesh`"));
     assert!(k.z_tilt.unwrap_err().contains("no `z-tilt`"));
+    assert!(
+        k.quad_gantry_level
+            .unwrap_err()
+            .contains("no `quad-gantry-level`")
+    );
+}
+
+/// The gantry on four Z motors: `quad-gantry-level` is available, Z tilt
+/// is not, and without a probe it gives the probe's reason.
+#[test]
+fn quad_gantry_level_has_its_own_capability() {
+    let mut c = load(SV08);
+    let k = c.capabilities();
+    assert_eq!(k.quad_gantry_level, Ok(()));
+    assert!(k.z_tilt.unwrap_err().contains("no `z-tilt`"));
+    z(&mut c).homing = None;
+    assert_eq!(
+        c.capabilities().quad_gantry_level,
+        Err(caps::probe(&c).unwrap_err())
+    );
 }
 
 #[test]

@@ -499,7 +499,7 @@ impl St {
             ("resonance.measure" | "resonance.apply", _) => Some(SHAPER),
             ("eddy.start" | "eddy.accept", _) => Some(PROBE),
             ("gcode.run", Some("bed-mesh")) => Some(MESH),
-            ("gcode.run", Some("z-tilt")) => Some(super::LEVEL),
+            ("gcode.run", Some("z-tilt" | "quad-gantry-level")) => Some(super::LEVEL),
             ("gcode.run", Some(calib::CELL_READ | calib::CELL_DELAY)) => Some(LOAD_CELL),
             _ => None,
         }

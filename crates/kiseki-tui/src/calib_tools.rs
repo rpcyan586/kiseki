@@ -336,10 +336,8 @@ impl Panel for ProbePanel {
                 let d = if key == KeyId::Up { 1.0 } else { -1.0 };
                 Effect::Send {
                     call: Call::MachineForceMove(ForceMoveParams {
-                        x: None,
-                        y: None,
                         z: Some(d * self.mm()),
-                        speed: None,
+                        ..Default::default()
                     }),
                     what: format!("move Z {:+.2} mm", d * self.mm()),
                 }

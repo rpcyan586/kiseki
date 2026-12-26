@@ -15,12 +15,13 @@
 
 use crate::ask::{Question, Target};
 pub use crate::calib_tools::{LoadCellPanel, ModelsPanel, ProbePanel, calibrate_spec};
-use crate::oper::{HALTS, MESH_LINE, Op, OpEnd, TILT_LINE};
+use crate::oper::{HALTS, MESH_LINE, Op, OpEnd};
 use crate::panel::{
     Cx, Effect, KeyHint, KeyId, Panel, PanelId, Pick, Req, View, clean, dur, fit, num, strong,
 };
 use crate::rules;
 use crate::theme::{self, Theme};
+use kiseki_api::objects::LevelBy;
 use kiseki_api::{
     Call, ErrorCode, GcodeRunParams, HomeParams, MeshState, ResonanceApplyParams, ResonanceParams,
     ResonanceResult, Summary,
@@ -378,10 +379,8 @@ pub(crate) fn lift(cx: &Cx, panel: PanelId) -> Effect {
         yes: "lift".into(),
         no: "keep".into(),
         call: Req::Call(Call::MachineForceMove(kiseki_api::ForceMoveParams {
-            x: None,
-            y: None,
             z: Some(2.0),
-            speed: None,
+            ..Default::default()
         })),
         what: LIFT.into(),
         target: Target::Machine,
@@ -855,7 +854,7 @@ impl MeshPanel {
     /// from the operation seen here, and only when it is known to be done
     /// (another client's end is not).
     fn at(cx: &Cx) -> (Vec<&'static str>, usize, Vec<&'static str>) {
-        let tilt = cx.cap_why("z_tilt").is_none();
+        let tilt = cx.level_z().1.is_none();
         let names = if tilt {
             vec!["Home", "Level Z", "Measure", "The mesh"]
         } else {
@@ -865,9 +864,11 @@ impl MeshPanel {
         let op = op_of(cx, PanelId::Mesh);
         let is = |n: &str| op.is_some_and(|o| o.name.as_deref() == Some(n));
         let running = op.is_some_and(Op::running);
-        let levelled =
-            is("z-tilt") && op.is_some_and(|o| matches!(o.end, Some((_, OpEnd::Done(_)))));
-        let at = if running && is("z-tilt") {
+        let levels = op
+            .and_then(|o| o.name.as_deref())
+            .is_some_and(|n| LevelBy::of_op(n).is_some());
+        let levelled = levels && op.is_some_and(|o| matches!(o.end, Some((_, OpEnd::Done(_)))));
+        let at = if running && levels {
             last.saturating_sub(2)
         } else if running && is("bed-mesh") {
             last - 1
@@ -999,9 +1000,8 @@ impl MeshPanel {
         v
     }
 
-    fn mesh_why(cx: &Cx, what: &str, cap: &str) -> Option<String> {
-        cx.cap_why(cap)
-            .or_else(|| start_why(cx))
+    fn mesh_why(cx: &Cx, what: &str, cap: Option<String>) -> Option<String> {
+        cap.or_else(|| start_why(cx))
             .or_else(|| homed_why(cx, 3, what))
     }
 }
@@ -1062,9 +1062,14 @@ impl Panel for MeshPanel {
                     Line::styled(
                         match names.get(at).copied() {
                             Some("Home") => "h homes all axes first.",
-                            Some("Level Z") => {
-                                "l levels the bed with the Z motors; m goes on without it."
-                            }
+                            Some("Level Z") => match cx.level_z().0 {
+                                LevelBy::ZTilt => {
+                                    "l levels the bed with the Z motors; m goes on without it."
+                                }
+                                LevelBy::QuadGantry => {
+                                    "l levels the gantry with the Z motors; m goes on without it."
+                                }
+                            },
                             _ => {
                                 "m measures: the toolhead probes the bed's points, and moves follow its shape from then on."
                             }
@@ -1155,12 +1160,12 @@ impl Panel for MeshPanel {
             } else {
                 "measure…"
             },
-            Self::mesh_why(cx, "measuring", "bed_mesh"),
+            Self::mesh_why(cx, "measuring", cx.cap_why("bed_mesh")),
         ));
         v.push(KeyHint::one(
             'l',
             "level Z…",
-            Self::mesh_why(cx, "levelling", "z_tilt"),
+            Self::mesh_why(cx, "levelling", cx.level_z().1),
         ));
         let w = why(cx);
         v.push(KeyHint::one(
@@ -1234,23 +1239,32 @@ impl Panel for MeshPanel {
                     opened: cx.now,
                 })
             }
-            KeyId::Char('l') => Effect::Ask(Question {
-                panel: PanelId::Mesh,
-                key: 'l',
-                text: z_text(
-                    cx,
-                    PanelId::Mesh,
-                    "Level Z? The Z motors move to level the bed, each by its own correction, then Z is homed again. x or Ctrl-C stops it and halts the machine (recover and home after).",
-                ),
-                yes: "level".into(),
-                no: "keep".into(),
-                call: Req::Call(Call::GcodeRun(GcodeRunParams {
-                    line: TILT_LINE.into(),
-                })),
-                what: "level Z".into(),
-                target: Target::Machine,
-                opened: cx.now,
-            }),
+            KeyId::Char('l') => {
+                let by = cx.level_z().0;
+                let it = match by {
+                    LevelBy::ZTilt => "bed",
+                    LevelBy::QuadGantry => "gantry",
+                };
+                Effect::Ask(Question {
+                    panel: PanelId::Mesh,
+                    key: 'l',
+                    text: z_text(
+                        cx,
+                        PanelId::Mesh,
+                        &format!(
+                            "Level Z? The Z motors move to level the {it}, each by its own correction, then Z is homed again. x or Ctrl-C stops it and halts the machine (recover and home after)."
+                        ),
+                    ),
+                    yes: "level".into(),
+                    no: "keep".into(),
+                    call: Req::Call(Call::GcodeRun(GcodeRunParams {
+                        line: by.line().into(),
+                    })),
+                    what: "level Z".into(),
+                    target: Target::Level(by),
+                    opened: cx.now,
+                })
+            }
             KeyId::Char('c') => Effect::Send {
                 call: Call::GcodeRun(GcodeRunParams {
                     line: "BED_MESH_CLEAR".into(),

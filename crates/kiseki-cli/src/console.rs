@@ -423,6 +423,7 @@ fn repl_hint(w: &str) -> Option<&'static str> {
         "fan" => "SET_FAN_SPEED FAN=NAME SPEED=0..1",
         "led" => "SET_LED LED=NAME ...",
         "z-tilt" => "Z_TILT_ADJUST",
+        "quad-gantry-level" => "QUAD_GANTRY_LEVEL",
         "shutdown" => "estop",
         "calibrate" => "heater calibrate H T [FAN | --pid]",
         "resonances" | "shaper" | "input-shaper" => {
@@ -771,6 +772,12 @@ fn run_line(c: &mut Conn, st: &Rc<RefCell<State>>, line: &str, w: &mut dyn Write
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_levelling_words_name_their_gcode() {
+        assert_eq!(repl_hint("z-tilt"), Some("Z_TILT_ADJUST"));
+        assert_eq!(repl_hint("quad-gantry-level"), Some("QUAD_GANTRY_LEVEL"));
+    }
 
     /// Records what reaches the front end.
     struct Rec(Rc<RefCell<Vec<(Kind, String)>>>);

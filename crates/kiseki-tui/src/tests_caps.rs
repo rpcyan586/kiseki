@@ -9,8 +9,9 @@
 
 use crate::calib::{MeshPanel, ProbePanel, ShaperPanel};
 use crate::dump::{self, DashFixture};
-use crate::panel::{KeyId, Panel, View};
+use crate::panel::{Effect, KeyId, Panel, Req, View};
 use crate::tests_dash::{Tui, app};
+use kiseki_api::Call;
 use serde_json::{Value, json};
 
 const NO_MESH: &str = "no `bed-mesh` in the printer config";
@@ -106,6 +107,97 @@ fn an_unavailable_procedure_is_dimmed_with_the_reason() {
     s.act(KeyId::Right, &a.screen.cx(now), View::Basic);
     assert_eq!(why(&a, &s, 'k'), None);
     assert_eq!(why(&a, &s, 'r'), None);
+}
+
+/// Level Z's question on a printer with these capabilities: its text and
+/// the line its answer sends.
+fn level_question(a: &Tui) -> (String, String) {
+    let cx = a.screen.cx(a.clock().now());
+    match MeshPanel::default().act(KeyId::Char('l'), &cx, View::Basic) {
+        Effect::Ask(q) => match q.call {
+            Req::Call(Call::GcodeRun(p)) => (q.text, p.line),
+            c => panic!("{c:?}"),
+        },
+        _ => panic!("no question"),
+    }
+}
+
+/// One Level Z: it runs what the config has, says what moves, and with
+/// neither its reason names both.
+#[test]
+fn level_z_runs_what_the_config_has() {
+    let no_tilt = || no("no `z-tilt` in the printer config (more)");
+    let no_quad = || no("no `quad-gantry-level` in the printer config (more)");
+    let (mut a, _c) = app(DashFixture::Idle, (140, 42));
+
+    with_caps(
+        &mut a,
+        Some(caps(|c| {
+            c["z_tilt"] = no_tilt();
+            c["quad_gantry_level"] = ok();
+        })),
+    );
+    assert_eq!(why(&a, &MeshPanel::default(), 'l'), None);
+    let (text, line) = level_question(&a);
+    assert_eq!(line, "QUAD_GANTRY_LEVEL");
+    assert!(
+        text.contains("level the gantry") && !text.contains("the bed"),
+        "{text}"
+    );
+
+    // Z tilt, from this daemon and from one without the newer field.
+    for quad in [Some(no_quad()), None] {
+        with_caps(
+            &mut a,
+            Some(caps(|c| {
+                if let Some(q) = quad {
+                    c["quad_gantry_level"] = q;
+                }
+            })),
+        );
+        assert_eq!(why(&a, &MeshPanel::default(), 'l'), None);
+        let (text, line) = level_question(&a);
+        assert_eq!(line, "Z_TILT_ADJUST");
+        assert!(text.contains("level the bed"), "{text}");
+    }
+
+    with_caps(
+        &mut a,
+        Some(caps(|c| {
+            c["z_tilt"] = no_tilt();
+            c["quad_gantry_level"] = no_quad();
+        })),
+    );
+    assert_eq!(
+        why(&a, &MeshPanel::default(), 'l').as_deref(),
+        Some("no `z-tilt` or `quad-gantry-level` in the printer config")
+    );
+}
+
+/// The open question is about the command it named: a reload to the other
+/// one withdraws it.
+#[test]
+fn a_level_z_question_goes_when_the_command_changes() {
+    let (mut a, _c) = app(DashFixture::Idle, (140, 42));
+    let tilt = || caps(|c| c["quad_gantry_level"] = no("no `quad-gantry-level`"));
+    with_caps(&mut a, Some(tilt()));
+    let cx = a.screen.cx(a.clock().now());
+    let Effect::Ask(q) = MeshPanel::default().act(KeyId::Char('l'), &cx, View::Basic) else {
+        panic!("no question");
+    };
+    a.screen.question = Some(q);
+    with_caps(&mut a, Some(tilt()));
+    a.poll_input();
+    assert!(a.screen.question.is_some());
+    with_caps(
+        &mut a,
+        Some(caps(|c| {
+            c["z_tilt"] = no("no `z-tilt`");
+            c["quad_gantry_level"] = ok();
+        })),
+    );
+    a.poll_input();
+    assert!(a.screen.question.is_none());
 }
 
 #[test]

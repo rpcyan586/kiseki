@@ -42,10 +42,18 @@ export class FakeSocket implements SocketLike {
   }
 }
 
-/** Every procedure available (the fixture's capabilities say none is). */
+/** Every procedure of a printer with `z-tilt` (the fixture's capabilities
+ *  say none is available). */
 export const CAPS_ALL = Object.fromEntries(
   ['probe', 'bed_mesh', 'z_tilt', 'eddy_calibration', 'resonance_x', 'resonance_y'].map((k) => [k, { available: true, reason: null }]),
 );
+
+/** The same on a gantry with `quad-gantry-level`. */
+export const CAPS_GANTRY = {
+  ...CAPS_ALL,
+  z_tilt: { available: false, reason: 'no `z-tilt` in the printer config' },
+  quad_gantry_level: { available: true, reason: null },
+};
 
 export const eddyBase = ALL['calibration.eddy'] as unknown as EddyCalibrationObj;
 const toolhead = ALL.toolhead as unknown as ToolheadObj;

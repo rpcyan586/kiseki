@@ -236,7 +236,7 @@ you left it.
 | Heaters | Choose the heater and the method, set the target, watch it run, read the result. |
 | Eddy probe | Home X and Y, start the session, lower the nozzle onto paper with the Z keys, wait for the sweep, home Z. |
 | Load cell | Read it at rest and pressed, home, measure the delay, home Z again. |
-| Level Z | One button: levels Z, then homes it. |
+| Level Z | One button: levels Z with `Z_TILT_ADJUST` or `QUAD_GANTRY_LEVEL`, whichever the config is set up for, then homes it. |
 | Bed mesh | Measure or clear the mesh; the grid shows it from above. |
 | Input shaper | Choose X or Y, measure it, apply the result to that axis. |
 
@@ -275,15 +275,16 @@ before you home with it.
 ### What is listed
 
 Calibrate lists only what the printer can do, as the daemon reports it:
-Bed mesh needs a `bed-mesh` in the config, Level Z a `z-tilt`, Eddy probe
-an eddy probe, Load cell a load cell that is the Z probe, and Input
-shaper an accelerometer measuring X or Y in `resonance-test`. Heaters is
-always listed. On the input shaper page an axis the config does not
-measure has its Measure button disabled, with the reason in the note. A
-config reload that removes the page being shown returns Calibrate to its
-first page. A daemon that does not say what the printer can do, or a
-config that does not load, leaves the others listed; Eddy probe and Load
-cell appear only once the daemon reports that probe.
+Bed mesh needs a `bed-mesh` in the config, Level Z a `z-tilt` or
+`quad-gantry-level`, Eddy probe an eddy probe, Load cell a load cell
+that is the Z probe, and Input shaper an accelerometer measuring X or Y
+in `resonance-test`. Heaters is always listed. On the input shaper page
+an axis the config does not measure has its Measure button disabled,
+with the reason in the note. A config reload that removes the page being
+shown returns Calibrate to its first page. A daemon that does not say
+what the printer can do, or a config that does not load, leaves the
+others listed; Eddy probe and Load cell appear only once the daemon
+reports that probe.
 
 [Calibration](11-calibration.md) says what each procedure does.
 
