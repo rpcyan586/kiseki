@@ -79,6 +79,7 @@ mod shaping_limits;
 mod single_approach;
 mod slow_uplink;
 mod stall_tune;
+mod stepper_move;
 mod sv06_ace;
 mod telemetry;
 mod thermal;

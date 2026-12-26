@@ -970,6 +970,109 @@ impl Inner {
         }
     }
 
+    /// The motor of `stepper`; without one the error lists the names.
+    pub(crate) fn stepper_named(&self, op: &str, stepper: &str) -> Result<usize, MachineError> {
+        let mut all = self.motors.iter().map(|m| m.stepper.as_str());
+        all.clone().position(|s| s == stepper).ok_or_else(|| {
+            let names: Vec<&str> = all.by_ref().collect();
+            MachineError::Refused(format!(
+                "{op}: there is no stepper `{stepper}` ({})",
+                names.join(", ")
+            ))
+        })
+    }
+
+    /// [`crate::Machine::stepper_buzz`] under the lock.
+    pub(crate) fn stepper_buzz(&mut self, stepper: &str) -> Result<(), MachineError> {
+        const OP: &str = "stepper-buzz";
+        let i = self.stepper_named(OP, stepper)?;
+        let axes: Vec<(Axis, f64)> = Axis::ALL
+            .into_iter()
+            .filter_map(|a| Some((a, self.axis_share(i, a).ok().filter(|s| *s != 0.0)?)))
+            .collect();
+        // Up for a Z motor, whichever way its share counts. A belt motor
+        // and the extruder's go by their own direction.
+        let (axis, by) = match axes[..] {
+            [(a, share)] if self.motors[i].e == 0.0 => (Some(a), share * crate::BUZZ_MM),
+            _ => (None, crate::BUZZ_MM),
+        };
+        // Whole microsteps, the same number there as back.
+        let spm = self.motors[i].spm;
+        let by = (by * spm).round() / spm;
+        for _ in 0..crate::BUZZ_CYCLES {
+            self.apply_corrections(OP, axis, &[(i, by)], crate::STEPPER_MOVE_SPEED)?;
+            if let Err(e) = self.apply_corrections(OP, axis, &[(i, -by)], crate::STEPPER_MOVE_SPEED)
+            {
+                // It stands off its place, and that is counted.
+                for (a, _) in &axes {
+                    self.homed[a.index()] = false;
+                }
+                return Err(e);
+            }
+            let clk = self.clock();
+            let from = clk.now();
+            loop {
+                self.probe_abort_point(OP)?;
+                let left = crate::BUZZ_PAUSE.saturating_sub(clk.elapsed(from));
+                if left.is_zero() {
+                    break;
+                }
+                self.wait_serviced(left.min(std::time::Duration::from_millis(20)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`crate::Machine::force_move_stepper`] under the lock.
+    pub(crate) fn force_move_stepper(
+        &mut self,
+        stepper: &str,
+        distance: f64,
+        speed: f64,
+    ) -> Result<(Axis, f64), MachineError> {
+        const OP: &str = "force-move";
+        let refused = |m: String| MachineError::Refused(format!("{OP}: {m}"));
+        let i = self.stepper_named(OP, stepper)?;
+        if self.motors[i].e != 0.0 {
+            return Err(refused(format!("stepper `{stepper}` drives no axis")));
+        }
+        let mut drives = Vec::new();
+        for a in Axis::ALL {
+            let share = self.axis_share(i, a).map_err(refused)?;
+            if share != 0.0 {
+                drives.push((a, share));
+            }
+        }
+        let (axis, share) = match drives[..] {
+            [one] => one,
+            [] => return Err(refused(format!("stepper `{stepper}` drives no axis"))),
+            _ => {
+                return Err(refused(format!(
+                    "stepper `{stepper}` drives more than one axis, so by itself it moves the toolhead along neither: move an axis (X=, Y=)"
+                )));
+            }
+        };
+        let others = self.kin.axis_motors(axis).len() > 1;
+        if others && distance.abs() > crate::STEPPER_MOVE_MAX {
+            return Err(refused(format!(
+                "{distance} mm is too far for `{stepper}` alone: {axis} has other motors, and moving one of them racks the mechanics; at most {} mm at a time",
+                crate::STEPPER_MOVE_MAX
+            )));
+        }
+        // Whole microsteps, the same number there as back.
+        let spm = self.motors[i].spm;
+        let d = (share * distance * spm).round() / spm;
+        if d == 0.0 {
+            return Err(refused(format!(
+                "{distance} mm is less than half a microstep of `{stepper}`: nothing to move"
+            )));
+        }
+        // An error that is no fault moved nothing.
+        let moved = self.apply_corrections(OP, Some(axis), &[(i, d)], speed)?;
+        self.homed[axis.index()] = false;
+        Ok((axis, moved.first().map_or(0.0, |m| m / share)))
+    }
+
     /// One triggered approach of `d` mm; sets the axis reference from the
     /// trigger. Backs off once if the endstop is already triggered.
     #[allow(clippy::too_many_arguments)]

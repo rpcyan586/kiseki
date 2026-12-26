@@ -1111,7 +1111,8 @@ its corrections the wrong way. A bed that is not flat between the points
 has the 1 mm margin.
 
 They do not hold for a motor that turns the wrong way in every move. That
-is checked once, by hand, before the first homing.
+is checked once, by hand, before the first homing ("One motor by itself"
+below).
 
 **With the eddy probe.** `T` is 0, because the coil touches nothing.
 Undo and correction are as above. The passes differ:
@@ -1168,11 +1169,29 @@ correction the run undoes its corrections. With `guard-height "off"` the
 travels are plain moves, and the clearances above still hold. The first
 pass still stops on the coil.
 
+**One motor by itself.** `Machine::force_move_stepper` (`FORCE_MOVE
+STEPPER= DISTANCE=`) moves one motor of any axis through
+`Inner::apply_corrections`, in whole microsteps. The motor group is split
+and joined as for a correction. A Z motor's move is added to
+`Inner::zt_skew`, the count that Z tilt holds against `max-skew`, so there
+and back again counts as nothing. When a Z motor stops part way the count
+is unknown, and levelling is refused until the motors have been released.
+A stepper that drives no axis or more than one is refused. The axis is
+unhomed.
+
+`Machine::stepper_buzz` (`STEPPER_BUZZ STEPPER=`) goes through the same
+path, 1 mm there and back at 2 mm/s and 750 ms of rest, five times. It
+takes a motor of no axis or of several too. It enables the machine first
+when the motors are off. The way back is the same number of microsteps, so
+the axes keep their homing and `zt_skew` its value. An abort is served in a
+move and, every 20 ms, in a rest. Both fault the machine.
+
 The simulator moves the four corners independently (`SimGantry`), with
 start heights (`SimOptions::gantry_corners`) and a motor that takes
 corrections the wrong way (`SimPrinter::reverse_gantry_corrections`).
 
 Tests: `crates/kiseki-machine/tests/integration/gantry_level.rs`,
+`crates/kiseki-machine/tests/integration/stepper_move.rs`,
 `crates/kiseki-config/tests/gantry_level.rs`,
 `crates/kiseki-gcode/tests/integration/mesh.rs`.
 
@@ -2158,9 +2177,10 @@ correlates the two must add `D` ([monitor.md](monitor.md)).
 flags between lines, macro steps and arc chords, and every 100 ms in a
 heat wait, while paused, and while it waits for queued motion to run out:
 after the last line and before a command that waits for the queue (`M400`,
-M109/M190, `G28`, `M17`, `M18`/`M84`, `FORCE_MOVE`, `Z_TILT_ADJUST`,
-`QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`, `BED_MESH_CLEAR`, the
-StallGuard tune), which the runner drains first (`Runner::drain`, `begin_drain`, `poll_drain`; K-819).
+M109/M190, `G28`, `M17`, `M18`/`M84`, `FORCE_MOVE`, `STEPPER_BUZZ`,
+`Z_TILT_ADJUST`, `QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`,
+`BED_MESH_CLEAR`, the StallGuard tune), which the runner drains first
+(`Runner::drain`, `begin_drain`, `poll_drain`).
 Pressure advance and shaper changes keep their own wait. A pause asked
 during a drain pauses there; resume goes on with it (after the last line
 the job ends Done).

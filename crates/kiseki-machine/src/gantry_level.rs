@@ -65,8 +65,7 @@ const AT_SCAN_HEIGHT: f64 = 0.1;
 const LEAST_CORRECTION: f64 = 0.05;
 
 /// How to see which motor is at which corner.
-const MOVE_ONE_MOTOR: &str =
-    "Check which motor is at which corner of the gantry, and that each lifts its own corner";
+const MOVE_ONE_MOTOR: &str = "Run `STEPPER_BUZZ STEPPER=<name>` for each Z motor and watch that its own corner goes up first, then down";
 
 /// What one run changes of the config's settings (`QUAD_GANTRY_LEVEL`'s
 /// parameters); `None` keeps the config's.
@@ -966,7 +965,7 @@ impl Inner {
     fn gantry_level_move(&mut self, l: &Level, d: &[f64; 4]) -> Result<[f64; 4], MachineError> {
         let corr: Vec<(usize, f64)> = l.motors.iter().copied().zip(*d).collect();
         let speed = self.cfg.probing.probe_speed;
-        let moved = self.apply_corrections(OP, &corr, speed)?;
+        let moved = self.apply_corrections(OP, Some(Axis::Z), &corr, speed)?;
         Ok(std::array::from_fn(|i| {
             moved.get(i).copied().unwrap_or(0.0)
         }))

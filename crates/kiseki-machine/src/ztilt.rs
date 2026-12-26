@@ -355,7 +355,9 @@ impl Inner {
     /// distance, together, then fold the moved microsteps into the motor's
     /// `offset_mm` so logical Z is unchanged. Returns what each moved (whole
     /// microsteps). `op` names the procedure in a fault (also the quad
-    /// gantry level's, `crate::gantry_level`).
+    /// gantry level's, `crate::gantry_level`). `FORCE_MOVE STEPPER=` moves
+    /// one motor of any `axis` through here ([`Inner::force_move_stepper`]),
+    /// `STEPPER_BUZZ` also one that drives no axis or several (`None`).
     ///
     /// The motors move in one move under one profile, so the bed under
     /// the parked nozzle goes linearly from where it stood to where the
@@ -369,6 +371,7 @@ impl Inner {
     pub(crate) fn apply_corrections(
         &mut self,
         op: &str,
+        axis: Option<Axis>,
         corr: &[(usize, f64)],
         speed: f64,
     ) -> Result<Vec<f64>, MachineError> {
@@ -394,7 +397,12 @@ impl Inner {
                 Err(Err(lost)) => return Err(self.fault_lost(lost)),
             };
             // Planned after the split: its limit binds the move.
-            let (v, a) = self.limits(None, [0.0, 0.0, 1.0], speed, None);
+            let (v, a) = self.limits(
+                None,
+                Axis::ALL.map(|a| f64::from(u8::from(Some(a) == axis))),
+                speed,
+                None,
+            );
             let prof = planner::plan(dist, v, a);
             let r = prof
                 .map_err(MachineError::Refused)
@@ -403,7 +411,9 @@ impl Inner {
                 if matches!(e, MachineError::Faulted(_)) {
                     // Stopped part way: what the motors kept is unknown.
                     // The group stays split until `recover` joins it.
-                    self.zt_skew = None;
+                    if axis == Some(Axis::Z) {
+                        self.zt_skew = None;
+                    }
                 } else if let Err(why) = self.rejoin(&split) {
                     // Refused before anything moved, and the join after
                     // it failed: the machine cannot stay Ready split.
@@ -422,6 +432,10 @@ impl Inner {
             moved.push(d);
             if let Some(acc) = self.zt_skew.as_mut() {
                 acc[i] += d;
+                // There and back again is nothing, not a rounding error.
+                if acc[i].abs() < 1e-9 {
+                    acc[i] = 0.0;
+                }
             }
         }
         if let Err(why) = self.rejoin(&split) {
@@ -432,11 +446,14 @@ impl Inner {
                 .zip(&moved)
                 .map(|(&(i, _), d)| format!("{} {:+.4} mm", self.motors[i].stepper, d))
                 .collect();
-            self.homed[2] = false;
+            let unhomed = axis.map_or(String::new(), |a| {
+                self.homed[a.index()] = false;
+                format!(", {a} is not homed")
+            });
             return Err(self.fault_lost(crate::machine::Lost {
                 device: None,
                 reason: format!(
-                    "{op}: {why}; this correction was applied ({}), Z is not homed",
+                    "{op}: {why}; this correction was applied ({}){unhomed}",
                     list.join(", ")
                 ),
             }));
@@ -782,7 +799,7 @@ impl Inner {
                 r = self.zt_park(g, z, v);
             }
         }
-        let r = r.and_then(|()| self.apply_corrections("Z tilt", &undo, speed));
+        let r = r.and_then(|()| self.apply_corrections("Z tilt", Some(Axis::Z), &undo, speed));
         match r {
             Ok(_) => {
                 for (k, d) in run.phase.iter_mut().enumerate() {
@@ -1106,7 +1123,8 @@ impl Inner {
                 self.zt_abort_point()?;
                 let corr: Vec<(usize, f64)> =
                     g.motors.iter().copied().zip(step.iter().copied()).collect();
-                let moved = match self.apply_corrections("Z tilt", &corr, corr_speed) {
+                let moved = match self.apply_corrections("Z tilt", Some(Axis::Z), &corr, corr_speed)
+                {
                     Ok(m) => m,
                     Err(e @ MachineError::Faulted(_)) => return Err(e),
                     Err(e) => {
@@ -1158,7 +1176,7 @@ impl Inner {
             }
             self.zt_abort_point()?;
             let corr: Vec<(usize, f64)> = g.motors.iter().copied().zip(c.iter().copied()).collect();
-            let moved = match self.apply_corrections("Z tilt", &corr, corr_speed) {
+            let moved = match self.apply_corrections("Z tilt", Some(Axis::Z), &corr, corr_speed) {
                 Ok(m) => m,
                 Err(e @ MachineError::Faulted(_)) => return Err(e),
                 Err(e) => return Err(self.zt_fail(g, run, format!("correction refused: {e}"))),

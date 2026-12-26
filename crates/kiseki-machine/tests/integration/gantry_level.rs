@@ -25,7 +25,7 @@ const TRIGGER: f64 = 2.0;
 
 /// The SV08 with a probe 25 mm behind the nozzle that triggers 2 mm above
 /// the bed, and `edits` applied.
-fn cfg(test: &str, edits: &[(&str, &str)]) -> PrinterConfig {
+pub(crate) fn cfg(test: &str, edits: &[(&str, &str)]) -> PrinterConfig {
     let mut t =
         std::fs::read_to_string(root().join("configs/sim/sovol-sv08-burst-groups.kdl")).unwrap();
     for (a, b) in [
@@ -292,7 +292,7 @@ fn swapped(a: usize, b: usize, start: [f64; 4]) {
         )
     };
     assert!(s.contains(&pair(a.min(b), a.max(b))), "{what}: {s}");
-    assert!(s.contains("Check which motor"), "{what}: {s}");
+    assert!(s.contains("STEPPER_BUZZ STEPPER="), "{what}: {s}");
     assert_eq!(corrections(&ev), 1, "{what}");
     let after = corners(&real, &sim, start);
     assert!(

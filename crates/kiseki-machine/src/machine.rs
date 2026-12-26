@@ -32,6 +32,19 @@ use std::time::{Duration, Instant};
 /// `speed` to override it).
 pub const FORCE_MOVE_SPEED: f64 = 5.0;
 
+/// Default speed of [`Machine::force_move_stepper`], mm/s.
+pub const STEPPER_MOVE_SPEED: f64 = 2.0;
+/// One move of [`Machine::stepper_buzz`], mm.
+pub(crate) const BUZZ_MM: f64 = 1.0;
+/// How often [`Machine::stepper_buzz`] moves there and back.
+pub(crate) const BUZZ_CYCLES: usize = 5;
+/// The pause after each time.
+pub(crate) const BUZZ_PAUSE: Duration = Duration::from_millis(750);
+
+/// Furthest one [`Machine::force_move_stepper`] moves a motor of an axis
+/// with several, mm.
+pub const STEPPER_MOVE_MAX: f64 = 5.0;
+
 /// Machine life cycle (see `docs/host-architecture.md`, "Machine").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -2665,6 +2678,82 @@ impl Machine {
         g.eddy_probe_refuse_xy("force-move", v[0] != 0.0 || v[1] != 0.0)?;
         self.forget_tail();
         g.force_move(v, speed)
+    }
+
+    /// Move one stepper by itself (G-code `FORCE_MOVE STEPPER= DISTANCE=`,
+    /// daemon `machine.force_move`): `distance` mm along the axis it
+    /// drives, + in the axis's + direction, the axis's other motors
+    /// standing still. Homed or not and without limit checks, as
+    /// [`Machine::force_move`]; the axis becomes unhomed. Refused for a
+    /// stepper that drives no axis or more than one (a CoreXY belt motor),
+    /// and beyond [`STEPPER_MOVE_MAX`] where the axis has other motors: it
+    /// racks the mechanics. `speed` mm/s, default [`STEPPER_MOVE_SPEED`].
+    /// Returns the axis and what the motor moved, mm (whole microsteps). A
+    /// Z motor's move counts as a levelling correction (`max-skew`).
+    pub fn force_move_stepper(
+        &self,
+        stepper: &str,
+        distance: f64,
+        speed: Option<f64>,
+    ) -> Result<(Axis, f64), MachineError> {
+        const WHAT: &str = "force-move";
+        let _busy = self.hold_busy();
+        let speed = speed.unwrap_or(STEPPER_MOVE_SPEED);
+        if !(speed.is_finite() && speed > 0.0) {
+            return Err(MachineError::Refused(format!(
+                "{WHAT} speed={speed}: must be a finite speed above 0 mm/s"
+            )));
+        }
+        if !distance.is_finite() {
+            return Err(MachineError::Refused(format!(
+                "{WHAT} distance={distance}: not a number"
+            )));
+        }
+        self.wait_idle()?;
+        let mut g = lock(&self.inner);
+        g.require_ready(WHAT)?;
+        g.begin_op()?;
+        // A calibration sweep needs the gantry as it stands.
+        g.eddy_probe_refuse_xy(WHAT, true)?;
+        self.forget_tail();
+        g.last_dir = None;
+        g.seg_budget.reset();
+        g.force_move_stepper(stepper, distance, speed)
+    }
+
+    /// Show which motor `stepper` is and which way it turns (G-code
+    /// `STEPPER_BUZZ`): five times 1 mm in its axis's + direction and
+    /// back at [`STEPPER_MOVE_SPEED`], then 750 ms of rest, every other
+    /// motor holding. A motor that drives no axis or several goes in its own
+    /// positive direction. It ends on the microstep it began on, so every
+    /// axis keeps its homing. Motors that are off are all switched on first
+    /// and stay on: `true`.
+    pub fn stepper_buzz(&self, stepper: &str) -> Result<bool, MachineError> {
+        const WHAT: &str = "stepper-buzz";
+        let _busy = self.hold_busy();
+        let off = {
+            let g = lock(&self.inner);
+            // Before any motor is switched on.
+            g.stepper_named(WHAT, stepper)?;
+            g.eddy_probe_refuse_xy(WHAT, true)?;
+            g.state == State::Configured
+        };
+        if off {
+            self.enable()?;
+        }
+        self.wait_idle()?;
+        let mut g = lock(&self.inner);
+        g.require_ready(WHAT)?;
+        if !off {
+            // `enable` began one: an abort since then stays seen.
+            g.begin_op()?;
+            g.eddy_probe_refuse_xy(WHAT, true)?;
+        }
+        self.forget_tail();
+        g.last_dir = None;
+        g.seg_budget.reset();
+        g.stepper_buzz(stepper)?;
+        Ok(off)
     }
 
     /// Move the toolhead in a straight line to `target` (absent axes keep

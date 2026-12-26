@@ -120,10 +120,11 @@ pub use machine::{
     ClearedFault, DeviceEnd, DeviceStatus, DrainTicket, EndstopStatus, FORCE_MOVE_SPEED,
     HaltPendingHold, Machine, MachineLink, MachineOptions, MotorGroupStatus, MotorPosition,
     MoveReport, OpenOptions, PidCalibration, Position, RANGE_WAIT_MAX, RANGE_WAIT_POLL, RangeWait,
-    RecoverGate, ShapedLimits, Shapers, State, Status, TempWait, TemperatureSource, ToolheadLimits,
-    can_ids, check_port_baud, claim_devices, device_claims, lock_out_cause, open_links,
-    open_links_report, open_links_with, pid_config_text,
+    RecoverGate, STEPPER_MOVE_MAX, STEPPER_MOVE_SPEED, ShapedLimits, Shapers, State, Status,
+    TempWait, TemperatureSource, ToolheadLimits, can_ids, check_port_baud, claim_devices,
+    device_claims, lock_out_cause, open_links, open_links_report, open_links_with, pid_config_text,
 };
+pub(crate) use machine::{BUZZ_CYCLES, BUZZ_MM, BUZZ_PAUSE};
 pub use queue::{
     ActionContext, AllowExtrusion, CapturedMove, ExtrusionGuard, MAX_PLANNED_AHEAD, MotionStats,
     PENDING_AHEAD, PeriodicTask, PrintAction, QueueHealth, QueueOptions,

@@ -469,6 +469,26 @@ fn swapped_pivots_diverge_with_noise() {
     sim.stop();
 }
 
+/// What one motor was moved by itself counts towards max-skew: the run that
+/// takes it back brings the count to nothing, and is not refused for the
+/// 3 mm it corrects.
+#[test]
+fn a_motor_moved_by_itself_counts_towards_max_skew() {
+    let cfg = trident("skew-hand", |t| t.replace("max-skew 4 ", "max-skew 2 "));
+    let (m, sim) = up(&cfg, &tilted([0.0; 3], 0.0));
+    let q = cfg.z_tilt.as_ref().unwrap().pivots[0].0;
+    let name = cfg.steppers[q].name.clone();
+    for d in [0.7, 1.3, -2.0, 3.0] {
+        m.force_move_stepper(&name, d, None).unwrap();
+    }
+    m.home(&[]).unwrap();
+    let r = run(&m).0.unwrap();
+    let c: Vec<f64> = r.total.iter().map(|t| t.1).collect();
+    assert!((c[0] - c[1] + 3.0).abs() < 0.05, "{c:?}");
+    m.shutdown().unwrap();
+    sim.stop();
+}
+
 /// Racking across runs: the corrections accumulated since the motors were
 /// last released may differ by at most max-skew; a run past it is refused
 /// before moving; releasing the motors resets the count.
