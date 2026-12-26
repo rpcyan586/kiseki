@@ -34,6 +34,7 @@ pub mod contain;
 pub mod devices;
 mod driver_reg;
 mod error;
+mod gantry_level;
 mod guard;
 mod health;
 mod history;
@@ -97,6 +98,7 @@ mod toolhead;
 pub use toolhead::ExtruderState;
 pub mod trajectory;
 pub mod ztilt;
+pub use gantry_level::{CorrectionLimit, GantryLevelEvent, GantryLevelParams, GantryLevelReport};
 pub use ztilt::{ZTiltEvent, ZTiltReport};
 
 pub use driver_reg::DriverRegister;

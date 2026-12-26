@@ -165,6 +165,11 @@ pub struct SimOptions {
     /// [`SimPrinter::bed_gap`]. Both simulated probes see it (the switch
     /// probe when it is the Z endstop, the eddy probe at its coil).
     pub bed_tilt: [f64; 3],
+    /// With `quad-gantry-level`: the gap each corner of the gantry starts
+    /// with on equal Z motors, mm, in the order of
+    /// [`kiseki_config::gantry_level::CORNERS`] (default 0: level). Between
+    /// the corners it is bilinear, so four free values tilt and twist it.
+    pub gantry_corners: [f64; 4],
     /// A non-planar bed surface on top of the tilt (default flat).
     pub bed_surface: BedSurface,
     /// Switch-probe trigger noise (Z endstop): uniform ±
@@ -324,8 +329,58 @@ fn schedule_plant(
 /// 0.02 mm between two events).
 const NOZZLE_TRACK_NS: u64 = 100_000;
 
+/// The least gaps to the bed under the nozzle and under the probe while the
+/// printer did one kind of move ([`SimPrinter::take_least_gaps`]), mm;
+/// infinite where it made none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeastGaps {
+    /// While X or Y moved.
+    pub travel: (f64, f64),
+    /// With `quad-gantry-level`, while its motors moved apart: a correction
+    /// or an undo.
+    pub apart: (f64, f64),
+}
+
+const NO_GAPS: LeastGaps = LeastGaps {
+    travel: (f64::INFINITY, f64::INFINITY),
+    apart: (f64::INFINITY, f64::INFINITY),
+};
+
+/// [`LeastGaps`] so far, and where the motors were at the last event.
+#[derive(Debug)]
+struct GapTrack {
+    least: LeastGaps,
+    last: Option<([f64; 3], [f64; 4])>,
+}
+
+impl GapTrack {
+    fn see(&mut self, bed: &Bed, phys: &Phys, bed_z: f64) {
+        let mm = phys.motor_mm();
+        let at = phys.toolhead_at(&mm);
+        let z = bed.gantry.as_ref().map_or([0.0; 4], |g| {
+            g.motors.map(|i| mm.get(i).copied().unwrap_or(0.0))
+        });
+        // Each motor against the first: a common move changes nothing.
+        let apart = z.map(|v| v - z[0]);
+        if let Some((was, were)) = self.last.replace((at, apart)) {
+            let gaps = (bed.gap_at(phys, (0.0, 0.0)) - bed_z, bed.gap(phys) - bed_z);
+            let least = |l: &mut (f64, f64)| *l = (l.0.min(gaps.0), l.1.min(gaps.1));
+            if (at[0] - was[0]).hypot(at[1] - was[1]) > 1e-9 {
+                least(&mut self.least.travel);
+            }
+            // More than the step the motors of a common move are apart by.
+            if (0..4).any(|i| (apart[i] - were[i]).abs() > 1e-9)
+                && (0..4).any(|i| (apart[i]).abs() > 0.01)
+            {
+                least(&mut self.least.apart);
+            }
+        }
+    }
+}
+
 /// The nozzle-gap tracker's event at world time `at`, then the next one,
 /// while `alive` exists.
+#[allow(clippy::too_many_arguments)]
 fn schedule_nozzle_track(
     world: Arc<kiseki_time::World>,
     alive: std::sync::Weak<()>,
@@ -333,6 +388,7 @@ fn schedule_nozzle_track(
     phys: Arc<Phys>,
     bed_z: f64,
     min: Arc<Mutex<f64>>,
+    gaps: Arc<Mutex<GapTrack>>,
     at: u64,
 ) {
     let w2 = world.clone();
@@ -344,7 +400,10 @@ fn schedule_nozzle_track(
         if let Ok(mut m) = min.lock() {
             *m = m.min(gap);
         }
-        schedule_nozzle_track(w2, alive, bed, phys, bed_z, min, at + NOZZLE_TRACK_NS);
+        if let Ok(mut g) = gaps.lock() {
+            g.see(&bed, &phys, bed_z);
+        }
+        schedule_nozzle_track(w2, alive, bed, phys, bed_z, min, gaps, at + NOZZLE_TRACK_NS);
     });
 }
 
@@ -633,6 +692,7 @@ impl Default for SimOptions {
             load_cell_chip_rate_sps: None,
             bed_z: 0.0,
             bed_tilt: [0.0; 3],
+            gantry_corners: [0.0; 4],
             bed_surface: BedSurface::default(),
             probe_noise: 0.0,
             tx: None,
@@ -806,7 +866,37 @@ fn drives_toolhead(kin: &Kinematics, at: &[f64]) -> Vec<bool> {
         .collect()
 }
 
-/// The bed: with `z-tilt` a plane carried by the Z motors at their
+/// The gantry of `quad-gantry-level`: its corners move independently, each
+/// with its motor.
+#[derive(Debug, Clone)]
+struct SimGantry {
+    shape: kiseki_config::gantry_level::Gantry,
+    /// Stepper index per corner.
+    motors: [usize; 4],
+    /// [`SimOptions::gantry_corners`].
+    start: [f64; 4],
+    /// The corner whose motor takes corrections the wrong way.
+    reversed: Arc<Mutex<Option<usize>>>,
+}
+
+impl SimGantry {
+    /// The gap the gantry makes at `(x, y)` over a flat bed.
+    fn gap(&self, mm: &[f64], at: (f64, f64)) -> f64 {
+        let mut c = self.motors.map(|i| mm.get(i).copied().unwrap_or(0.0));
+        let mean = c.iter().sum::<f64>() / 4.0;
+        if let Some(i) = self.reversed.lock().ok().and_then(|r| *r) {
+            // Corrections sum to zero, so the mean is the common Z.
+            c[i] = 2.0 * mean - c[i];
+        }
+        for (c, s) in c.iter_mut().zip(self.start) {
+            *c += s;
+        }
+        self.shape.height(&c, at)
+    }
+}
+
+/// The bed: with `quad-gantry-level` under a gantry on four corners
+/// ([`SimGantry`]), with `z-tilt` a plane carried by the Z motors at their
 /// pivots (two pivots: a gantry line, level across it; else at the
 /// toolhead's Z), plus a surface error (tilt and
 /// [`BedSurface`]).
@@ -814,6 +904,7 @@ fn drives_toolhead(kin: &Kinematics, at: &[f64]) -> Vec<bool> {
 struct Bed {
     /// (stepper index, pivot X, pivot Y); empty without `z-tilt`.
     pivots: Vec<(usize, f64, f64)>,
+    gantry: Option<SimGantry>,
     /// Shared: [`SimPrinter::set_bed_tilt`] changes it under a running
     /// printer.
     tilt: Arc<Mutex<[f64; 3]>>,
@@ -834,6 +925,11 @@ impl Bed {
         let mm = phys.motor_mm();
         let p = phys.toolhead_at(&mm);
         let (x, y) = (p[0] + offset.0, p[1] + offset.1);
+        let t = self.tilt.lock().map_or([0.0; 3], |t| *t);
+        let error = t[0] + t[1] * x + t[2] * y + self.surface.gap(x, y);
+        if let Some(g) = &self.gantry {
+            return g.gap(&mm, (x, y)) + error;
+        }
         let pts: Vec<(f64, f64, f64)> = self
             .pivots
             .iter()
@@ -841,8 +937,7 @@ impl Bed {
             .collect();
         let pv: Vec<(f64, f64)> = pts.iter().map(|q| (q.0, q.1)).collect();
         let pl = crate::ztilt::fit_bed(&pts, &pv).unwrap_or([p[2], 0.0, 0.0]);
-        let t = self.tilt.lock().map_or([0.0; 3], |t| *t);
-        pl[0] + pl[1] * x + pl[2] * y + t[0] + t[1] * x + t[2] * y + self.surface.gap(x, y)
+        pl[0] + pl[1] * x + pl[2] * y + error
     }
 }
 
@@ -871,6 +966,8 @@ pub struct SimPrinter {
     /// Lowest nozzle-to-bed gap under the NOZZLE seen
     /// ([`SimPrinter::min_nozzle_gap`]).
     min_nozzle: Arc<Mutex<f64>>,
+    /// [`SimPrinter::take_least_gaps`].
+    least_gaps: Arc<Mutex<GapTrack>>,
     /// The token the nozzle-gap tracker's event chain runs while alive
     /// (started by the first [`SimPrinter::reset_min_nozzle_gap`]).
     nozzle_track: Mutex<Option<Arc<()>>>,
@@ -1344,6 +1441,12 @@ impl SimPrinter {
                 .as_ref()
                 .map(|t| t.pivots.clone())
                 .unwrap_or_default(),
+            gantry: cfg.gantry_level.as_ref().map(|q| SimGantry {
+                shape: q.gantry,
+                motors: q.motors,
+                start: opts.gantry_corners,
+                reversed: Arc::default(),
+            }),
             tilt: Arc::new(Mutex::new(opts.bed_tilt)),
             surface: opts.bed_surface,
             offset: cfg.probe_xy_offset(),
@@ -1559,6 +1662,10 @@ impl SimPrinter {
                 bridging,
                 notes,
                 min_nozzle,
+                least_gaps: Arc::new(Mutex::new(GapTrack {
+                    least: NO_GAPS,
+                    last: None,
+                })),
                 nozzle_track: Mutex::new(None),
                 bed_z: opts.bed_z,
             },
@@ -1687,9 +1794,18 @@ impl SimPrinter {
             self.phys.clone(),
             self.bed_z,
             self.min_nozzle.clone(),
+            self.least_gaps.clone(),
             world.now_ns() + NOZZLE_TRACK_NS,
         );
         *t = Some(alive);
+    }
+
+    /// The least gaps of each kind of move since the last call, by the
+    /// tracker that the first [`SimPrinter::reset_min_nozzle_gap`] started.
+    pub fn take_least_gaps(&self) -> LeastGaps {
+        self.least_gaps
+            .lock()
+            .map_or(NO_GAPS, |mut g| std::mem::replace(&mut g.least, NO_GAPS))
     }
 
     /// Replace the bed surface error ([`SimOptions::bed_tilt`]) under the
@@ -1699,6 +1815,18 @@ impl SimPrinter {
             && let Ok(mut t) = b.tilt.lock()
         {
             *t = tilt;
+        }
+    }
+
+    /// The motor at `corner` (an index into
+    /// [`kiseki_config::gantry_level::CORNERS`]) follows a Z move of all
+    /// four, and from now on takes a correction the wrong way. Nothing
+    /// without `quad-gantry-level`.
+    pub fn reverse_gantry_corrections(&self, corner: usize) {
+        if let Some(g) = self.bed.as_ref().and_then(|b| b.gantry.as_ref())
+            && let Ok(mut r) = g.reversed.lock()
+        {
+            *r = Some(corner);
         }
     }
 

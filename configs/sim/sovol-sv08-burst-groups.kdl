@@ -3,12 +3,12 @@
 // toolhead board (STM32F103CB: the extruder), both on USB. The main board
 // runs the burst step output with the four Z motors as one motor group
 // (`docs/config.md` "Motor groups"): one schedule joined, four split for
-// Z tilt corrections.
+// the corrections of `quad-gantry-level`.
 //
 // A simulator config, not the owner's SV08: the boards' pins are the board
 // files', every printer value here (rotation distances, currents, limits,
-// positions, pivots, the probe on the Z limit input) is a stand-in chosen
-// for the simulator, not read from a real SV08.
+// positions, the bed area, the gantry's corners, the probe on the Z limit
+// input) is a stand-in chosen for the simulator, not read from a real SV08.
 //
 // Run it on the simulator:  ks-printer serve --config configs/sim/sovol-sv08-burst-groups.kdl --sim
 format-version 1
@@ -135,21 +135,22 @@ probing {
     sample-tolerance 0.02
 }
 
-// The bed on four lead screws, one per corner.
-z-tilt {
-    pivot "z1" -10 -10
-    pivot "z2" -10 360
-    pivot "z3" 360 360
-    pivot "z4" 360 -10
-    point 30 30
-    point 30 320
-    point 320 320
-    point 320 30
+// The printable area: a stand-in, not measured on a real SV08.
+bed-bounds {
+    min 0 0
+    max 350 350
+}
+
+// The gantry on four belts, one per corner. The corners are stand-ins too.
+quad-gantry-level {
+    gantry-min -10 -10
+    gantry-max 360 360
+    front-left "z1"
+    back-left "z2"
+    back-right "z3"
+    front-right "z4"
+    margin 15
     tolerance 0.025
-    max-iterations 5
-    max-correction 2
-    max-total-correction 4
-    max-skew 4
 }
 
 heater "hotend" output="tool:HE" sensor="tool:TH" {

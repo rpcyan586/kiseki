@@ -1004,6 +1004,127 @@ stationary readings at `scan-height`. The differences:
 Tests: `crates/kiseki-machine/tests/integration/ztilt.rs`, `ztilt_eddy.rs`,
 `crates/kiseki-gcode/tests/integration/mesh.rs`.
 
+### Quad gantry level
+
+`crates/kiseki-machine/src/gantry_level.rs`; config
+[config.md](config.md) "Quad gantry level".
+`Machine::quad_gantry_level(params, progress)` (`QUAD_GANTRY_LEVEL`). It
+needs X, Y and Z homed, is refused while motion is queued, and
+`Machine::abort` takes the fault path, all as for Z tilt. From Z tilt it
+uses only `Inner::apply_corrections`, which moves Z motors by separate
+amounts. The four Z motors run split for a correction when they are one
+motor group.
+
+**Model.** The gantry hangs from four motors. Each side rail is a line
+between its front and back corner, and the X beam is a line between the
+rails. A height between the corners is therefore bilinear,
+`a + b x + c y + d x y`, and the gantry can twist as well as tilt. A bed is
+described by its height at the four corners, `H_i`. A point `p` has a
+weight `w_i(p)` for each corner (`Gantry::weights`), and the bed there is
+`sum w_i(p) H_i`. The four readings, at the probe's positions, give the
+four `H_i` exactly (`Gantry::solver`).
+
+**Sign.** `+d` on a corner's motor raises that corner, so the gap between
+nozzle and bed grows by `w_i(p) d` at `p`. A larger `PointProbe::z` is a
+bed closer to the nozzle. A gap that grew reads as a lower bed, so
+corrections `d_i` turn `H_i` into `H_i - d_i`. The correction is `d_i =
+H_i - mean(H)`: every corner then reads the mean, and the four sum to
+zero.
+
+**Rounds.** A pass probes the four points. When the heights agree within
+`tolerance`, Z is homed again and the run is done. Otherwise the four
+corrections are made together. When one is over `max-correction`, all four
+are scaled by the same factor. A first pass that needs more than `retries`
+times `max-correction` at a corner is refused before anything moves, and Z
+stays homed. When `retries` corrections did not reach the tolerance, the
+run ends with an error that lists what is left at each corner. The
+corrections stay applied and Z is unhomed.
+
+**Prediction check.** Each reading after a correction is compared, as soon
+as it is taken, with the height the corrections predict there. The limit
+is a quarter of the largest move of that correction plus twice
+`sample-tolerance`. A reading beyond it, or a bed that is not found where
+it should be, undoes every correction of the run. The pass goes on first,
+because the heights of travel hold for any wiring, and four readings tell
+more than one. It ends at once after a guard stop, or when a bed reads
+higher than any wiring explains (`h + R s` below, plus the limit).
+`Level::suspects` then tries every single fault: two motors exchanged, one
+that turns the wrong way and one that does not turn. The message names the
+fault when only one fits the readings, lists them when several do, and
+otherwise says that the readings do not tell. A measurement that failed
+for another reason, such as a probe that is stuck, undoes the corrections
+too, and blames no motor.
+
+The undo is exact, in whole microsteps, so the Z reference holds again.
+When the undo fails or stops part way, Z is unhomed, the message says so,
+and after a partial undo the next run is refused until the motors have
+been released.
+
+**Heights and clearance.** Which motor really is at which corner, and
+which way it turns, is known only from the readings. The heights of
+travel must hold for any answer. If no motor moved more than `s`, the bed
+at `p` rose by at most `R s`, where `R` is the largest `sum |w_i|` over
+everywhere the nozzle and the probe go: 1 inside the gantry, a little more
+beyond it (`Gantry::reach`). Let `T` be the trigger height above the bed
+(the Z homing `position`, at least 0). "The bed at `p`" below is the
+higher of the bed under the nozzle and under the probe.
+
+* *First pass.* Travel is at `travel-height`, which is at least `T +
+  max-depth + 1 mm`. The bed is not known yet. It clears any bed that is
+  no further above the homing point's than `max-depth` allows it to be
+  below. A descent ends at most `max-depth` below the trigger position. A
+  bed that reads more than `max-depth` above the expected one ends the run.
+* *Descents of a switch probe.* A descent goes on until the probe triggers,
+  and the bed under the nozzle can be higher than under the probe. With
+  every corner within `max-depth` of the expected bed, both ways, the
+  difference is at most `2 max-depth (|ox| / width + |oy| / depth)` for
+  the probe's offset `ox`, `oy` and the gantry's size. `T` has to be 0.1 mm
+  more than that (`covered_depth`), so the nozzle keeps 0.1 mm. This is
+  checked when the config loads, and again when a run starts. Later
+  descents use the measured corners: a correction is made smaller until
+  the nozzle keeps 0.05 mm at every point, whichever motor is where
+  (`Level::descents_clear`). A gantry with a corner further out than
+  `max-depth` is outside this bound until the first pass has read that
+  corner. If it is tilted and not twisted, the nozzle came as near to the
+  bed when Z was homed.
+* *Correction.* Let the last pass have measured the bed at `h`. Z first
+  goes up to at least `h + R s + T + 1 mm`, and only then do the motors
+  move. The bed goes in a straight line from `h` to at most `h + R s`.
+* *Later passes.* Travel is at the predicted bed plus a gap of `lift`, or
+  `T + 2 R s + 1 mm` when that is more. The prediction is at least `h - R
+  s` and the bed at most `h + R s`, so at least `T + 1 mm` remains. Along
+  a slanted line a twisted bed rises above the straight line between the
+  ends by at most a quarter of `d dx dy`, and both ends are raised by that.
+  A descent ends 0.5 mm below the lowest reading the check accepts.
+* *Undo.* The bed goes in a straight line from where it is to where the
+  first pass measured it. Z first goes above both, using `h + R s` for
+  where it is, plus `T + 1 mm`.
+* *Homing Z again.* The reference is shifted by the corrections' effect at
+  the homing point, `sum w_i d_i`, and the ordinary homing follows on a
+  level gantry.
+
+A pass starts at the point where the last one ended, so after a correction
+the toolhead goes straight down over the point it stands on.
+
+The bounds hold for motors that are swapped, and for a motor that takes
+its corrections the wrong way. A bed that is not flat between the points
+has the 1 mm margin.
+
+They do not hold for a motor that turns the wrong way in every move. That
+is checked once, by hand, before the first homing.
+
+A probe that reads without descending needs another gap (`Level::gap`),
+the travel guard on its legs (`Inner::probe_travel`), and its own depth.
+An eddy probe is refused at load.
+
+The simulator moves the four corners independently (`SimGantry`), with
+start heights (`SimOptions::gantry_corners`) and a motor that takes
+corrections the wrong way (`SimPrinter::reverse_gantry_corrections`).
+
+Tests: `crates/kiseki-machine/tests/integration/gantry_level.rs`,
+`crates/kiseki-config/tests/gantry_level.rs`,
+`crates/kiseki-gcode/tests/integration/mesh.rs`.
+
 ### Bed mesh
 
 `crates/kiseki-machine/src/mesh.rs`; config [config.md](config.md) "Bed
@@ -1210,7 +1331,7 @@ not match: the config's group runs ungrouped, with a bring-up warning.
   or answered with a refusal of the test's choosing; off by default) and
   its fault injector (`SimHandle::fault_injector`), on precise-ring and
   on burst (the Trident's H7 main board; the SV08's F103 main board with
-  four Z, one inverted, from `configs/sim/sovol-sv08-burst-groups.kdl`).
+  four Z on a quad gantry, one inverted, from `configs/sim/sovol-sv08-burst-groups.kdl`).
   The host side is the same on both outputs: only the device's limit
   table differs.
 
@@ -1987,8 +2108,8 @@ flags between lines, macro steps and arc chords, and every 100 ms in a
 heat wait, while paused, and while it waits for queued motion to run out:
 after the last line and before a command that waits for the queue (`M400`,
 M109/M190, `G28`, `M17`, `M18`/`M84`, `FORCE_MOVE`, `Z_TILT_ADJUST`,
-`BED_MESH_CALIBRATE`, `BED_MESH_CLEAR`, the StallGuard tune), which the
-runner drains first (`Runner::drain`, `begin_drain`, `poll_drain`; K-819).
+`QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`, `BED_MESH_CLEAR`, the
+StallGuard tune), which the runner drains first (`Runner::drain`, `begin_drain`, `poll_drain`; K-819).
 Pressure advance and shaper changes keep their own wait. A pause asked
 during a drain pauses there; resume goes on with it (after the last line
 the job ends Done).

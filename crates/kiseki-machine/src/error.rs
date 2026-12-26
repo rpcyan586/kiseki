@@ -202,6 +202,10 @@ pub enum MachineError {
     /// which corrections stay applied and whether Z is still homed).
     #[error("z-tilt: {0}")]
     ZTilt(String),
+    /// Quad gantry levelling failed (the message says which corrections
+    /// stay applied and whether Z is still homed).
+    #[error("quad-gantry-level: {0}")]
+    GantryLevel(String),
     /// Measuring the bed at a point failed or was refused before motion
     /// (`crate::probe`): the text says where and why, and whether the bed
     /// was moved back up. Procedures that measure wrap it in their own

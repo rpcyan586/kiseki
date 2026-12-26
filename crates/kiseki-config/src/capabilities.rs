@@ -14,6 +14,7 @@
 
 use crate::accelerometer::AccelerometerConfig;
 use crate::eddy_probe::EddyProbeConfig;
+use crate::gantry_level::GantryLevelConfig;
 use crate::mesh::BedMeshConfig;
 use crate::probing::ProbeHeight;
 use crate::ztilt::ZTiltConfig;
@@ -168,6 +169,17 @@ pub fn z_tilt(cfg: &PrinterConfig) -> Result<&ZTiltConfig, String> {
     })?;
     probe(cfg)?;
     Ok(t)
+}
+
+/// Quad gantry levelling (`QUAD_GANTRY_LEVEL`): the config has
+/// `quad-gantry-level`, and [`probe`] holds.
+pub fn gantry_level(cfg: &PrinterConfig) -> Result<&GantryLevelConfig, String> {
+    let q = cfg.gantry_level.as_ref().ok_or_else(|| {
+        "no `quad-gantry-level` in the printer config (docs/config.md \"Quad gantry level\")"
+            .to_string()
+    })?;
+    probe(cfg)?;
+    Ok(q)
 }
 
 /// The eddy probe's calibration (`eddy.start`, `eddy.accept`,

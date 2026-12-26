@@ -123,6 +123,15 @@ impl BedProbe {
         }
     }
 
+    /// The same probe travelling (and starting its descents, or reading)
+    /// at `z`.
+    pub(crate) fn at_travel_z(mut self, z: f64) -> Self {
+        match &mut self {
+            BedProbe::Switch { lift: h, .. } | BedProbe::Eddy { scan_height: h, .. } => *h = z,
+        }
+        self
+    }
+
     pub(crate) fn offset(&self) -> (f64, f64) {
         match *self {
             BedProbe::Switch { offset, .. } | BedProbe::Eddy { offset, .. } => offset,
@@ -348,8 +357,8 @@ impl Inner {
             return String::new();
         }
         match self.probe_move_z(lift) {
-            Ok(()) => format!(" (bed moved back to Z{lift})"),
-            Err(e) => format!(" (moving back to Z{lift} failed too: {e})"),
+            Ok(()) => format!(" (bed moved back to Z{})", mm(lift)),
+            Err(e) => format!(" (moving back to Z{} failed too: {e})", mm(lift)),
         }
     }
 
@@ -601,7 +610,8 @@ impl Inner {
     ) -> Result<Vec<f64>, MachineError> {
         if load_cell.is_none() && self.endstop_state(Axis::Z)?.is_some_and(|e| e.2) {
             return Err(probe_err(format!(
-                "the probe reads triggered at Z{lift} before the descent: check the probe (stuck, wiring, `trigger=`)"
+                "the probe reads triggered at Z{} before the descent: check the probe (stuck, wiring, `trigger=`)",
+                mm(lift)
             )));
         }
         // Deepest descent: past the trigger position by `depth` (Z tilt:
@@ -743,7 +753,7 @@ impl Inner {
             }
             Outcome::NotTriggered => {
                 return Err(probe_err(format!(
-                    "the probe did not trigger within {travel:.2} mm of descent (down to {:.2}): no bed under the probe, a dead probe, or a bed tilted more than the probing depth (z-tilt max-correction, bed-mesh max-range) from the homing point (level it by hand first)",
+                    "the probe did not trigger within {travel:.2} mm of descent (down to {:.2}): no bed under the probe, a dead probe, or a bed tilted more than the probing depth (z-tilt max-correction, quad-gantry-level max-depth, bed-mesh max-range) from the homing point (level it by hand first)",
                     self.toolhead()?[2]
                 )));
             }

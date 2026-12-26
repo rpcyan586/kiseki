@@ -166,6 +166,7 @@ Image sizes and their budgets are in "Size" in
 | eddy travel guard | built | `docs/host-architecture.md` |
 | switch probe, `probe-at` | switch probe tested; `probe-at` built | `docs/triggered-stops.md` |
 | Z tilt, with a switch or eddy probe, with coarse steps, with two or more Z motors | tested with two motors and a load cell; built for a switch or eddy probe, coarse steps and three motors | `docs/host-architecture.md` |
+| quad gantry level (four Z motors), with a switch probe or load cell | built | `docs/host-architecture.md` |
 | bed mesh, whole bed or the print's region | tested | `docs/host-architecture.md` |
 | bed mesh scanned while moving, with the eddy probe | tested | `docs/eddy-probe.md` |
 | `force-move` | tested | `docs/host-architecture.md` |

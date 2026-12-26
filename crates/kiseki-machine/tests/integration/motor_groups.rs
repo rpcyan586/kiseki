@@ -192,13 +192,13 @@ type Fates = Arc<Mutex<Vec<(WireKey, VecDeque<RequestFate>)>>>;
 /// A test script on device 0's requests: each motor-group request and
 /// stream start is logged; the fates queued per key are used in order
 /// (then `Pass`).
-struct Script {
+pub(crate) struct Script {
     log: Log,
     fates: Fates,
 }
 
 impl Script {
-    fn install(sim: &SimPrinter, fates: Vec<(WireKey, Vec<RequestFate>)>) -> Script {
+    pub(crate) fn install(sim: &SimPrinter, fates: Vec<(WireKey, Vec<RequestFate>)>) -> Script {
         let log = Log::default();
         let fates = Arc::new(Mutex::new(
             fates
@@ -226,7 +226,7 @@ impl Script {
     }
 
     /// Every queued fate was used.
-    fn used_up(&self) -> bool {
+    pub(crate) fn used_up(&self) -> bool {
         self.fates.lock().unwrap().iter().all(|(_, q)| q.is_empty())
     }
 
@@ -261,7 +261,7 @@ impl Script {
     }
 }
 
-fn refuse(e: MotorGroupError) -> RequestFate {
+pub(crate) fn refuse(e: MotorGroupError) -> RequestFate {
     RequestFate::answer(&MotorGroupResult::Err(e))
 }
 
@@ -1849,13 +1849,13 @@ fn two_queue_runs_with_z() {
 /// simulator checks each member's net steps, not pins or ports), the
 /// firmware's limit table (2 split, 8 joined,
 /// ESTIMATES). Homing (Z on the main board's probe input, a triggered stop
-/// of the joined leader), Z moves, `Z_TILT_ADJUST` on a tilted bed (each
+/// of the joined leader), Z moves, `QUAD_GANTRY_LEVEL` on a tilted bed (each
 /// correction split, the members moving apart, capped at the split limit;
 /// joined after) and a print (belt samples above the split limit, at most
 /// the joined one): every motor's host position is the steps its pins
 /// played, the members move together while joined, no fault.
 #[test]
-fn sv08_burst_group_homes_tilts_and_prints() {
+fn sv08_burst_group_homes_levels_and_prints() {
     let t =
         std::fs::read_to_string(root().join("configs/sim/sovol-sv08-burst-groups.kdl")).unwrap();
     // Belts faster than the split limit allows: only the joined limit
@@ -1896,13 +1896,18 @@ fn sv08_burst_group_homes_tilts_and_prints() {
         mirror_holds(&m, &sim, &format!("Z {z}"));
         level(&m, &sim, &format!("Z {z}"));
     }
-    // Z tilt: the corrections move the members apart (split), capped at
+    // The gantry level: the corrections move the members apart (split), capped at
     // the split limit.
     let before = skew(&sim, &zs);
     let from = sim.device(0).outputs().step_log.len();
-    let r = m.z_tilt_adjust(&mut |_| {}).unwrap();
+    let r = m
+        .quad_gantry_level(&Default::default(), &mut |_| {})
+        .unwrap();
     println!("{r:?}");
-    assert!(r.total.iter().any(|(_, d)| *d != 0.0), "no correction ran");
+    assert!(
+        r.total.iter().any(|(_, _, d)| *d != 0.0),
+        "no correction ran"
+    );
     assert!(z_group(&m).joined);
     let tilted = skew(&sim, &zs);
     assert_ne!(tilted, before, "the members moved apart");
@@ -1918,7 +1923,7 @@ fn sv08_burst_group_homes_tilts_and_prints() {
             "follower sample above the split limit: {peak:?}"
         );
     }
-    mirror_holds(&m, &sim, "Z tilt");
+    mirror_holds(&m, &sim, "gantry level");
     // A print joined: belt samples above the split limit, the members
     // together.
     let from = sim.device(0).outputs().step_log.len();

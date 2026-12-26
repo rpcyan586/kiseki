@@ -3870,6 +3870,32 @@ impl Machine {
         g.stall_tune_run(axis, distance)
     }
 
+    /// Quad gantry levelling (`quad-gantry-level` in the config, G-code
+    /// `QUAD_GANTRY_LEVEL`): probe near the four corners, move the four Z
+    /// motors, repeat until the heights agree, then home Z again. `params`
+    /// changes settings for this run. Requirements, refusals and
+    /// [`Machine::abort`] as [`Machine::z_tilt_adjust`]. See
+    /// `crate::gantry_level`.
+    pub fn quad_gantry_level(
+        &self,
+        params: &crate::GantryLevelParams,
+        progress: &mut dyn FnMut(&crate::GantryLevelEvent),
+    ) -> Result<crate::GantryLevelReport, MachineError> {
+        const WHAT: &str = "level the gantry";
+        // As in `z_tilt_adjust`.
+        let _busy = self.hold_busy();
+        self.refuse_if_moving(WHAT)?;
+        let mut g = lock(&self.inner);
+        self.refuse_if_moving(WHAT)?;
+        g.require_ready(WHAT)?;
+        g.eddy_probe_refuse_xy(WHAT, true)?;
+        g.begin_op()?;
+        self.forget_tail();
+        g.last_dir = None;
+        g.seg_budget.reset();
+        g.gantry_level_run(params, progress)
+    }
+
     /// Z tilt levelling (`z-tilt` in the config, G-code `Z_TILT_ADJUST`):
     /// probe the points, correct each Z motor alone, repeat until the
     /// probed heights agree within the tolerance, then home Z again. X, Y

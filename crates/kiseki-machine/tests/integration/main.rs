@@ -37,6 +37,7 @@ mod extruder;
 mod failed_bringup;
 mod faulted_release;
 mod g28_unhome;
+mod gantry_level;
 mod halt;
 mod history;
 mod homing_halted;
