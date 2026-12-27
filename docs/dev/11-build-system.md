@@ -361,6 +361,7 @@ byte-identical and have the same id.
 | STM32H750VB (Sovol Zero main board) | `kiseki-fw-stm32` | `thumbv7em-none-eabihf` | `stm32h750vb` | `release`, or `release-small` at 128 KiB or less |
 | STM32H743VI (no board) | `kiseki-fw-stm32` | `thumbv7em-none-eabihf` | `stm32h743vi` | `release` |
 | STM32F103CB (Sovol Zero toolhead) | `kiseki-fw-stm32` | `thumbv7m-none-eabi` | `stm32f103cb` | `release-small` at 128 KiB or less, else `release` |
+| STM32F042G6 (Cartographer V3) | `kiseki-fw-f042` | `thumbv6m-none-eabi` | `stm32f042g6` | `release-tiny` |
 | RP2040 (BTT Eddy USB) | `kiseki-fw-rp` | `thumbv6m-none-eabi` | `rp2040` | `release` |
 
 Every STM32G0B1 package is one die, so `cargo fw` builds all of them with
@@ -375,6 +376,7 @@ board file's `flash-kib` says. The targets need
 |---|---|---|
 | `release` | 2 (speed), fat LTO, one codegen unit | boards with more than 128 KiB of flash |
 | `release-small` | `s` (size) for the firmware and its dependencies; `kiseki-motion-eval` stays at 2 | boards with 128 KiB or less |
+| `release-tiny` | `z` (smallest) for everything | the STM32F042 |
 
 `build.rs` reads the level Cargo built with and fails if it does not fit
 the board's flash size.

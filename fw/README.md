@@ -58,6 +58,15 @@ fw/
     src/ldc1612.rs       LDC1612 driver seams on embassy-rp I2C (bus port, fw-core hand-off) for fw-support's shared task
     src/status.rs        watchdog feed, LED, reset cause
     (rtd.rs, outbox.rs, usb_link_common.rs, can_link_common.rs and logger.rs: the STM32 crate's files, by #[path])
+  kiseki-fw-f042/        STM32F042 firmware crate: a sensor-only device in one loop on register-level drivers ("STM32F042" below)
+    build.rs             options and board file -> board.rs (pins, link, hash), what the image refuses, size budget
+    memory.x             the 24 KiB behind Katapult; SRAM: vectors, stack, statics, Katapult's request
+    src/main.rs          start-up and the loop
+    src/chip.rs          clocks and the crystal check, watchdog, vectors in SRAM, reference clock output, held pins, reset into Katapult
+    src/can.rs, usb.rs   the link, one per image: bxCAN or the USB block
+    src/i2c.rs           the LDC1612's bus for fw-support's `ldc1612_poll`
+    src/outbox.rs        transmit queue
+    src/mem.rs           the names under which the compiler calls fw-support's `small_mem`
   kiseki-fw-support/     host-testable: step timing, 1200-baud touch rule, CAN bit timing, nonce
                          mixer, LDC1612 registers + I2C bus recovery (no_std), board -> resource
                          tables and probe bus choice (feature `build`, used by build.rs)
@@ -1038,7 +1047,7 @@ nothing and does not check the file. Why and what it checks: "Sovol Zero toolhea
 (STM32F103)" below.
 
 **Size budget.** The link fails when an image uses more than 85 % of its
-FLASH region, 90 % on the SV06 ACE toolhead, 96 % on the EBB36 (every EBB36 image, with or without the
+FLASH region, 90 % on the SV06 ACE toolhead, 96 % on the STM32F042, 96 % on the EBB36 (every EBB36 image, with or without the
 eddy probe; user decision 2026-12-20, when the keepalive-lost
 diagnostics took the image with the eddy probe and the accelerometer to
 117 828 bytes, 95.9 %, 117 184 once the `LinkStats` encoder was written
@@ -3941,6 +3950,81 @@ The device then enumerates as the same CDC-ACM `Kiseki device` as the
 STM32 images, serial number = device id from the flash chip's 64-bit
 unique id. defmt logs go over RTT (SWD debug probe only). Hardware tests
 #210 to #219.
+
+## STM32F042 (`kiseki-fw-f042`, Cartographer V3)
+
+A sensor-only image for a chip with 32 KiB of flash and 6 KiB of SRAM. It
+has one LDC1612 eddy probe and one link, and no motors, heaters, inputs or
+other sensors. The device logic is `kiseki_fw_core::sensor_only`
+(`docs/eddy-probe.md` "Sensor-only devices"); the rest is one loop on
+register-level drivers, without Embassy.
+
+```sh
+cargo fw build --board cartographer-v3 --out /tmp/images                                  # USB
+cargo fw build --board cartographer-v3 --config-node 'link "can" id="carto"' --out /tmp/images   # CAN
+cargo fw build --test-config fw/test-configs/cartographer-v3-can.kdl                      # the checked image
+```
+
+USB and CAN use the same two pins of the package, so an image has one of
+them. The image refuses every build option it does not implement, logging
+included, and a config that gives its probe no `i2c-bus`.
+
+**Memory.** Katapult has the first 8 KiB of flash. The image may use 96 % of
+the 24 KiB behind it, and is built with the profile `release-tiny`
+(`opt-level = "z"`). The SRAM holds, from the bottom, the interrupt vectors'
+copy (the core has no vector offset register), the stack, the statics and
+Katapult's request word. The image sets its stack pointer itself, so a stack
+overflow runs away from the statics. `cargo fw` runs `check-stack-frames.sh`
+on the image, which also fails one that does not set the stack pointer.
+
+The lowest 8 words of the stack are a guard. The loop checks them in every
+pass and stops when one has changed, and the watchdog then resets the chip.
+The guard catches an overflow that writes to it and returns to the loop. It
+does not catch a frame that reaches past the guard without writing to it. An
+overflow of more than 32 bytes also overwrites the vectors' copy, the link's
+interrupt first, and the next interrupt then goes to a wrong address before
+the loop looks. That mostly ends in a hard fault, and the watchdog resets the
+chip. The guard is a backstop: what keeps the stack in its place is the space
+left at its computed worst case.
+
+**What the bootloader left.** The image needs a jump to its reset handler in
+thread mode, not from an exception handler, and nothing else. It sets its stack
+pointer and selects it, starts the watchdog, then masks and clears every
+interrupt. It resets the peripherals it uses, turns the clocks of all others
+off, and brings the clock tree to its reset state: the internal oscillator as
+system clock, the PLL and the crystal's oscillator stopped.
+
+**Clocks.** The 24 MHz crystal gives the 48 MHz system clock, the device tick
+and the LDC1612's reference. At boot the system clock is counted against the
+chip's internal oscillator, and must agree with it within 5 %. That
+oscillator is itself up to 2.8 % slow or 3.8 % fast, so a clock that is off
+by anything from -7.7 % to +9.0 % can pass. Neither link works at such an
+error, so no host gets a height from it. The comparison says nothing about a
+PLL that runs from the internal oscillator, so the PLL's settings are read
+back first and must name the crystal.
+
+If the clock tree cannot be reset, the settings differ, the crystal does not
+start or the comparison fails, the device is locked out until a reset. It
+reports the fault and refuses to configure or stream the probe and to arm a
+trigger. Requests that only read, such as identify, describe, the clock and
+the link's counters, are still answered, and so is
+`kiseki/bootloader/enter`.
+On CAN it can answer only if the bit rate still fits. A crystal that stops
+later resets the chip.
+
+**Faults.** The watchdog runs from the start with a timeout of about 0.5 s.
+A panic, a hard fault and a stack overflow stop the loop and leave the reset
+to it. The motors' device stops by itself when this one falls silent
+([triggered-stops.md](../docs/triggered-stops.md)).
+
+**A full transmit queue.** Without room for a reply no request is read. The
+USB image serves bus reset, suspend and endpoint 0 all the same, and the end
+of a session empties the queue, so a host that stopped reading can always come
+back.
+
+**Into Katapult.** The 1200-baud touch on USB and `kiseki/bootloader/enter` on
+both links store Katapult's request and reset the chip. The board file's
+status LED is not driven.
 
 ## Flash and run with a debug probe (probe-rs)
 

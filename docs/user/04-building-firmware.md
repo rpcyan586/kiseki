@@ -89,6 +89,7 @@ built the same way in the same directory gives the same image id.
 | Sovol Zero toolhead | STM32F103, built as the STM32F103CB (128 KiB of flash, 20 KiB of RAM) |
 | BTT SKR Pico V1.0 | RP2040; one core, the burst step output |
 | BTT Eddy USB | RP2040; the image only probes |
+| Cartographer V3 | STM32F042G6; the image only probes; linked by USB or CAN |
 | Mellow Fly SHT36 V3 | RP2040; linked by USB or by the board's CAN port, on CAN without its LED chain |
 
 The Sovol Zero toolhead has no status LED that Kiseki knows of, so its
@@ -268,6 +269,7 @@ Cargo leaves each image in its build directory:
 | EBB36 | `fw/target/thumbv6m-none-eabi/release-small/kiseki-fw-stm32` |
 | Octopus H723, Manta M8P, Sovol Zero main board | `fw/target/thumbv7em-none-eabihf/release/kiseki-fw-stm32` |
 | Sovol Zero toolhead | `fw/target/thumbv7m-none-eabi/release-small/kiseki-fw-stm32` |
+| Cartographer V3 | `fw/target/thumbv6m-none-eabi/release-tiny/kiseki-fw-f042` |
 | Eddy USB | `fw/target/thumbv6m-none-eabi/release/kiseki-fw-rp`, with `kiseki-fw-rp.uf2` beside it |
 
 In a release package the build directory is `fw-target/` in the data

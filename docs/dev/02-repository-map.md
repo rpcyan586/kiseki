@@ -215,8 +215,8 @@ out: the daemon uses `kiseki-api`,
 | [`kiseki-proto`](../../crates/kiseki-proto/src/lib.rs) | The wire types, which are the protocol's schema; the endpoint and topic tables; `SCHEMA_HASH`; the codec. | the `kiseki_endpoints!` table near the end of `lib.rs` |
 | [`kiseki-motion-eval`](../../crates/kiseki-motion-eval/src/lib.rs) | The one definition of how a segment becomes motor position: `Segment`, `validate`, `prepare`, `Evaluator`. | the module documentation in `lib.rs` |
 | [`kiseki-link`](../../crates/kiseki-link/src/lib.rs) | The `Link` trait; stream framing (`cobs.rs`); CAN framing (`can.rs`) and discovery (`can_discovery.rs`); the host-side links: in memory, in virtual time, serial and SocketCAN. | `lib.rs`, then `cobs.rs` |
-| [`kiseki-fw-core`](../../crates/kiseki-fw-core/src/lib.rs) | All device logic that does not touch hardware, as three cores (`motion.rs`, `house.rs`, `link.rs`) joined by `shared.rs`. `ctx.rs` runs them the way the firmware and the simulator do. | the module documentation in `lib.rs`, then `ctx.rs` |
-| [`kiseki-fw-support`](../../fw/kiseki-fw-support/src/lib.rs) | Firmware pieces that can be tested on the host: lock-free rings, the interrupt-owned cell, step pulse generation, the overrun guard, the logger's ring, CAN bit timing, boot checks, the LDC1612 driver, and the code generation the build scripts use. | `step.rs` and `spsc.rs` |
+| [`kiseki-fw-core`](../../crates/kiseki-fw-core/src/lib.rs) | All device logic that does not touch hardware, as three cores (`motion.rs`, `house.rs`, `link.rs`) joined by `shared.rs`; for a chip too small for them, a device with only an eddy probe (`sensor_only.rs`). `ctx.rs` runs them the way the firmware and the simulator do. | the module documentation in `lib.rs`, then `ctx.rs` |
+| [`kiseki-fw-support`](../../fw/kiseki-fw-support/src/lib.rs) | Firmware pieces that can be tested on the host: lock-free rings, the interrupt-owned cell, step pulse generation, the overrun guard, the logger's ring, CAN bit timing, boot checks, the LDC1612 driver, the USB serial device and small memory routines of the STM32F042, and the code generation the build scripts use. | `step.rs` and `spsc.rs` |
 
 ## Firmware workspace
 
@@ -224,12 +224,13 @@ out: the daemon uses `kiseki-api`,
 |---|---|
 | [`fw/kiseki-fw-stm32`](../../fw/kiseki-fw-stm32/src/main.rs) | The one firmware crate for every STM32 chip, on the Embassy HAL. Boards differ only in data that `build.rs` generates from the board file; chip families differ in `src/chip/` (`g0.rs`, `h7.rs`, `f1.rs`). |
 | [`fw/kiseki-fw-rp`](../../fw/kiseki-fw-rp/src/main.rs) | The RP2040 firmware: a probe-only device for the BTT Eddy USB ([`docs/rp2040.md`](../rp2040.md)). |
+| [`fw/kiseki-fw-f042`](../../fw/kiseki-fw-f042/src/main.rs) | The STM32F042 firmware: a sensor-only device for the Cartographer V3, one loop on register-level drivers with `kiseki-fw-core`'s `sensor_only`. |
 | `fw/kiseki-fw-support` | Described above. |
 | [`fw/rp-pio-can`](../../fw/rp-pio-can/README.md) | A CAN controller for the RP2040 made from one PIO block. A standalone crate, MIT OR Apache-2.0, that depends on no Kiseki crate. |
 | `fw/step-time-bench` | A standalone benchmark of the timed step placement code ([chapter 6](06-step-output-and-drivers.md)). |
 | `fw/test-configs/` | One image per file, built by the firmware check; variations in `full/`, expected refusals in `refusals/`. |
 | `fw/check-tick-code.sh` | Disassembles an image and fails if the motion tick calls wide-arithmetic helpers or outgrows its bounds ([chapter 10](10-simulator-and-tests.md)). |
-| `fw/check-stack-frames.sh` | Run by `cargo fw` on an STM32F103 image, whose stack sits below its statics. It fails on a function frame too large for an overflow to be caught, or one it cannot size. `check-stack-frames-test.sh` is its self-test. |
+| `fw/check-stack-frames.sh` | Run by `cargo fw` on an STM32F103 or STM32F042 image, whose stack sits below its statics. It fails on a function frame too large for an overflow to be caught, or one it cannot size. `check-stack-frames-test.sh` is its self-test. |
 | `fw/check-boot-stack.sh` | Walks the deepest call chain at boot of an STM32F103 image and fails if it exceeds the stack. |
 | `fw/check-h7-ram.sh` | Checks that an STM32H7 image places in the DTCM only the statics that DMA never touches. |
 | `fw/check-rp-ram.sh` | Checks that an RP2040 image runs from SRAM: only the boot path in flash, the stack at the start of the SRAM; and the step pulse wait's loop. `check-rp-ram-test.sh` is its self-test. |

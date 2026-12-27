@@ -9,7 +9,7 @@ config names the parts of a board.
 
 | page | sensor | what it does for you |
 |---|---|---|
-| [13a. Eddy probe](13a-eddy-probe.md) | LDC1612 coil, such as the BTT Eddy USB | Homes Z and measures the bed without touching it. |
+| [13a. Eddy probe](13a-eddy-probe.md) | LDC1612 coil, such as the BTT Eddy USB or the Cartographer V3 | Homes Z and measures the bed without touching it. |
 | [13b. Load cell](13b-load-cell.md) | HX711 with a strain gauge at the nozzle | Homes Z and measures the bed with the nozzle itself. |
 | [13c. Endstops and switch probes](13c-endstops-and-switch-probes.md) | any switch on a board input | Homes an axis. On Z it can also measure the bed. |
 | [13d. Sensorless homing](13d-sensorless-homing.md) | the stall detection of a TMC2209 driver | Homes an axis without a switch. |

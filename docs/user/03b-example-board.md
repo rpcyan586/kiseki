@@ -390,6 +390,7 @@ boards:
 | `btt-octopus-v1.1-h723` | BTT Octopus V1.1 with the STM32H723 |
 | `btt-manta-m8p-v2.0` | BTT Manta M8P V2.0 |
 | `btt-eddy-usb` | BTT Eddy USB probe |
+| `cartographer-v3` | Cartographer V3 probe |
 | `sovol-zero-main` | the Sovol Zero's main board |
 | `sovol-zero-toolhead` | the Sovol Zero's toolhead board |
 

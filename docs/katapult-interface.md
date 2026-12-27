@@ -46,7 +46,7 @@ Checked against `github.com/Arksine/katapult` (default branch, commit
 | fact | source | basis |
 |---|---|---|
 | Katapult's STM32 code neither starts, configures nor feeds the IWDG (no IWDG/watchdog register access anywhere under `src/stm32/` or the shared `src/*.c`; only the LPC176x and RP2040 ports have watchdog code) | search of `src/` | src |
-| Katapult enters the application with its "start application" request + `NVIC_SystemReset`, then jumps from early boot code | `src/generic/armcm_canboot.c` (`application_jump`, `boot_start_application`) | src |
+| Katapult enters the application with its "start application" request + `NVIC_SystemReset`, then jumps from early boot code. Whether that code has started a PLL or a peripheral by then, and whether it loads SP from the application's first word on an STM32, was not read: **uncertain**, see "What Katapult leaves" below | `src/generic/armcm_canboot.c` (`application_jump`, `boot_start_application`) | src |
 | With double-reset entry enabled, every boot waits up to ~500 ms in Katapult before the application starts | `src/bootentry.c` (`DOUBLE_CLICK_MAX_US`) | src |
 | Katapult on the SKR Mini E3 V3.0 here enters on a quick double reset: two quick probe resets left the board in the bootloader, one more reset booted the application. Tooling consequence: leave a pause (over ~500 ms) between resets | user statement; observed 2026-11-29 on the bench SKR | observed |
 | Katapult does not read the reset-cause flags (RCC_CSR), so Kiseki still sees them after Katapult hands over (they are cleared only by RMVF, which Kiseki writes) | `src/bootentry.c`, `src/stm32/stm32g0.c` | src (absence of access) |
@@ -109,6 +109,19 @@ with its own software reset, so a Kiseki image behind Katapult always sees
 `software` (and usually `pin`) set and cannot tell a Katapult hand-off from
 its own reboot request; `independent_watchdog` and `power` remain
 meaningful.
+
+## What Katapult leaves
+
+Katapult runs from the PLL on the chips read here, and starts the
+application from early boot code after a system reset. A system reset puts
+the clocks and the peripherals in their reset state, so the application most
+likely finds them there. It is not established that nothing runs between
+that reset and the jump, and other bootloaders jump without a reset.
+
+An image must therefore not depend on what it finds. It sets its own stack
+pointer (`cortex-m-rt`'s `set-sp`), stops a running PLL before it configures
+one, resets the peripherals it uses, and brings the interrupt controller to a
+known state. The STM32F042 image also reads its PLL settings back.
 
 ## Application offset on STM32G0B1
 
@@ -213,7 +226,7 @@ not shown).
 | `FLASH_SIZE` is `0x10000` (64 KiB, "Flash size of stm32f103x8") for every F103, with no prompt (not a menuconfig choice); it sizes Katapult's own link region (`rom` in the linker script) | `src/stm32/Kconfig` (`FLASH_SIZE`), `src/generic/armcm_link.lds.S` | src |
 | The block write refuses only addresses below the application start (`CONFIG_LAUNCH_APP_ADDRESS`); no upper bound from `FLASH_SIZE` was found in the write path, and the F103 erase-page size is read from the chip's own flash-size register (1 KiB below 256 KiB, else 2 KiB). So an F103 image past `0x0801_0000` (on the toolhead's 128 KiB xB, flash runs to `0x0802_0000`) is probably written; **uncertain** until hwtest 335 flashes one (assumption 6 below) | `src/flashcmd.c`, `src/stm32/flash.c` | src |
 | Application offsets offered for the F103: 8 KiB (`0x2000`), 20, 28, 32, 34 (Chitu) and 64 KiB, and 2 and 16 KiB HID-bootloader layouts; the Sovol stock setup uses 8 KiB | `src/stm32/Kconfig` (`STM32_FLASH_START_*`) | src |
-| Clock: 72 MHz from a crystal by default (`CLOCK_FREQ` 72000000 `if MACH_STM32F103`, 64 MHz with the internal reference), so Katapult hands over with the PLL running; Kiseki stops it before its own clock setup (`chip/f1.rs` `stop_pll`) | `src/stm32/Kconfig` (`CLOCK_FREQ`) | src |
+| Clock: 72 MHz from a crystal by default (`CLOCK_FREQ` 72000000 `if MACH_STM32F103`, 64 MHz with the internal reference), so Katapult itself runs from the PLL. Whether the PLL still runs when the application starts is **uncertain**; Kiseki stops it before its own clock setup (`chip/f1.rs` `stop_pll`) | `src/stm32/Kconfig` (`CLOCK_FREQ`) | src |
 
 An F1 image with the USB link is flashed by Katapult's USB build the same
 way as the G0's: the client's MCU check accepts `stm32f103xe` for an

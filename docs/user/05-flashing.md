@@ -164,6 +164,7 @@ node. `ks-fw` cannot flash through an SD card: build the image and
 | SKR Mini E3 V3.0, Octopus V1.1 H723, Manta M8P V2.0 | Katapult over USB | debug probe |
 | Sovol Zero main board | Katapult over USB | none |
 | EBB36, Sovol Zero toolhead | Katapult over CAN | none |
+| Cartographer V3 | Katapult over USB or CAN, whichever its Katapult uses | none |
 | Sovol SV06 ACE main board | Katapult over a UART | none |
 | Eddy USB, SKR Pico V1.0, Mellow Fly SHT36 V3 on USB | RP2040 ROM bootloader | copying a UF2 file |
 | Mellow Fly SHT36 V3 on CAN | none | copying a UF2 file, over USB |

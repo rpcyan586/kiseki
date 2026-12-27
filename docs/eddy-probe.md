@@ -10,8 +10,9 @@ bed mesh can also be scanned while the toolhead moves (user decision
 [user/13a-eddy-probe.md](user/13a-eddy-probe.md) "Calibrating the
 eddy probe", the config keys in [config.md](config.md) "Eddy-current
 probe". The probe runs on an I2C bus of any device: a header of the
-mainboard or toolhead, or the BTT Eddy USB as its own device
-([rp2040.md](rp2040.md)).
+mainboard or toolhead, or a probe board that is its own device: the BTT
+Eddy USB ([rp2040.md](rp2040.md)) or the Cartographer V3 ("Sensor-only
+devices" below).
 
 Sources: TI LDC1612/LDC1614 datasheet SNOSCY9A (December 2014, revised
 March 2018) for every chip fact; the user's eddy-ng read as a behavioural
@@ -796,18 +797,48 @@ reads the bed 0.5 ms late.
 
 `kiseki_fw_core::sensor_only::SensorDevice` is the device logic for a chip
 too small for the full device: one eddy probe, no motors, pins, heaters or
-other sensors, all owned by one loop. No firmware image uses it yet.
+other sensors, all owned by one loop. The STM32F042 image of the
+Cartographer V3 runs it (`fw/README.md` "STM32F042").
 
 - The configuration check, the sample and batch state and the trigger rule
   are the full device's code, called from both.
-- Its answers are those of a full device with no motors. It reports a queue
+- Its answers are those of a full device with no motors, with one exception:
+  in the pass in which the host timeout runs out, the full device can still
+  send a keepalive or a trip, and this one does not. It reports a queue
   depth of 2, because the host refuses less. Requests for motors, drivers,
   heaters, outputs, LEDs and the other sensors get `UnknownKey`.
 - The loop calls `sample` for each reading and then `poll`, at least once a
   millisecond. A trigger fires, or faults on a stale or failed reading, in
   `poll`.
 - A silent host (the host-loss timer) and an ended link session disarm every
-  trigger. The device raises no fault for either: it has nothing to stop.
+  trigger. The device raises no fault for either: it has nothing to stop. Its
+  keepalives end, and with them the motion of the motors' device.
+
+The LDC1612 session is `kiseki_fw_support::ldc1612_poll`, the stepped form of
+the shared task under "Firmware". An I2C transfer holds the loop up, for at
+most its timeout: 1 ms at 400 kHz, 4 ms at 100 kHz. After a failed transfer
+it reports a bus error, which faults an armed trigger, and writes the whole
+configuration again before the next reading counts.
+
+The trigger always reaches the motors through the host relay
+([triggered-stops.md](triggered-stops.md)). What stops Z:
+
+| event | what stops the motors |
+|---|---|
+| the coil passes the threshold | the relayed trigger |
+| readings stop for `stale_ticks`, or a transfer fails | this device's fault, relayed by the host |
+| this device hangs, resets, loses power or its link | the motors' device, 50 ms after the last keepalive |
+
+**Cartographer V3.** The LDC1612 is at address 0x2A with its coil on channel
+0. The microcontroller makes its 24 MHz reference on CLKIN from its own
+crystal and switches the chip on, at least 3 ms before the first transfer
+(the datasheet's wake-up time is 2 ms at most, §6.5). The board file sets
+the bus to 100 kHz with the microcontroller's pull-ups, which works with
+and without pull-up resistors on the board. A crystal off by a few percent
+would scale every height by as much. The image checks it at boot against the
+microcontroller's own oscillator and does not start the probe when the two
+differ by more than 5 % (`fw/README.md` "STM32F042" gives the error that can
+pass).
 
 ## Limits
 

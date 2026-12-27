@@ -32,6 +32,7 @@ Currently verified with:
 | Sovol SV08 main board | STM32F103VE | not tested |
 | Sovol SV08 toolhead | STM32F103CB | not tested |
 | Mellow Fly SHT36 V3, Plus, Max | RP2040 | not tested |
+| Cartographer V3 | STM32F042 | not tested; [the way back](13a-eddy-probe.md#putting-the-original-firmware-back) to its own firmware is the chip's USB bootloader |
 
 The firmware also builds for the STM32H743VI, for which there is no board
 file yet.

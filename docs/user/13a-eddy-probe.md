@@ -69,6 +69,77 @@ Then build and flash the board's firmware with `--device eddy`; see
 The Eddy USB also has a thermistor beside its coil. It reads about 11 °C
 too high for a reason not yet known, so do not rely on it.
 
+### The Cartographer V3
+
+The Cartographer V3 is also a board with Kiseki firmware of its own, on USB
+or on CAN. The firmware reads the coil, so the probe homes Z and measures
+the bed. The board's accelerometer, its thermistor and its status light are
+not available.
+
+> **Warning:** Kiseki's firmware replaces the one the probe came with, and
+> Kiseki cannot supply that one. Read the board's row in
+> [Hardware status](14e-hardware-status.md#boards) before you flash it, and
+> keep a copy of the original firmware, or a
+> [backup](05a-backing-up-firmware.md) of it.
+
+The link is part of the image. Write `link "usb"` or `link "can"` in the
+config for the way your probe is connected, and build again if you change
+it. On CAN the bit rate must be that of your bus.
+
+```kdl
+device "carto" board="cartographer-v3" {
+    link "usb" id="carto"       // or: link "can" id="carto" interface="can0"
+}
+
+i2c-bus "ldc-i2c" from="carto:LDC-I2C-BUS"
+
+eddy-probe "probe" from="carto:LDC" bus="ldc-i2c" {
+    fin-divider 2
+    fref-divider 1
+    drive-current 15
+    sample-rate 250
+    deglitch "10mhz"
+    offset x=0 y=0              // the coil's centre from the nozzle, mm
+    home-trigger-height 2
+    calibration-xy 117.5 117.5
+    far-flags "amplitude-high"
+    calibrate { height 5; step 0.1; speed 2; }
+}
+```
+
+The Z axis names the probe as its endstop, as for the Eddy USB. Set
+`offset` and `calibration-xy` for your printer. The board file gives the
+sensor's clock, 24 MHz; a `reference-clock` with another frequency is
+refused. The CAN termination resistor on the board is connected as
+delivered, and a bus has two in all, one at each end.
+
+Build the image with `--device carto`; see
+[Building firmware](04-building-firmware.md). If the probe reports
+"crystal re-check after init failed", its clock is wrong and it refuses to
+measure. Switch it off and on. If the message stays, the board is faulty.
+
+#### Putting the original firmware back
+
+If the board still starts Katapult, restore your backup with
+[`ks-fw restore`](05a-backing-up-firmware.md#restoring-a-backup).
+
+If it does not, use the bootloader in the chip's ROM. Nothing you flash can
+damage it. Connect the board by USB, also one that you use on CAN, and power
+it up with the chip's BOOT0 pin held high. It appears as `0483:df11`, and
+`dfu-util` writes the file:
+
+```sh
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D original.bin
+```
+
+This needs BOOT0 to be effective: the chip's option bytes can switch the pin
+off (`BOOT_SEL` = 0), and the ROM then does not start this way.
+
+The address is that of a file for the whole flash, with the bootloader in
+it. A backup made by `ks-fw` holds only the firmware that lies behind
+Katapult: write it to `0x08002000`, and Katapult to `0x08000000` if that is
+damaged too.
+
 ### A coil wired to a board
 
 When the sensor is on two pins of a board, the config describes both the

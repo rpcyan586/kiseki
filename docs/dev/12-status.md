@@ -45,6 +45,7 @@ and two Z motors level the gantry. Its config is
 |---|---|---|---|
 | BTT SKR Mini E3 V3.0 | STM32G0B1 | USB | tested |
 | BTT Eddy USB | RP2040 | USB | tested; the image with the motion tick on core 1 built |
+| Cartographer V3 | STM32F042 | USB or CAN | partly built: the eddy probe; not its accelerometer, thermistor and status LED |
 | Sovol Zero main board | STM32H750 | USB, with a CAN bridge | tested |
 | Sovol Zero toolhead | STM32F103 | CAN | tested |
 | BTT EBB36 CAN V1.2 | STM32G0B1 | CAN or USB | tested |
@@ -161,6 +162,7 @@ Image sizes and their budgets are in "Size" in
 | sensorless homing, `STALLGUARD_TUNE` | tested | `docs/triggered-stops.md` |
 | homing `hop` and the Z `xy-speed` | tested | `docs/config.md` "Axes, endstops and homing" |
 | eddy probe on a board of its own (Eddy USB), stop relayed by the host | tested | `docs/eddy-probe.md`, `docs/rp2040.md` |
+| eddy probe on a sensor-only device (Cartographer V3), stop relayed by the host | built | `docs/eddy-probe.md` "Sensor-only devices" |
 | eddy probe on the toolhead board's I2C (STM32F103) | tested | `docs/eddy-probe.md` |
 | eddy probe on the I2C of an SKR or EBB36 | built | `docs/eddy-probe.md` |
 | load cell (HX711): device trigger, stream, tare, contact fit | tested: wire, device trigger, simulator, STM32 reader (`load-cell` option), board and printer-config nodes with the speed check, configured at bring-up and recover, `LOAD_CELL_READ` summary of raw readings, Z homing and probing by the contact fit (`endstop load-cell=`), `LOAD_CELL_CALIBRATE_DELAY`, raw readings with tare and trigger on the monitor feed, in recordings and the web Load cell panel | `docs/load-cell.md` |

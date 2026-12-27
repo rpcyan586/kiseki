@@ -58,7 +58,8 @@ or changes purpose, and this summary only if it becomes wrong. Crates are
 Elsewhere:
 
 - `fw/`: the separate firmware workspace (`kiseki-fw-stm32`,
-  `kiseki-fw-rp`, `kiseki-fw-support` (device code testable on the host),
+  `kiseki-fw-f042` (STM32F042, one probe, no Embassy), `kiseki-fw-rp`,
+  `kiseki-fw-support` (device code testable on the host),
   and the standalone `rp-pio-can`, a CAN controller for the RP2040 by
   PIO); `fw/test-configs/` has one image per file.
 - `web/`: the web front end (Svelte 5, TypeScript).
