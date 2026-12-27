@@ -718,8 +718,20 @@ printer gives the probe the bed model's gap at the coil's X/Y
 (`SimPrinter::bed_gap`, with `SimOptions::bed_tilt` and `bed_surface`, so
 a Z tilt correction moves what the coil reads) and records the nozzle's
 gap and its minimum (`SimPrinter::nozzle_gap`, `min_nozzle_gap`: the
-crash check of the guard tests). `sim::model_calibration` builds a
-calibration from the model for tests and `--sim`. Tests:
+crash check of the guard tests).
+
+With `SimEddyProbeSpec.contact` (`SimNozzleContact`; default none) the
+nozzle stops at the bed. From the point where the nozzle's own gap reaches
+zero, the coil follows only `share` of the further travel (0: a rigid
+stop). Over the first `knee_mm` of the press its share falls evenly from 1
+to `share`. The coil's height is its own gap to the bed under it plus what
+the contact holds it up by, so the coil may sit beside the nozzle over a
+tilted bed. `min_nozzle_gap` and the chip's `min_height` record the
+commanded gap, with contact or without. Without contact the frequency
+below height 0 stays at its value for height 0.
+
+`sim::model_calibration` builds a calibration from the model for tests and
+`--sim`. Tests:
 `kiseki-machine/tests/integration/{probe,eddy_probe,eddy_guard,bed_scan}.rs`.
 The simulated chip averages the height over a window that ends when it
 delivers a sample, half a poll after the conversion ends, so a scan on it

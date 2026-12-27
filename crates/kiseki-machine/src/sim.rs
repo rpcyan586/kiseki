@@ -146,7 +146,8 @@ pub struct SimOptions {
     /// override; empty = none.
     pub heat_without_watchdog: Vec<bool>,
     /// The simulated eddy-current probe's model (for a config with a
-    /// `probe`; default [`kiseki_sim::SimEddyProbeSpec::default`]).
+    /// `probe`; default [`kiseki_sim::SimEddyProbeSpec::default`], which
+    /// has no nozzle contact).
     pub eddy_probe_spec: Option<kiseki_sim::SimEddyProbeSpec>,
     /// The simulated load cells' model (for a config with a `load-cell`;
     /// default [`kiseki_sim::SimLoadCellSpec::default`]; the rate is the
@@ -1608,7 +1609,14 @@ impl SimPrinter {
             let (phys, bed_z) = (phys.clone(), opts.bed_z);
             let b = bed_cfg.clone();
             let mn = min_nozzle.clone();
+            // Where the nozzle meets the bed (`SimEddyProbeSpec::contact`):
+            // under the nozzle, not under the coil.
+            let (n_phys, n_bed) = (phys.clone(), b.clone());
             if let Ok(mut g) = h.lock() {
+                g.nozzle = Some(Arc::new(move || match &n_bed {
+                    Some(b) => b.gap_at(&n_phys, (0.0, 0.0)) - bed_z,
+                    None => n_phys.toolhead()[2] - bed_z,
+                }));
                 g.height = Some(Arc::new(move || {
                     // The nozzle's own gap (same bed, no coil offset),
                     // tracked at every simulated sample: the crash check of

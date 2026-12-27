@@ -18,7 +18,9 @@ pub mod timed;
 pub mod tmc;
 pub mod tmc5160;
 pub use accel::{AccelSource, AccelTruth, SimAccel, SimAccelFault, SimAccelSpec};
-pub use eddy_probe::{HeightFn, SimEddyProbe, SimEddyProbeFault, SimEddyProbeSpec};
+pub use eddy_probe::{
+    HeightFn, SimEddyProbe, SimEddyProbeFault, SimEddyProbeSpec, SimNozzleContact,
+};
 pub use kiseki_fw_support::step::StepEdges;
 pub use kiseki_fw_support::step_event_ring::MergeStats;
 pub use load_cell::{GapFn, SimLoadCell, SimLoadCellFault, SimLoadCellSpec};

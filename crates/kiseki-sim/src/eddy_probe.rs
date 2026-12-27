@@ -13,6 +13,9 @@
 //! mean height over its window, the 28-bit DATA as Eq. 6 defines it, and
 //! reaches fw-core half a poll period after its end (as the firmware's
 //! poll). Faults can be injected.
+//!
+//! The nozzle can be given a bed to stop at ([`SimNozzleContact`]): while it
+//! presses, the coil keeps most or all of its height above the bed.
 
 use kiseki_proto::{
     EddyProbeChipId, EddyProbeClock, EddyProbeConfig, EddyProbeError, EddyProbeReading,
@@ -21,6 +24,35 @@ use std::sync::Arc;
 
 /// Height source: nozzle height above the bed, mm.
 pub type HeightFn = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+/// What the coil does while the nozzle presses on the bed: the toolhead
+/// goes on down by the commanded travel, the nozzle stays, and the frame in
+/// between gives way. The coil follows `share` of the travel past the
+/// contact; over the first `knee_mm` of it, its share falls evenly from 1
+/// to `share`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SimNozzleContact {
+    /// Share of the travel past the contact that the coil follows, 0 to 1
+    /// (0: the coil stops with the nozzle, a rigid stop).
+    pub share: f64,
+    /// Length of the soft first part of the press, mm (0: none).
+    pub knee_mm: f64,
+}
+
+impl SimNozzleContact {
+    /// How far the bed holds the coil above its commanded height with the
+    /// nozzle's commanded gap at `nozzle_gap`, mm (negative: pressed).
+    pub fn held_mm(&self, nozzle_gap: f64) -> f64 {
+        let d = (-nozzle_gap).max(0.0);
+        let k = self.knee_mm.max(0.0);
+        let soft = if d < k {
+            d * d / (2.0 * k)
+        } else {
+            d - k / 2.0
+        };
+        (1.0 - self.share.clamp(0.0, 1.0)) * soft
+    }
+}
 
 /// Frequency model and chip clocks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +83,10 @@ pub struct SimEddyProbeSpec {
     /// infinite = never. Reported as [`EddyProbeReading::Far`] when the
     /// configuration tolerates it (`far_status`), else as a `Status` error.
     pub ahe_above_mm: f64,
+    /// The nozzle stops at the bed ([`SimEddyProbe::nozzle`] says when).
+    /// `None` (the default): nothing stops it, and the frequency stays at
+    /// its value for height 0 below that height.
+    pub contact: Option<SimNozzleContact>,
 }
 
 impl Default for SimEddyProbeSpec {
@@ -70,14 +106,22 @@ impl Default for SimEddyProbeSpec {
             address: 0x2A,
             bus: None,
             ahe_above_mm: 8.0,
+            contact: None,
         }
     }
 }
 
 impl SimEddyProbeSpec {
-    /// Coil frequency at nozzle height `h` (no noise), Hz.
+    /// Coil frequency at nozzle height `h` (no noise), Hz. With
+    /// [`Self::contact`] a pressed frame takes the coil below its height at
+    /// the contact, down to the bed itself.
     pub fn freq(&self, h: f64) -> f64 {
-        self.f_far + self.delta * (-(h.max(0.0) + self.coil_mm) / self.decay_mm).exp()
+        let lowest = if self.contact.is_some() {
+            -self.coil_mm
+        } else {
+            0.0
+        };
+        self.f_far + self.delta * (-(h.max(lowest) + self.coil_mm) / self.decay_mm).exp()
     }
 }
 
@@ -114,6 +158,10 @@ pub struct SimEddyProbe {
     pub spec: SimEddyProbeSpec,
     /// Nozzle height source; `None`: far from any bed (100 mm).
     pub height: Option<HeightFn>,
+    /// The nozzle's own commanded gap to the bed (negative: pressed), for
+    /// [`SimEddyProbeSpec::contact`]; `None`: the same as `height` (a coil
+    /// at the nozzle's X/Y).
+    pub nozzle: Option<HeightFn>,
     /// Injected fault.
     pub fault: SimEddyProbeFault,
     cfg: Option<EddyProbeConfig>,
@@ -129,8 +177,8 @@ pub struct SimEddyProbe {
     rng: u64,
     /// Conversions delivered.
     pub conversions: u64,
-    /// Lowest nozzle height seen (crash check: below 0 = pressed into the
-    /// bed).
+    /// Lowest commanded height seen (crash check: below 0 = pressed into
+    /// the bed), whatever [`SimEddyProbeSpec::contact`] made of it.
     pub min_height: f64,
 }
 
@@ -150,6 +198,7 @@ impl SimEddyProbe {
         Self {
             spec,
             height: None,
+            nozzle: None,
             fault: SimEddyProbeFault::None,
             cfg: None,
             mode: kiseki_proto::EddyProbeBusMode::DEFAULT,
@@ -243,6 +292,12 @@ impl SimEddyProbe {
         };
         let h = self.height.as_ref().map_or(100.0, |f| f());
         self.min_height = self.min_height.min(h);
+        // The bed holds the nozzle, not the coil: the nozzle's gap says how
+        // far, the coil's own gap where the coil is.
+        let h = match &self.spec.contact {
+            Some(c) => h + c.held_mm(self.nozzle.as_ref().map_or(h, |f| f())),
+            None => h,
+        };
         self.sum_h += h;
         self.n_h += 1;
         let t_c = self.conversion_s(&c);
@@ -408,6 +463,72 @@ mod tests {
             any.configure(EddyProbeConfig { bus: pins, ..cfg() }, 0.0)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn the_bed_holds_the_coil_by_the_share_and_the_knee() {
+        let rigid = SimNozzleContact::default();
+        assert_eq!(rigid.held_mm(0.5), 0.0);
+        assert_eq!(rigid.held_mm(-0.1), 0.1);
+        let soft = SimNozzleContact {
+            share: 0.2,
+            knee_mm: 0.05,
+        };
+        // Travel followed: all of it at first, a fifth past the knee.
+        let followed = |d: f64| d - soft.held_mm(-d);
+        assert!((followed(1e-6) / 1e-6 - 1.0).abs() < 1e-3);
+        assert!((followed(0.15) - followed(0.10) - 0.2 * 0.05).abs() < 1e-12);
+        // No step and no kink at the end of the knee.
+        let slope = |d: f64| (followed(d + 1e-6) - followed(d)) / 1e-6;
+        assert!((slope(0.05 - 2e-6) - slope(0.05)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_pressed_nozzle_holds_the_coil_and_not_the_crash_check() {
+        // The mean frequency with the coil at `coil` and the nozzle at
+        // `nozzle` (commanded), and the lowest height recorded.
+        let read = |contact, coil: f64, nozzle: f64| {
+            let mut p = SimEddyProbe::new(SimEddyProbeSpec {
+                noise_hz: 0.0,
+                contact,
+                ..SimEddyProbeSpec::default()
+            });
+            p.height = Some(Arc::new(move || coil));
+            p.nozzle = Some(Arc::new(move || nozzle));
+            p.configure(cfg(), 0.0).unwrap();
+            let r = p.advance(0.05);
+            let d = r.last().unwrap().1.value().unwrap();
+            (
+                2.0 * 12.0e6 * f64::from(d) / (1u64 << 28) as f64,
+                p.min_height,
+            )
+        };
+        let model = |h: f64| {
+            SimEddyProbeSpec {
+                contact: Some(SimNozzleContact::default()),
+                ..SimEddyProbeSpec::default()
+            }
+            .freq(h)
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 0.2, "{a} vs {b}");
+        let rigid = Some(SimNozzleContact::default());
+        // The coil's bed is 0.3 mm lower than the nozzle's: the coil stays
+        // at its own height there, however deep the press.
+        for press in [0.0, 0.05, 0.15] {
+            let (f, low) = read(rigid, 0.3 - press, -press);
+            near(f, model(0.3));
+            assert_eq!(low, 0.3 - press);
+        }
+        // The coil's bed is higher: below the nozzle's height, no contact.
+        near(read(rigid, -0.1, 0.1).0, model(-0.1));
+        assert!(model(-0.1) > model(0.0));
+        let soft = Some(SimNozzleContact {
+            share: 0.5,
+            knee_mm: 0.0,
+        });
+        near(read(soft, -0.2, -0.2).0, model(-0.1));
+        // Without contact the frequency stays at height 0.
+        near(read(None, -0.2, -0.2).0, model(0.0));
     }
 
     #[test]
