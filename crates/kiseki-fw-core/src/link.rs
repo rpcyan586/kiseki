@@ -1000,17 +1000,13 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
                     levels |= 1 << i;
                 }
             }
-            self.reply(
-                out,
-                &hdr,
-                InputReadEp::RESP_ID,
-                &InputLevels {
-                    count,
-                    levels,
-                    configured,
-                    watched: p.lw().stop_inputs().0,
-                },
-            );
+            let l = InputLevels {
+                count,
+                levels,
+                configured,
+                watched: p.lw().stop_inputs().0,
+            };
+            self.reply(out, &hdr, InputReadEp::RESP_ID, &l.wire());
         } else if *k == InputConfigEp::REQ_ID {
             req!(InputConfig, |r| {
                 let res = self.configure_input(hal, p, r);
@@ -1181,7 +1177,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             let mut s = hal.link_counters();
             s.rx_bad = self.bad_messages();
             s.alive_unmatched = p.mw().alive_unmatched();
-            self.reply(out, &hdr, LinkStatsEp::RESP_ID, &s);
+            self.reply(out, &hdr, LinkStatsEp::RESP_ID, &s.wire());
         } else if cfg!(feature = "bench") && *k == TimingEp::REQ_ID {
             req!(TimingReq, |r| {
                 // The reset applies after the last page.

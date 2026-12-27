@@ -1354,6 +1354,55 @@ fn a_stop_button_stops_the_motors() {
     assert_eq!(d.hal_mut().steps[0], stopped);
 }
 
+/// An outbox whose datagrams have `1` bytes of room.
+struct Short(Out, usize);
+impl Outbox for Short {
+    fn grant(&mut self) -> Result<&mut [u8], OutboxFull> {
+        let n = self.1;
+        self.0.grant().map(|b| &mut b[..n])
+    }
+    fn commit(&mut self, len: usize) {
+        self.0.commit(len);
+    }
+}
+
+/// The replies sent as `WireWords`: postcard's bytes of the message, and
+/// in a datagram too short for them no reply, counted.
+#[test]
+fn word_replies_are_postcards_bytes_or_dropped() {
+    let mut d = dev();
+    stop_button(&mut d, 1);
+    d.hal_mut().inputs = [true, false];
+    let levels = InputLevels {
+        count: 2,
+        levels: 0b01,
+        configured: 0b11,
+        watched: 0b10,
+    };
+    let stats = LinkStats {
+        rx_bad: d.counters().bad_messages,
+        ..d.hal_mut().link_counters()
+    };
+    let mut buf = [0u8; BUF];
+    let n = encode(&mut buf, InputReadEp::RESP_ID, 1, &levels).unwrap();
+    let levels = buf[..n].to_vec();
+    let n = encode(&mut buf, LinkStatsEp::RESP_ID, 1, &stats).unwrap();
+    let stats = buf[..n].to_vec();
+    for (key, want) in [(InputReadEp::REQ_ID, levels), (LinkStatsEp::REQ_ID, stats)] {
+        let n = encode(&mut buf, key, 1, &()).unwrap();
+        for room in 0..want.len() {
+            let dropped = d.counters().tx_dropped;
+            let mut o = Short(Out::default(), room);
+            d.handle(&buf[..n], &mut o);
+            assert!(o.0.0.is_empty(), "{room} bytes");
+            assert_eq!(d.counters().tx_dropped, dropped + 1, "{room} bytes");
+        }
+        let mut o = Short(Out::default(), want.len());
+        d.handle(&buf[..n], &mut o);
+        assert_eq!(o.0.0, [want]);
+    }
+}
+
 #[test]
 fn a_stop_button_is_watched_until_configured_otherwise() {
     let mut d = dev();

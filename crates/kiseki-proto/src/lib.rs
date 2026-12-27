@@ -1676,12 +1676,8 @@ pub struct GroupStopped {
 /// diagnosing a link that loses messages. Counters are since boot
 /// (wrapping) unless said otherwise; the UART ones are 0 on other links.
 ///
-/// Serialized by hand as its nine fields in order, the bytes the derive
-/// would give (`link_stats_encodes_as_the_derive_would`), through one loop:
-/// a device image then carries one varint encoder for it instead of nine
-/// (about 0.45 KB on a Cortex-M0+, where the small boards' flash budgets
-/// are tight).
-#[derive(Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// A device sends it as its [`LinkStats::wire`].
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LinkStats {
     /// UART line errors: overrun (a byte arrived before the last was
     /// taken).
@@ -1709,29 +1705,65 @@ pub struct LinkStats {
 }
 
 impl LinkStats {
-    /// The fields in declaration order (the wire order).
-    const fn fields(&self) -> [u32; 9] {
-        [
-            self.line_overrun,
-            self.line_framing,
-            self.line_noise,
-            self.line_parity,
-            self.rx_overruns,
-            self.frames_dropped,
-            self.rx_bad,
-            self.alive_unmatched,
-            self.rx_gap_max,
-        ]
+    /// The same bytes on the wire, from less code ([`WireWords`]).
+    pub const fn wire(&self) -> WireWords {
+        // No `..`: a field added or removed does not compile here.
+        let Self {
+            line_overrun,
+            line_framing,
+            line_noise,
+            line_parity,
+            rx_overruns,
+            frames_dropped,
+            rx_bad,
+            alive_unmatched,
+            rx_gap_max,
+        } = *self;
+        WireWords {
+            first: None,
+            len: 9,
+            words: [
+                line_overrun,
+                line_framing,
+                line_noise,
+                line_parity,
+                rx_overruns,
+                frames_dropped,
+                rx_bad,
+                alive_unmatched,
+                rx_gap_max,
+            ],
+        }
     }
 }
 
-impl Serialize for LinkStats {
+/// A message body of at most one byte and then `u32` fields, serialized as
+/// the message's own derive would, through one loop. The derive puts a
+/// varint encoder into a device image for every field of every message.
+/// The messages sent as this type share one, which saves about 0.3 KB on
+/// the small boards, where the flash budgets are tight.
+///
+/// Made by [`LinkStats::wire`] and [`InputLevels::wire`]. The fields are
+/// written in the order given there, so a reordered struct needs the same
+/// change in its `wire` (`wire_words_encode_as_the_derive`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireWords {
+    first: Option<u8>,
+    /// How many of `words` the message has.
+    len: usize,
+    words: [u32; 9],
+}
+
+impl Serialize for WireWords {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeTuple;
-        let v = self.fields();
-        let mut t = s.serialize_tuple(v.len())?;
-        for x in &v {
-            t.serialize_element(x)?;
+        // Postcard writes no length for a tuple, as for a struct.
+        let mut t = s.serialize_tuple(self.len + usize::from(self.first.is_some()))?;
+        if let Some(b) = &self.first {
+            t.serialize_element(b)?;
+        }
+        for w in self.words.iter().take(self.len) {
+            t.serialize_element(w)?;
         }
         t.end()
     }
@@ -1750,6 +1782,7 @@ pub struct GroupList {
 
 /// Reply to [`InputReadEp`]: the level of every digital input now
 /// (protocol 10), so a user can check an endstop's polarity before homing.
+/// A device sends it as its [`InputLevels::wire`].
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputLevels {
     /// Inputs on the device (`Capabilities::inputs`).
@@ -1762,6 +1795,24 @@ pub struct InputLevels {
     /// Bit `i` = input `i` is watched as an emergency stop button
     /// ([`InputConfig::stop`]).
     pub watched: u32,
+}
+
+impl InputLevels {
+    /// The same bytes on the wire, from less code ([`WireWords`]).
+    pub const fn wire(&self) -> WireWords {
+        // No `..`: a field added or removed does not compile here.
+        let Self {
+            count,
+            levels,
+            configured,
+            watched,
+        } = *self;
+        WireWords {
+            first: Some(count),
+            len: 3,
+            words: [levels, configured, watched, 0, 0, 0, 0, 0, 0],
+        }
+    }
 }
 
 /// Reply to [`GroupDisarmEp`]: what happened to that arming on this device.
@@ -4220,54 +4271,88 @@ mod tests {
         assert!(encode(&mut buf, Enqueue::RESP_ID, 0, &ack).unwrap() <= 6);
     }
 
+    /// Every length a `u32` varint can have, at both ends.
+    const WORD_EDGES: [u32; 11] = [
+        0,
+        1,
+        0x7f,
+        0x80,
+        0x3fff,
+        0x4000,
+        0x1f_ffff,
+        0x20_0000,
+        0xfff_ffff,
+        0x1000_0000,
+        u32::MAX,
+    ];
+
+    /// `wire` gives postcard's bytes of `msg`, reads back as `msg`, and is
+    /// refused by every buffer too short for it.
+    fn assert_wire<T>(msg: &T, wire: &WireWords)
+    where
+        T: Serialize + for<'a> Deserialize<'a> + PartialEq + core::fmt::Debug,
+    {
+        let (mut x, mut y) = ([0u8; 64], [0u8; 64]);
+        let want = &*postcard::to_slice(msg, &mut x).unwrap();
+        assert_eq!(&*postcard::to_slice(wire, &mut y).unwrap(), want, "{msg:?}");
+        assert_eq!(&postcard::from_bytes::<T>(want).unwrap(), msg);
+        for n in 0..want.len() {
+            assert_eq!(
+                postcard::to_slice(wire, &mut y[..n]),
+                Err(postcard::Error::SerializeBufferFull),
+                "{msg:?} in {n} bytes"
+            );
+        }
+        assert!(postcard::to_slice(wire, &mut y[..want.len()]).is_ok());
+    }
+
     #[test]
-    fn link_stats_encodes_as_the_derive_would() {
-        // The derive's shape: the same fields, in the declared order,
-        // each taken by name from the value (not from `fields()`).
-        #[derive(Serialize)]
-        struct Derived {
-            line_overrun: u32,
-            line_framing: u32,
-            line_noise: u32,
-            line_parity: u32,
-            rx_overruns: u32,
-            frames_dropped: u32,
-            rx_bad: u32,
-            alive_unmatched: u32,
-            rx_gap_max: u32,
+    fn wire_words_encode_as_the_derive() {
+        // Every edge value of every field against every other: different
+        // values in any two fields too, so none can swap unseen.
+        for count in [0, 1, 0x7f, 0x80, 0xff] {
+            for levels in WORD_EDGES {
+                for configured in WORD_EDGES {
+                    for watched in WORD_EDGES {
+                        let l = InputLevels {
+                            count,
+                            levels,
+                            configured,
+                            watched,
+                        };
+                        assert_wire(&l, &l.wire());
+                    }
+                }
+            }
         }
-        // Nine different values each time, so no two fields can swap
-        // unseen.
-        for k in [0u32, 1, 127, 128, 300, 1 << 20, u32::MAX - 20] {
+        // Each edge value in each field once, nine different ones a time.
+        for k in 0..WORD_EDGES.len() {
+            let v = |i: usize| WORD_EDGES[(k + i) % WORD_EDGES.len()];
             let l = LinkStats {
-                line_overrun: k,
-                line_framing: k + 1,
-                line_noise: k + 2,
-                line_parity: k + 3,
-                rx_overruns: k + 4,
-                frames_dropped: k + 5,
-                rx_bad: k + 6,
-                alive_unmatched: k + 7,
-                rx_gap_max: k + 8,
+                line_overrun: v(0),
+                line_framing: v(1),
+                line_noise: v(2),
+                line_parity: v(3),
+                rx_overruns: v(4),
+                frames_dropped: v(5),
+                rx_bad: v(6),
+                alive_unmatched: v(7),
+                rx_gap_max: v(8),
             };
-            let d = Derived {
-                line_overrun: l.line_overrun,
-                line_framing: l.line_framing,
-                line_noise: l.line_noise,
-                line_parity: l.line_parity,
-                rx_overruns: l.rx_overruns,
-                frames_dropped: l.frames_dropped,
-                rx_bad: l.rx_bad,
-                alive_unmatched: l.alive_unmatched,
-                rx_gap_max: l.rx_gap_max,
-            };
-            let mut x = [0u8; 64];
-            let mut y = [0u8; 64];
-            let want = postcard::to_slice(&d, &mut x).unwrap();
-            assert_eq!(postcard::to_slice(&l, &mut y).unwrap(), &*want);
-            assert_eq!(postcard::from_bytes::<LinkStats>(want).unwrap(), l);
+            assert_wire(&l, &l.wire());
         }
-        // A known vector: nine one-byte varints in the declared order.
+        // Known vectors: the declared order itself.
+        let l = InputLevels {
+            count: 200,
+            levels: 1,
+            configured: 300,
+            watched: 2,
+        };
+        let mut y = [0u8; 16];
+        assert_eq!(
+            postcard::to_slice(&l.wire(), &mut y).unwrap(),
+            &[200, 1, 0xac, 2, 2]
+        );
         let l = LinkStats {
             line_overrun: 1,
             line_framing: 2,
@@ -4279,9 +4364,8 @@ mod tests {
             alive_unmatched: 8,
             rx_gap_max: 9,
         };
-        let mut y = [0u8; 16];
         assert_eq!(
-            postcard::to_slice(&l, &mut y).unwrap(),
+            postcard::to_slice(&l.wire(), &mut y).unwrap(),
             &[1, 2, 3, 4, 5, 6, 7, 8, 9]
         );
     }
