@@ -293,6 +293,22 @@ fn clamped_coil_positions_solve_at_the_corners() {
     end(m, sim);
 }
 
+/// The owner's SV08 with a Cartographer V3 on CAN, whose reference clock is
+/// 24 MHz: it homes, and levels a gantry that hangs crooked.
+#[test]
+fn buzzard_homes_and_levels() {
+    let c = kiseki_machine::sim::with_model_calibration(
+        PrinterConfig::load(root().join("configs/machines/buzzard.kdl"), &opts()).unwrap(),
+    );
+    let (m, sim) = up(&c, &c, &sim(MIXED));
+    let (r, _) = run(&m);
+    r.unwrap();
+    let left = corners(&c, &sim, MIXED);
+    assert!(left.iter().all(|h| h.abs() < 0.03), "{left:?}");
+    smallest(&sim, "buzzard", 1.0);
+    end(m, sim);
+}
+
 /// Two motors exchanged in the config: undone, with the nozzle clear.
 fn swapped(a: usize, b: usize, start: [f64; 4]) {
     let real = cfg("qgle-swap-real", &[]);

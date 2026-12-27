@@ -76,7 +76,8 @@ motors only. What is not built on the RP2040 is listed in
 [`docs/rp2040.md`](../rp2040.md) "What the image drives".
 
 The SV08 and SHT36 V3 boards have board files. The only printer config is
-the owner's, for the SV08 main board alone (`configs/machines/buzzard.kdl`).
+the owner's (`configs/machines/buzzard.kdl`): the SV08 main board, and
+on CAN an SHT36 V3 Max and a Cartographer V3 as the Z probe.
 The SV08 toolhead's image builds from its board file (the STM32F103CB on
 USB, its extruder's driver on the USART3 single wire). The SV08 main
 board's STM32F103VE is a build target with its six driver lines

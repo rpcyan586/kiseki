@@ -57,7 +57,8 @@ the `firmware` node; with both sensors and logging on, add
 `configs/boards/sovol-sv08-main.board.kdl` (STM32F103VE),
 `sovol-sv08-toolhead.board.kdl` (STM32F103CB) and
 `mellow-fly-sht36-v3.board.kdl` (RP2040). The owner's printer is
-`configs/machines/buzzard.kdl`, so far the main board alone. Images: the
+`configs/machines/buzzard.kdl`: the main board, and on CAN the SHT36 and a
+Cartographer V3. Images: the
 toolhead `cargo fw build --board sovol-sv08-toolhead`, the main board
 `fw/test-configs/sv08-main.kdl`, the SHT36 `cargo fw build --board
 mellow-fly-sht36-v3` (for CAN with `--config-node 'link "can"'`). The

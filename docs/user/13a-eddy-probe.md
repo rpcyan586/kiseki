@@ -196,6 +196,14 @@ The calibration records what the probe reads at each height above the
 bed. Do it once before the first Z homing, and again when you change a
 chip setting, move the coil or replace the bed sheet.
 
+Do it again after you first level a gantry or bed that hung crooked, by hand
+or with [Z tilt](11-calibration.md#z-tilt) or the
+[quad gantry level](11-calibration.md#quad-gantry-level). You touch the bed
+with the nozzle, but the coil reads beside it, so a tilt between the two is
+stored in the calibration. Once the tilt is gone, Z = 0 is wrong by that much
+and can lie inside the bed. Calibrate and home Z again before you measure a
+mesh or print.
+
 Heat the bed to the temperature you print at. The probe has no
 temperature compensation, so a probe calibrated cold reads differently
 over a hot bed. Home Z at printing temperature too.

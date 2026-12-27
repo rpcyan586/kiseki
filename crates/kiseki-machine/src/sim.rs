@@ -146,8 +146,8 @@ pub struct SimOptions {
     /// override; empty = none.
     pub heat_without_watchdog: Vec<bool>,
     /// The simulated eddy-current probe's model (for a config with a
-    /// `probe`; default [`kiseki_sim::SimEddyProbeSpec::default`], which
-    /// has no nozzle contact).
+    /// `probe`; default [`kiseki_sim::SimEddyProbeSpec::default`] on
+    /// the config's reference clock, which has no nozzle contact).
     pub eddy_probe_spec: Option<kiseki_sim::SimEddyProbeSpec>,
     /// The simulated load cells' model (for a config with a `load-cell`;
     /// default [`kiseki_sim::SimLoadCellSpec::default`]; the rate is the
@@ -1182,15 +1182,19 @@ impl SimPrinter {
                 },
                 heat_without_watchdog: !opts.heat_without_watchdog.is_empty()
                     && opts.heat_without_watchdog[i % opts.heat_without_watchdog.len()],
-                eddy_probe: cfg.eddy_probe.as_ref().filter(|p| p.device == i).map(|_| {
-                    opts.eddy_probe_spec.unwrap_or_else(|| match rp {
+                eddy_probe: cfg.eddy_probe.as_ref().filter(|p| p.device == i).map(|p| {
+                    opts.eddy_probe_spec.unwrap_or_else(|| {
+                        let mut spec = kiseki_sim::SimEddyProbeSpec::default();
+                        // The oscillator is the one the config names.
+                        if p.clock == kiseki_config::eddy_probe::ClockSource::External {
+                            spec.external_hz = p.clock_hz;
+                        }
                         // The RP2040 image drives its board bus 0 (clock
                         // and pull-ups at run time, from the config).
-                        Some(_) => kiseki_sim::SimEddyProbeSpec {
-                            bus: Some(kiseki_proto::EddyProbeBus::Board(0)),
-                            ..Default::default()
-                        },
-                        None => Default::default(),
+                        if rp.is_some() {
+                            spec.bus = Some(kiseki_proto::EddyProbeBus::Board(0));
+                        }
+                        spec
                     })
                 }),
                 // The rate is the board's (`rate-sps`), whatever the spec
