@@ -1287,7 +1287,7 @@ fn a_klipper_uart_board_that_fails_a_check_is_refused() {
         ),
         (
             crate::klipper_sim::uart_dict(None, "stm32f407xx", 250_000),
-            "app (none)",
+            "names no app",
         ),
         (
             crate::klipper_sim::uart_dict(Some("Klipper"), "stm32f407xx", 115_200),

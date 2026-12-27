@@ -765,7 +765,10 @@ fn from_klipper(
     }
     let origin = origin_of(
         Ran::Klipper {
-            evidence: format!("{path} answers Klipper's identify at {kb} baud: app Klipper"),
+            evidence: format!(
+                "{path} answers Klipper's identify at {kb} baud: app {}",
+                d.app.as_deref().unwrap_or("(none)")
+            ),
             version: d.version.clone(),
             mcu: d.mcu.clone(),
         },

@@ -2780,6 +2780,30 @@ fn a_klipper_usb_board_for_another_chip_is_refused() {
     assert!(f.dev().commands.is_empty());
 }
 
+/// A fork of Klipper gives its own `app`: taken as Klipper, and named in
+/// the notice and the backup's record.
+#[test]
+fn a_klipper_fork_on_usb_is_flashed_under_its_own_name() {
+    let dir = backup_dir("klipper-fork");
+    let mut f = KFake::new();
+    f.silent = true;
+    f.klipper = crate::klipper_sim::KlipperBoard::new(
+        crate::klipper_sim::uart_dict(Some("Kalico"), "stm32g0b1xx", 250_000),
+        0,
+    );
+    let ok = run_with(&mut f, other_auto(&dir)).unwrap();
+    assert!(ok.contains("ready as 'a'"), "{ok}");
+    assert!(f.said("runs Kalico v0.13.0-42-gabc (MCU `stm32g0b1xx`)"));
+    assert!(f.klipper.borrow().ids.iter().all(|&i| i == 1));
+    let crate::backup::Ran::Klipper { evidence, .. } = record_of(&dir.join(AUTO_REC)).ran else {
+        panic!("not recorded as Klipper");
+    };
+    assert_eq!(
+        evidence,
+        "/dev/ttyACM0 answers Klipper's identify: app Kalico"
+    );
+}
+
 /// A dictionary without `app`: not taken as Klipper, refused.
 #[test]
 fn a_klipper_usb_board_without_app_is_refused() {
@@ -2791,7 +2815,7 @@ fn a_klipper_usb_board_without_app_is_refused() {
     );
     let e = run_with(&mut f, other_fw()).unwrap_err();
     assert_eq!(e.kind, ExitKind::Refused);
-    assert!(e.message.to_string().contains("app (none)"), "{e}");
+    assert!(e.message.to_string().contains("names no app"), "{e}");
     assert!(!f.logged("touch"));
 }
 

@@ -350,7 +350,13 @@ pub(crate) fn run(
     let origin = crate::backup::Origin {
         ran: match &answered {
             _ if klipper.is_some() => crate::backup::Ran::Klipper {
-                evidence: format!("{shown} answers Klipper's identify: app Klipper"),
+                evidence: format!(
+                    "{shown} answers Klipper's identify: app {}",
+                    klipper
+                        .as_ref()
+                        .and_then(|d| d.app.as_deref())
+                        .unwrap_or("(none)")
+                ),
                 version: klipper.as_ref().and_then(|d| d.version.clone()),
                 mcu: klipper.as_ref().and_then(|d| d.mcu.clone()),
             },

@@ -212,7 +212,8 @@ pub fn identify_response(payload: &[u8]) -> Option<(u32, Vec<u8>)> {
 /// What the data dictionary says, of the fields `ks-fw` checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dictionary {
-    /// `app` (`"Klipper"`; older builds have none).
+    /// `app`: the firmware's name (`"Klipper"`; a fork has its own, such as
+    /// `"Kalico"`; older builds have none).
     pub app: Option<String>,
     /// `version`.
     pub version: Option<String>,
@@ -446,7 +447,8 @@ pub(crate) fn not_in_katapult(
 
 /// Ask the port `shown` Klipper's `identify` at `baud` (the port opened
 /// exclusively for it and closed again) and check the dictionary against
-/// the plan: `app` must be `Klipper`, `config.MCU` must name the board
+/// the plan: `app` must be there (any name: Klipper's forks give their
+/// own), `config.MCU` must name the board
 /// file's chip ([`crate::katflow::mcu_matches`]), and on a UART
 /// (`uart_baud`) `config.SERIAL_BAUD` must be the baud in use. `Ok(None)`:
 /// no Klipper block arrived (not Klipper, or not at this rate). Every
@@ -485,12 +487,11 @@ pub(crate) fn ask_identify(
         }
     };
     let t = &p.target;
-    if d.app.as_deref() != Some("Klipper") {
+    if d.app.is_none() {
         return Err(Failure::refused(
             Message::error(format!(
-                "{name}: {shown} answers Klipper's identify, but its dictionary says app {} (an older Klipper build has none): \
-                 it is not taken as Klipper, nothing was sent but identify",
-                d.app.as_deref().map_or("(none)".into(), |a| format!("`{a}`"))
+                "{name}: {shown} answers Klipper's identify, but its dictionary names no app (an older Klipper build has none): \
+                 it is not taken as Klipper, nothing was sent but identify"
             ))
             .help("enter Katapult by hand (a double press of reset, or its button) and name it with --port"),
         ));
@@ -537,8 +538,9 @@ pub(crate) fn confirm_lines(
 ) -> Vec<String> {
     vec![
         format!(
-            "{shown} runs Klipper {} (MCU `{}`) on board {}: it is reset into Katapult by {how}, whatever it is doing \
+            "{shown} runs {} {} (MCU `{}`) on board {}: it is reset into Katapult by {how}, whatever it is doing \
              (heaters off)",
+            d.app.as_deref().unwrap_or("Klipper"),
             d.version.as_deref().unwrap_or("(no version)"),
             d.mcu.as_deref().unwrap_or(""),
             p.target.board

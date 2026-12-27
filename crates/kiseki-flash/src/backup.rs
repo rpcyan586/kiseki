@@ -124,8 +124,8 @@ pub enum Ran {
         image_id: kiseki_proto::ImageId,
     },
     /// Klipper, on evidence (a CAN node answering the Katapult query as
-    /// another firmware, or a serial port whose `identify` dictionary says
-    /// `app` Klipper).
+    /// another firmware, or a serial port whose `identify` dictionary has
+    /// an `app`: Klipper or a fork of it).
     Klipper {
         /// What showed it.
         evidence: String,
