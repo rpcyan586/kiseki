@@ -706,6 +706,61 @@ fields do not shift them. `sample_offset_ticks` is right to about a
 millisecond (1 ms at 50 mm/s is 0.05 mm along the row, 0.15 µm of height
 on a bed sloping 0.3 %).
 
+## Lift-off fit
+
+`kiseki_host::lift_fit::fit_lift` finds the height at which a nozzle
+pressed on the bed leaves it, from the toolhead Z and the signal of each
+reading of a slow lift. The signal is the raw data or the frequency; its
+unit and direction do not matter, and no calibration is used. No command
+uses the fit yet.
+
+While the nozzle presses, the frame unbends and the signal changes little.
+Above the contact it follows the height. The model is `a + b (z - c)` below
+the contact `c` and `a + d (z - c) + e (z - c)^2` above it. For a fixed `c`
+this is linear least squares. `c` is searched over the readings and refined
+between the best one's neighbours by golden section, on travel and signal
+scaled to about 1.
+
+Only readings taken while the axis rose count, from the lowest point to
+1 mm above it. The descent, the rest at the bottom and what follows the
+lift may be passed in as well. The limit of 1 mm is there because the
+parabola does not follow the coil's curve much further: fitted over 3 mm,
+the contact would come out 29 µm low.
+
+It refuses what does not look like a contact (`LiftLimits` defaults):
+
+| refusal | when |
+|---|---|
+| `BadInput` | a value is not finite, or too large to compute with |
+| `TooFewReadings` | fewer than 20 while the axis rose |
+| `TooManyReadings` | more than 2000 in that range: the time the fit takes grows with their square |
+| `ShortLift` | less than 0.4 mm from the first reading to the last |
+| `Outlier` | a reading lies further off the fit than 6 times the noise, and by more than the signal changes over 10 µm of height above the contact. The noise is judged from the median residual, which a few disturbed readings do not raise. No reading is ever dropped to save the fit |
+| `AtEdge` | fewer than 3 readings on one side of the contact |
+| `TooFewInContact`, `TooFewFree` | fewer than 5 readings below the contact, or 10 above it |
+| `ShortContact` | the contact is less than 0.04 mm above the lowest point |
+| `NoKink` | one parabola through all the readings fits about as well: no contact, or only noise |
+| `SlopesAlike` | the slope in contact is more than 0.8 of the slope above it. A lift that began above the bed shows this too, because the coil's signal flattens with height |
+
+A lift alone cannot show that the nozzle touched the bed. If the coil
+starts to rise later than the toolhead's Z says, because of lash in the Z
+drive or readings placed late, its signal is flat at first and then
+follows the height, exactly as with a contact. `ShortContact` catches less
+than 0.04 mm of this. A lift in free air with 0.05 mm or more of Z lash is
+accepted, at a height that has nothing to do with the bed. Whoever uses
+the fit must check by other means that there was a contact. With a real
+contact the lash is added to the height.
+
+On the simulated coil at 250 readings per second, with a press of 0.15 mm
+and a lift of 1 mm, a rigid contact is found about 1 µm low, because a
+parabola does not follow the coil's curve exactly. A soft contact is found
+lower: the coil already follows part of the travel in the first part of the
+press, and the fit puts the contact inside it. It is about 26 µm low with
+a share of 0.2 and a knee of 0.05 mm, and 46 µm with 0.5 and 0.1 mm. This
+is an offset of the machine, not scatter. With 30 Hz of noise the scatter
+(standard deviation) on the softest of these is 1.26 µm at 1 mm/s and
+3.0 µm at 5 mm/s.
+
 ## Simulator
 
 `kiseki_sim::SimEddyProbe`: frequency `3.0 MHz + 0.3 MHz exp(-(h +

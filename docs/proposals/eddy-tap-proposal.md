@@ -129,12 +129,21 @@ config. It will take it from the last Z homing.
    tick, as the load cell and the bed scan do. The contact is where the
    signal leaves its nearly flat part and begins to follow the free-air
    curve.
+6. **Cross-check.** The descent's own readings must show a change of slope
+   too, at a height that agrees with the contact the lift gave. Otherwise
+   the tap is refused.
 
 The lift gives the height because it runs at a constant, chosen speed
 through the contact, whatever the trigger's delay was. The fit needs no
 calibration. It is refused when the lift is too short, when too few
-readings lie in contact, when the two slopes are too alike, or when the
-contact lies at the edge of the searched range.
+readings or too little travel lie in contact, when the two slopes are too
+alike, when a reading lies far off the fit, or when the contact lies at
+the edge of the searched range.
+
+The cross-check is needed because the lift alone cannot prove a contact.
+With 0.05 mm or more of lash in the Z drive, a lift in free air begins
+with a flat signal and looks exactly like one that leaves the bed.
+Repeated taps can then agree on the same wrong height.
 
 The fit is `a + b (z - c)` below the contact `c` and `a + d (z - c) + e
 (z - c)^2` above it. It lives beside the load cell's contact fit in
@@ -196,7 +205,7 @@ starts in this order: level, tap, mesh.
 | the expected contact is wrong because the sensor drifted | the approach uses the same drifted readings, so the first tap may press deeper by the drift; later taps expect the contact the first one found |
 | the sensor fails or falls silent | the device stops the motors and faults |
 | the host stalls | the move is of fixed length, and a relayed stop has its keepalive |
-| the trigger fires early | the lift shows no contact, and the fit refuses |
+| the trigger fires early | the descent's readings show no change of slope at the height the lift gave, and the tap is refused (section 4). The lift fit does not catch this by itself: with Z lash, a lift in free air looks like a contact |
 | a hot nozzle marks the build plate | refused above `max-nozzle-temperature` |
 | filament on the nozzle | not detected; the height comes out too high. The guide says to clean the nozzle |
 
@@ -204,7 +213,8 @@ starts in this order: level, tap, mesh.
 
 1. **Simulator and fit.** The simulated toolhead stops at the bed and
    flexes, seen by the eddy probe. The lift fit, tested on readings from
-   that model.
+   that model. Built: `docs/eddy-probe.md`, "Lift-off fit" and
+   "Simulator".
 2. **Recordings.** Bounded touches on the Ender 3 and the Sovol Zero,
    with descent and lift recorded and somebody watching. They choose the
    trigger and the defaults.

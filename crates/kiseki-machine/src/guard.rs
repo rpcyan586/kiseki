@@ -564,7 +564,7 @@ impl Inner {
     /// is not checked: a probe trigger can lie below it, as for
     /// [`Inner::probe_move_z`]), a profile or stream that cannot be built,
     /// segments ending off target, a stream longer than the device queue.
-    fn plan_guarded(
+    pub(crate) fn plan_guarded(
         &self,
         to: [f64; 3],
         speed: f64,

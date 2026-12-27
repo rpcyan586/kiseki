@@ -286,7 +286,7 @@ fn hinge(points: &[(f64, f64)], c: f64, w: f64) -> Option<(f64, f64, f64, f64)> 
             r[i] += x[i] * f;
         }
     }
-    let s = solve3(m, r)?;
+    let s = solve(m, r)?;
     let sse = points
         .iter()
         .map(|&(p, f)| {
@@ -299,30 +299,30 @@ fn hinge(points: &[(f64, f64)], c: f64, w: f64) -> Option<(f64, f64, f64, f64)> 
 }
 
 /// Gaussian elimination with partial pivoting; `None` if singular.
-fn solve3(mut m: [[f64; 3]; 3], mut r: [f64; 3]) -> Option<[f64; 3]> {
+pub(crate) fn solve<const N: usize>(mut m: [[f64; N]; N], mut r: [f64; N]) -> Option<[f64; N]> {
     // Singular relative to the matrix's own scale.
     let scale = m.iter().flatten().fold(0.0f64, |a, v| a.max(v.abs()));
     if !scale.is_finite() || scale == 0.0 {
         return None;
     }
-    for col in 0..3 {
-        let piv = (col..3).max_by(|&a, &b| m[a][col].abs().total_cmp(&m[b][col].abs()))?;
+    for col in 0..N {
+        let piv = (col..N).max_by(|&a, &b| m[a][col].abs().total_cmp(&m[b][col].abs()))?;
         if m[piv][col].abs() <= 1e-12 * scale {
             return None;
         }
         m.swap(col, piv);
         r.swap(col, piv);
-        for row in col + 1..3 {
+        for row in col + 1..N {
             let f = m[row][col] / m[col][col];
-            for k in col..3 {
+            for k in col..N {
                 m[row][k] -= f * m[col][k];
             }
             r[row] -= f * r[col];
         }
     }
-    let mut x = [0.0; 3];
-    for i in (0..3).rev() {
-        let s: f64 = (i + 1..3).map(|k| m[i][k] * x[k]).sum();
+    let mut x = [0.0; N];
+    for i in (0..N).rev() {
+        let s: f64 = (i + 1..N).map(|k| m[i][k] * x[k]).sum();
         x[i] = (r[i] - s) / m[i][i];
     }
     Some(x)
@@ -362,7 +362,7 @@ pub fn read_before_stop(
 /// before the deepest one, so a retract or an earlier move at the start of
 /// the window is skipped, not taken as the approach. Also returns the
 /// median advance.
-fn advancing(points: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64) {
+pub(crate) fn advancing(points: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64) {
     let deepest = points
         .iter()
         .enumerate()
@@ -405,33 +405,39 @@ fn advancing(points: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64) {
 /// neighbours. `None` when no knee can be fitted.
 fn best_knee(pts: &[(f64, f64)], w: f64) -> Option<(f64, f64)> {
     let sse = |c: f64| hinge(pts, c, w).map_or(f64::INFINITY, |h| h.3);
-    let (mut lo, mut hi, best) = pts
+    let (lo, hi, best) = pts
         .windows(3)
         .map(|p| (p[0].0, p[2].0, sse(p[1].0)))
         .min_by(|a, b| a.2.total_cmp(&b.2))?;
     if !best.is_finite() {
         return None;
     }
+    let c = golden_min(lo, hi, sse);
+    Some((c, sse(c)))
+}
+
+/// The lowest point of `f` between `lo` and `hi` by golden-section search
+/// (`f` with one minimum there).
+pub(crate) fn golden_min(mut lo: f64, mut hi: f64, f: impl Fn(f64) -> f64) -> f64 {
     let g = (5f64.sqrt() - 1.0) / 2.0;
     let (mut x1, mut x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
-    let (mut f1, mut f2) = (sse(x1), sse(x2));
+    let (mut f1, mut f2) = (f(x1), f(x2));
     for _ in 0..60 {
         if f1 < f2 {
             hi = x2;
             x2 = x1;
             f2 = f1;
             x1 = hi - g * (hi - lo);
-            f1 = sse(x1);
+            f1 = f(x1);
         } else {
             lo = x1;
             x1 = x2;
             f1 = f2;
             x2 = lo + g * (hi - lo);
-            f2 = sse(x2);
+            f2 = f(x2);
         }
     }
-    let c = (lo + hi) / 2.0;
-    Some((c, sse(c)))
+    (lo + hi) / 2.0
 }
 
 /// The contact point from an approach's `points` in time order (travel

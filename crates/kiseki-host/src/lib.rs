@@ -27,6 +27,7 @@ pub mod can_discovery;
 pub mod clock;
 pub mod dynamic;
 pub mod inflight;
+pub mod lift_fit;
 pub mod load_cell;
 pub mod motion;
 pub mod relay;

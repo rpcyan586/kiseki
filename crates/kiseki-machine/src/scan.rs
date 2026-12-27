@@ -631,3 +631,116 @@ mod tests {
         assert_eq!(line_at(&[(0.0, 0.0), (1.0, 1.0)], 0.0), None);
     }
 }
+
+/// A lift off the bed on the simulator, its readings placed as a row's are
+/// and fitted for the contact.
+#[cfg(all(test, feature = "sim"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod lift_tests {
+    use super::*;
+    use crate::Machine;
+    use crate::machine::lock;
+    use crate::sim::{SimOptions, SimPrinter, with_model_calibration};
+    use kiseki_config::{LoadOptions, PrinterConfig};
+    use kiseki_host::lift_fit::{LiftContact, LiftFitError, LiftLimits, fit_lift};
+    use kiseki_sim::{SimEddyProbeSpec, SimNozzleContact};
+
+    const BED_Z: f64 = 0.37;
+
+    /// Lower the nozzle to `press` mm below the bed (negative: above it),
+    /// lift it by 1 mm at 1 mm/s with the eddy stream on, and fit. The coil
+    /// sits 20 mm beside the nozzle over a bed that falls away towards it.
+    /// The fit, the toolhead Z at which the nozzle met the bed, and the
+    /// lowest nozzle gap recorded.
+    fn lift(
+        contact: SimNozzleContact,
+        press: f64,
+    ) -> (Result<LiftContact, LiftFitError>, f64, f64) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut cfg = with_model_calibration(
+            PrinterConfig::load(
+                root.join("configs/printers/ender3-skr-mini-test-fixture.kdl"),
+                &LoadOptions::default(),
+            )
+            .unwrap(),
+        );
+        cfg.eddy_probe.as_mut().unwrap().offset = (20.0, 0.0);
+        let so = SimOptions {
+            clock: Some(kiseki_time::World::new(5)),
+            start: Some([100.0, 100.0, 2.0]),
+            bed_z: BED_Z,
+            // Level under the nozzle, 0.1 mm lower under the coil.
+            bed_tilt: [-0.5, 0.005, 0.0],
+            eddy_probe_spec: Some(SimEddyProbeSpec {
+                contact: Some(contact),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (sim, links) = SimPrinter::spawn(&cfg, &so).unwrap();
+        let m = Machine::start(cfg, links, Default::default()).unwrap();
+        m.enable().unwrap();
+        let down = sim.nozzle_gap().unwrap() + press;
+        m.force_move([None, None, Some(-down)], None).unwrap();
+
+        let mut g = lock(&m.inner);
+        let from = g.toolhead().unwrap();
+        // The bed in the machine's own Z, which nothing has homed.
+        let bed = from[2] - sim.nozzle_gap().unwrap();
+        let plan = g
+            .plan_guarded([from[0], from[1], from[2] + 1.0], 1.0, None)
+            .unwrap()
+            .unwrap();
+        let sensor = g.eddy_probe.as_ref().unwrap().cfg.device;
+        // Never true: the lift runs to its end.
+        let cond = TriggerCondition::EddyProbe {
+            eddy_probe: 0,
+            above: true,
+            threshold: 0x0FFF_FFFF,
+            count: 1,
+        };
+        let mut scan = RowScan::new(sensor);
+        let Ok((rep, _)) = g.run_scanned(&plan, sensor, cond, &mut scan) else {
+            panic!("the lift failed");
+        };
+        assert!(matches!(rep.outcome, Outcome::NotTriggered));
+        g.place_samples(&plan, &rep, &mut scan).unwrap();
+        let cfg = &g.eddy_probe.as_ref().unwrap().cfg;
+        let points: Vec<(f64, f64)> = scan
+            .samples
+            .iter()
+            .map(|s| (s.at[2], cfg.freq_of_data(s.reading.value().unwrap())))
+            .collect();
+        (
+            fit_lift(&points, &LiftLimits::default()),
+            bed,
+            sim.min_nozzle_gap(),
+        )
+    }
+
+    #[test]
+    fn a_lift_off_the_bed_gives_the_contact() {
+        let soft = |share, knee_mm| SimNozzleContact { share, knee_mm };
+        // Lowest and highest error allowed, um: a soft contact reads low.
+        for (contact, lo, hi) in [
+            (SimNozzleContact::default(), -4.0, 2.0),
+            (soft(0.2, 0.05), -32.0, -18.0),
+            (soft(0.5, 0.1), -55.0, -35.0),
+        ] {
+            let (fit, bed, lowest) = lift(contact, 0.15);
+            let fit = fit.unwrap();
+            let err = (fit.z - bed) * 1e3;
+            println!("{contact:?}: {err:.2} um, {fit:?}");
+            assert!((lo..=hi).contains(&err), "{contact:?}: {err} um, {fit:?}");
+            // The crash check sees the commanded press.
+            assert!((lowest + 0.15).abs() < 0.005, "{lowest}");
+        }
+    }
+
+    #[test]
+    fn a_lift_from_above_the_bed_gives_none() {
+        let (fit, _, lowest) = lift(SimNozzleContact::default(), -0.1);
+        assert!(fit.is_err(), "{fit:?}");
+        assert!(lowest > 0.05, "{lowest}");
+    }
+}
