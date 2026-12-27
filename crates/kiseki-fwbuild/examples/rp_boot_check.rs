@@ -22,8 +22,12 @@
 //!    taken through the vector table), and a copy into SRAM that does not
 //!    read back;
 //!  * the image's own ways into Katapult, run by their symbols from the
-//!    state at `main`: a panic, fault or unhandled exception with the
-//!    watchdog off (and not with it armed);
+//!    state at `main`: the third watchdog timeout in a row, and a panic,
+//!    fault or unhandled exception with the watchdog off (and not with it
+//!    armed); the crash count and the session that clears it;
+//!  * `main`'s set-up, up to the executor's first idle: the watchdog armed at
+//!    once, before the step output, fed again before and after the rest,
+//!    with no long stretch between feeds;
 //!  * in every run: interrupts masked before the first register write, no
 //!    output enabled before its level, core 0 never held off by the PSM,
 //!    the watchdog stopped before a processor reset is asked for.
@@ -43,6 +47,7 @@ const PADS0: u32 = 0x4001_C004;
 const VTOR: u32 = 0xE000_ED08;
 const AIRCR: u32 = 0xE000_ED0C;
 const ICER: u32 = 0xE000_E180;
+const SCRATCH1: u32 = WATCHDOG + 0x10;
 const PSM_FRCE_ON: u32 = 0x4001_0000;
 const PSM_FRCE_OFF: u32 = 0x4001_0004;
 const ROSC_CTRL: u32 = 0x4006_0000;
@@ -50,6 +55,12 @@ const ROSC_CTRL: u32 = 0x4006_0000;
 const WD_ENABLE: u32 = 1 << 30;
 /// The mark `status::start_watchdog` leaves in scratch 0.
 const ARMED_MAGIC: u32 = 0x4B53_4B57;
+/// The first PIO block, the precise step output's.
+const PIO0: u32 = 0x5020_0000;
+/// The instructions `main` may take up to arming the watchdog, and between
+/// two feeds (some 25 ms on the part; the timeout is 500 ms).
+const ARMED_WITHIN: u64 = 5_000;
+const FEED_GAP: u64 = 1_000_000;
 /// Where a called function returns to.
 const RETURN: u32 = 0xFFFF_FF00;
 
@@ -59,6 +70,94 @@ enum End {
     Reached,
     /// SYSRESETREQ.
     Reset,
+    /// A `wfe` in `main`'s set-up.
+    Idle,
+}
+
+/// What `main`'s set-up waits for, and what it does when.
+#[derive(Clone, Default)]
+struct StartUp {
+    /// What core 1 sends back.
+    fifo: std::collections::VecDeque<u32>,
+    /// Words sent to core 1, and when the last one was.
+    sent: u32,
+    launched: u64,
+    armed: Option<u64>,
+    step_output: Option<u64>,
+    fed: Vec<u64>,
+}
+
+impl StartUp {
+    /// The registers whose plain memory would hang the set-up.
+    fn read(&mut self, a: u32, io: &BTreeMap<u32, u32>, steps: u64) -> Option<u32> {
+        let g = |a: u32| io.get(&a).copied().unwrap_or(0);
+        Some(match a {
+            // The ROM: every table entry and function (`Cpu::run`).
+            0..0x4000 => 0x0101_0101,
+            // CLOCKS: the source selected for clk_ref and clk_sys.
+            0x4000_8038 => 1 << (g(0x4000_8030) & 3),
+            0x4000_8044 => 1 << (g(0x4000_803C) & 1),
+            // XOSC stable, both PLLs locked.
+            0x4002_4004 => 1 << 31,
+            0x4002_8000 | 0x4002_C000 => g(a) | 1 << 31,
+            // The timer, so that delays pass.
+            0x4005_4028 | 0x4005_400C => (steps / 60) as u32,
+            0x4005_4024 | 0x4005_4008 => 0,
+            // SSI: idle, both FIFOs as a finished transfer leaves them.
+            0x1800_0028 => 0xE,
+            // PIO FSTAT: the FIFOs empty.
+            0x5000_0000..0x5040_0000 if a & 0xFFF == 0x004 => 0x0F00_0F00,
+            // The FIFO between the cores.
+            0xD000_0050 => 2 | u32::from(!self.fifo.is_empty()),
+            0xD000_0058 => self.fifo.pop_front().unwrap_or(0),
+            _ => return None,
+        })
+    }
+
+    fn wrote(&mut self, a: u32, v: u32, armed: bool, steps: u64) {
+        if armed {
+            self.armed.get_or_insert(steps);
+        }
+        if a & !0x3000 == WATCHDOG + 4 {
+            self.fed.push(steps);
+        }
+        if (PIO0..PIO0 + 0x1000).contains(&(a & !0x3000)) {
+            self.step_output.get_or_insert(steps);
+        }
+        // Core 1 echoes each word of the launch, and reports after the last.
+        if a == 0xD000_0054 {
+            self.launched = steps;
+            self.sent += 1;
+            self.fifo.push_back(v);
+            if self.sent == 6 {
+                self.fifo.push_back(1);
+            }
+        }
+    }
+
+    /// `from`: the entry of `main`; `idle`: the executor's first `wfe`.
+    fn check(&self, from: u64, idle: u64) -> Result<(), &'static str> {
+        let armed = self.armed.ok_or("main never arms the watchdog")?;
+        let output = self.step_output.ok_or("the step output is not set up")?;
+        if armed - from > ARMED_WITHIN || armed > output {
+            return Err("the watchdog is armed late");
+        }
+        // The arming loads it too: then once before the step output is
+        // behind, and once after the last step of the set-up.
+        let after = |t: u64| self.fed.iter().any(|&f| f > t);
+        if !after(output) || !after(self.launched) || self.fed.len() < 3 {
+            return Err("the watchdog is not fed through the start-up");
+        }
+        let times = self.fed.iter().copied().chain([idle]);
+        let mut last = armed;
+        for t in times.filter(|&t| t > armed) {
+            if t - last > FEED_GAP {
+                return Err("a long stretch of the start-up without a feed");
+            }
+            last = t;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -94,6 +193,7 @@ struct Cpu {
     /// The watchdog was counting when the reset was asked for.
     reset_watched: bool,
     violation: Option<&'static str>,
+    start_up: Option<StartUp>,
 }
 
 impl Cpu {
@@ -135,6 +235,7 @@ impl Cpu {
             wrote: false,
             reset_watched: false,
             violation: None,
+            start_up: None,
         }
     }
 
@@ -158,6 +259,15 @@ impl Cpu {
             m.get(o..o + 4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
+        if let Some(s) = &mut self.start_up {
+            if let Some(v) = s.read(a, &self.io, self.steps) {
+                return Ok(v);
+            }
+            // XIP control and its other windows: plain memory.
+            if (0x1100_0000..SRAM).contains(&a) {
+                return Ok(self.io.get(&a).copied().unwrap_or(0));
+            }
+        }
         match a {
             START..0x1100_0000 => {
                 if a >= START + 0x400 && !self.seen {
@@ -193,6 +303,9 @@ impl Cpu {
                     let o = (a - SRAM) as usize;
                     self.sram[o..o + 4].copy_from_slice(&v.to_le_bytes());
                 }
+            }
+            0x1100_0000..SRAM if self.start_up.is_some() => {
+                self.io.insert(a, v);
             }
             0x4000_0000..0x6000_0000 => {
                 let base = a & !0x3000;
@@ -236,6 +349,10 @@ impl Cpu {
             }
             _ => return Err(format!("write at {a:#x}")),
         }
+        if let Some(s) = &mut self.start_up {
+            let armed = self.io.get(&WATCHDOG).is_some_and(|c| c & WD_ENABLE != 0);
+            s.wrote(a, v, armed, self.steps);
+        }
         Ok(())
     }
 
@@ -254,6 +371,10 @@ impl Cpu {
     fn store(&mut self, a: u32, v: u32, n: u32) -> Result<(), String> {
         if n == 4 {
             return self.write(a, v);
+        }
+        // A narrow register write reaches every byte lane.
+        if self.start_up.is_some() && !(SRAM..0x2004_2000).contains(&a) {
+            return self.write(a & !3, v);
         }
         if !a.is_multiple_of(n) || !(SRAM..0x2004_2000).contains(&a) {
             return Err(format!("{n}-byte write at {a:#x}"));
@@ -321,6 +442,16 @@ impl Cpu {
                 return Ok(End::Reset);
             }
             let at = self.r[15];
+            if self.start_up.is_some() {
+                // A ROM function: nothing to do but return.
+                if at < 0x4000 {
+                    (self.r[0], self.r[15]) = (0x101, self.r[14] & !1);
+                    continue;
+                }
+                if self.half(at)? == 0xBF20 {
+                    return Ok(End::Idle);
+                }
+            }
             if let Err(e) = self.step() {
                 if !std::mem::take(&mut self.vector) {
                     return Err(format!("{at:#x}: {e}"));
@@ -720,6 +851,16 @@ fn main() -> Result<(), String> {
     check(c.violation.is_none(), c.violation.unwrap_or_default())?;
     let at_main = c;
 
+    // `main`'s set-up, on a chip whose watchdog the head has stopped.
+    let mut c = at_main.clone();
+    (c.safe, c.start_up) = (None, Some(StartUp::default()));
+    c.limit = c.steps + 30_000_000;
+    let from = c.steps;
+    check(c.run(main, RETURN)? == End::Idle, "main never idles")?;
+    if let Some(s) = &c.start_up {
+        s.check(from, c.steps)?;
+    }
+
     // A reset into Katapult: the request, nothing running that Katapult
     // does not expect, no watchdog and no mark.
     let [lo, hi] = boot::katapult_request_words();
@@ -744,7 +885,7 @@ fn main() -> Result<(), String> {
         c.vector = true;
         let e = |m: &str| format!("{what}: {m}");
         match c.run(entry, reset).map_err(|m| e(&m))? {
-            End::Reached => return Err(e("started")),
+            End::Reached | End::Idle => return Err(e("started")),
             End::Reset => {}
         }
         let slot = (boot::RP2040_KATAPULT_SLOT - SRAM) as usize;
@@ -809,6 +950,28 @@ fn main() -> Result<(), String> {
         c
     };
     let top = sym("_stack_start")?;
+    let stop = rust("6status15stop_crash_loop")?;
+    let one = boot::crash_count(0, true).0;
+    let two = boot::crash_count(one, true).0;
+    for (kept, timed_out, goes) in [(0, true, false), (two, true, true), (two, false, false)] {
+        let mut c = ready(true);
+        c.io.insert(SCRATCH1, kept);
+        if !timed_out {
+            c.io.insert(SCRATCH0, 0);
+        }
+        let what = format!("stop_crash_loop with {kept:#x}, timeout {timed_out}");
+        let end = c.call(stop, 0, top)?;
+        check(
+            c.io[&SCRATCH1] == boot::crash_count(kept, timed_out).0,
+            &format!("{what}: the count is not kept"),
+        )?;
+        if goes {
+            to_katapult(&c, &what)?;
+        } else {
+            check(end == End::Reached, &format!("{what}: reset"))?;
+        }
+    }
+
     // A panic, fault or unhandled exception: to Katapult only where no
     // watchdog restarts the chip.
     let panic = rust("4core9panicking18panic_bounds_check")
@@ -844,8 +1007,50 @@ fn main() -> Result<(), String> {
         }
     }
 
+    // The count is cleared by a host session of ten seconds without a
+    // break, and by no shorter one.
+    let period = rust("6status14session_period")?;
+    let assigned = rust("15can_link_common8ASSIGNED.0")?;
+    let mut c = ready(true);
+    let periods = |c: &mut Cpu, open: bool, times: u32| -> Result<(), String> {
+        c.store(assigned, u32::from(open), 1)?;
+        for _ in 0..times {
+            check(c.call(period, 0, top)? == End::Reached, "session_period")?;
+        }
+        Ok(())
+    };
+    let full = boot::SESSION_CLEARS_COUNT_MS / kiseki_fw_support::status_led::STEP_MS as u32;
+    for _ in 0..2 {
+        c.io.insert(SCRATCH1, two);
+        periods(&mut c, true, full - 1)?;
+        check(c.io[&SCRATCH1] == two, "a short session clears the count")?;
+        periods(&mut c, true, 1)?;
+        check(
+            c.io[&SCRATCH1] == 0,
+            "a long session does not clear the count",
+        )?;
+        periods(&mut c, false, 1)?;
+    }
+
+    // What the runs above cannot reach: the image calls these.
+    let (from, to) = (sym("__kiseki_ram_start")?, sym("__kiseki_ram_end")?);
+    let called = |f: u32| {
+        (from..to - 3).step_by(2).any(|a| {
+            let w = at_main.sram_word(a & !3) >> (8 * (a & 2));
+            let low = if a & 2 == 0 {
+                at_main.sram_word(a) >> 16
+            } else {
+                at_main.sram_word(a + 2) & 0xFFFF
+            };
+            bl_target(a, w as u16, low as u16) == Some(f)
+        })
+    };
+    for (name, f) in [("stop_crash_loop", stop), ("session_period", period)] {
+        check(called(f), &format!("nothing calls {name}"))?;
+    }
+
     println!(
-        "rp_boot_check: {} bytes start after {checked} instructions with the pins safe; {n} damaged images go back to Katapult, as do a failed copy and a crash with the watchdog off",
+        "rp_boot_check: {} bytes start after {checked} instructions with the pins safe; {n} damaged images go back to Katapult, as do a failed copy, three crashes and a crash with the watchdog off",
         image.len()
     );
     Ok(())

@@ -222,6 +222,22 @@ async fn main(_spawner: Spawner) {
     // `init` reset IO_BANK0 and PADS_BANK0: the safe pins back to SIO at
     // their safe levels (ramimage.rs, safe.rs).
     safe::after_init();
+    // The third timeout in a row without a host: to Katapult, from here.
+    #[cfg(behind_katapult)]
+    status::stop_crash_loop();
+    // Behind Katapult the watchdog is armed here, so that a crash or hang
+    // in what follows restarts the chip and counts.
+    #[cfg(behind_katapult)]
+    let (wd, reset_cause, wdsel_check) = {
+        let mut wd = embassy_rp::watchdog::Watchdog::new(p.WATCHDOG);
+        let reset_cause = status::reset_cause(&wd);
+        let wdsel_check = if board::WATCHDOG {
+            status::start_watchdog(&mut wd).map(Some)
+        } else {
+            Ok(None)
+        };
+        (wd, reset_cause, wdsel_check)
+    };
     // The motor pins: taken from the peripherals for good (nothing else
     // can claim them), driven through SIO only; DIR and the mirror pins
     // become outputs here, before the motion interrupt starts.
@@ -255,6 +271,8 @@ async fn main(_spawner: Spawner) {
             pio_step::halt_test::run();
         }
     }
+    #[cfg(behind_katapult)]
+    status::feed_start_up();
     // The heater and fan gates and their PWM slices, and the input pins,
     // the same way: the fans' slices start at compare 0 before their pins
     // leave SIO; the inputs are released (no pull) until the host
@@ -273,7 +291,9 @@ async fn main(_spawner: Spawner) {
     if let Some(cp) = cp.as_mut() {
         set_interrupt_priorities(cp);
     }
+    #[cfg(not(behind_katapult))]
     let mut wd = embassy_rp::watchdog::Watchdog::new(p.WATCHDOG);
+    #[cfg(not(behind_katapult))]
     let reset_cause = status::reset_cause(&wd);
     // Boot checks: a failure locks the device out with its link up
     // (`kiseki_fw_support::boot_check`).
@@ -291,6 +311,7 @@ async fn main(_spawner: Spawner) {
     };
     // The watchdog, armed before the motion interrupt; its reset must
     // reset the pads too (PSM WDSEL read back, status.rs).
+    #[cfg(not(behind_katapult))]
     let wdsel_check = if board::WATCHDOG {
         status::start_watchdog(&mut wd).map(Some)
     } else {
@@ -530,6 +551,10 @@ async fn main(_spawner: Spawner) {
         let (pio, rx, tx) = board::can_parts!(p);
         can_link::run(pio, rx, tx, &uid, &device_id)
     };
+    // The last feed before the supervisor's own, which comes one period
+    // after it starts.
+    #[cfg(behind_katapult)]
+    status::feed_start_up();
     let supervisor = status::run(wd, board::WATCHDOG, led);
     #[cfg(eddy_probe_bus)]
     let eddy_probe_task = {

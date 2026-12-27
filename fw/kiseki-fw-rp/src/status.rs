@@ -12,7 +12,8 @@
 //! 0), a stopped motion tick (core 1) or a stopped core resets the chip
 //! within [`WATCHDOG_TIMEOUT_MS`] of the last feed. `__pre_init` stops the watchdog at boot
 //! (ramimage.rs); `main` arms it ([`start_watchdog`]) before the motion
-//! interrupt starts. A reset ends the session and the host sees the device
+//! interrupt starts (behind Katapult right after [`stop_crash_loop`], fed
+//! between the start-up steps by [`feed_start_up`]). A reset ends the session and the host sees the device
 //! vanish (its triggered stops then fault by keepalive on the device that
 //! owns the motors, `docs/triggered-stops.md`).
 //!
@@ -75,6 +76,51 @@ const ARMED_SCRATCH: usize = 0;
 #[cfg(behind_katapult)]
 pub fn clear_armed_mark() {
     embassy_rp::pac::WATCHDOG.scratch0().write_value(0);
+}
+
+/// Scratch 1: the count of watchdog timeouts in a row without a host
+/// session (`kiseki_fw_support::boot::crash_count`).
+#[cfg(behind_katapult)]
+#[inline(never)] // `rp_boot_check` runs it by its symbol.
+pub fn stop_crash_loop() {
+    let wd = embassy_rp::pac::WATCHDOG;
+    // The mark alone, not REASON: Katapult ran since the timeout, and
+    // whether it leaves REASON as it was is not known. A power-on clears
+    // the mark; every reboot that is asked for has cleared it.
+    let timed_out = wd.scratch0().read() == ARMED_MAGIC;
+    let (count, to_bootloader) =
+        kiseki_fw_support::boot::crash_count(wd.scratch1().read(), timed_out);
+    wd.scratch1().write_value(count);
+    if to_bootloader {
+        crate::ramimage::katboot::reboot();
+    }
+}
+
+/// Behind Katapult, once a supervisor period: a host session that has
+/// lasted long enough clears the crash count.
+#[cfg(behind_katapult)]
+#[inline(never)] // `rp_boot_check` runs it by its symbol.
+fn session_period() {
+    static HELD_MS: AtomicU32 = AtomicU32::new(0);
+    let (ms, clear) = kiseki_fw_support::boot::session_held(
+        HELD_MS.load(Ordering::Relaxed),
+        crate::link::session_open(),
+        PERIOD_MS as u32,
+    );
+    HELD_MS.store(ms, Ordering::Relaxed);
+    if clear {
+        embassy_rp::pac::WATCHDOG.scratch1().write_value(0);
+    }
+}
+
+/// Behind Katapult the watchdog is armed early in `main`: feed it between
+/// the start-up steps, until [`run`] does.
+#[cfg(behind_katapult)]
+pub fn feed_start_up() {
+    // Twice the time in microseconds (RP2040-E1), as `Watchdog::feed`.
+    embassy_rp::pac::WATCHDOG
+        .load()
+        .write(|w| w.set_load(WATCHDOG_TIMEOUT_MS * 2000));
 }
 
 /// The reset cause of this boot. Call before [`run`] arms the watchdog.
@@ -212,6 +258,10 @@ pub async fn run(mut wd: Watchdog, watchdog: bool, mut led: Option<crate::Led>) 
             wd.feed(timeout);
         }
         last = ticks;
+        // A lasting host session: the image works, so earlier timeouts do
+        // not count.
+        #[cfg(behind_katapult)]
+        session_period();
         if crate::motion::with_link(|l| l.ctx.bootloader_pending()).unwrap_or(false) {
             // Accepted by fw-core (outputs already off): let the reply
             // leave, then the ROM resets into BOOTSEL. Bounded: the delay

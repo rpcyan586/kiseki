@@ -46,6 +46,36 @@ pub const RP2040_HANDOVER_RESETS: u32 =
 /// PADS_BANK0 (8) stay out of reset.
 pub const RP2040_QUIET_RESETS: u32 = RP2040_HANDOVER_RESETS & !(1 << 5 | 1 << 8);
 
+/// Watchdog timeouts in a row, with no host session between them, after
+/// which an image behind Katapult waits there instead of starting again.
+pub const CRASH_LIMIT: u32 = 3;
+
+/// The upper bits of a crash count in a scratch register, whose content
+/// after a power-on is not relied on ("KC").
+const CRASH_MAGIC: u32 = 0x4b43_0000;
+
+/// The crash count at boot: `kept` is the scratch register's content,
+/// `timed_out` whether this boot follows a timeout of this firmware's own
+/// watchdog. Returns the register's new content, and whether to go to the
+/// bootloader now; the count then starts again, so that the next image, or
+/// this one after a power cycle, gets its three starts.
+pub const fn crash_count(kept: u32, timed_out: bool) -> (u32, bool) {
+    if !timed_out {
+        return (0, false);
+    }
+    let before = if kept & 0xFFFF_0000 == CRASH_MAGIC {
+        kept & 0xFFFF
+    } else {
+        0
+    };
+    let now = before.saturating_add(1);
+    if now >= CRASH_LIMIT {
+        (0, true)
+    } else {
+        (CRASH_MAGIC | now, false)
+    }
+}
+
 /// The request as the two little-endian 32-bit words in address order
 /// (Cortex-M is little-endian): low word at the slot address, high word 4
 /// bytes above.
@@ -204,9 +234,71 @@ impl TouchDetector {
     }
 }
 
+/// Behind Katapult: how long a host session must last without a break
+/// before it clears the crash count, so that a crash that the host's own
+/// traffic causes still counts.
+pub const SESSION_CLEARS_COUNT_MS: u32 = 10_000;
+
+/// One supervisor period of `period_ms` with `held_ms` of session before
+/// it: the new length of the session, and whether it clears the count.
+pub const fn session_held(held_ms: u32, open: bool, period_ms: u32) -> (u32, bool) {
+    if !open {
+        return (0, false);
+    }
+    let ms = held_ms.saturating_add(period_ms);
+    (ms, ms >= SESSION_CLEARS_COUNT_MS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Boots in order (`true`: after a watchdog timeout); the boots that
+    /// went to the bootloader.
+    fn boots(first: u32, timeouts: &[bool]) -> Vec<usize> {
+        let mut kept = first;
+        let mut to_bootloader = Vec::new();
+        for (i, &t) in timeouts.iter().enumerate() {
+            let (k, go) = crash_count(kept, t);
+            kept = k;
+            if go {
+                to_bootloader.push(i);
+            }
+        }
+        to_bootloader
+    }
+
+    #[test]
+    fn three_timeouts_in_a_row_go_to_the_bootloader() {
+        // Power-on, then a crash loop: the third timeout, then every third.
+        assert_eq!(boots(0, &[false, true, true, true]), [3]);
+        assert_eq!(boots(0, &[true; 7]), [2, 5]);
+        // Any other reset between them starts the count again.
+        assert!(boots(0, &[true, true, false, true, true]).is_empty());
+        // So does a host session, which clears the register.
+        let (two, _) = crash_count(crash_count(0, true).0, true);
+        assert!(crash_count(two, true).1);
+        assert!(!crash_count(0, true).1);
+        // What the register holds by chance is no count.
+        for junk in [1, 2, 3, 0xFFFF_FFFF, 0x4b53_4b57, 0x4b44_0002] {
+            assert!(boots(junk, &[true, true]).is_empty(), "{junk:#x}");
+        }
+        // A count that cannot be: to the bootloader, no overflow.
+        assert!(crash_count(CRASH_MAGIC | 0xFFFF, true).1);
+    }
+
+    #[test]
+    fn only_a_session_of_ten_seconds_without_a_break_clears_the_count() {
+        let mut ms = 0;
+        for i in 1..=300 {
+            let (m, clear) = session_held(ms, true, 100);
+            assert_eq!(clear, i >= 100, "period {i}");
+            ms = m;
+        }
+        assert_eq!(session_held(ms, false, 100), (0, false));
+        assert_eq!(session_held(9_800, true, 100), (9_900, false));
+        assert_eq!(session_held(u32::MAX, true, 100), (u32::MAX, true));
+    }
 
     #[test]
     fn words_are_little_endian_halves() {
