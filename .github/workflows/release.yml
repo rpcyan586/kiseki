@@ -18,8 +18,10 @@
 # The firmware's vendored crates are a package of their own (fw-deps), the
 # same for every target: only a firmware build without a network needs it.
 # The packages build side by side; publish waits for every one, so a
-# release gets all its packages or none. Windows is not built: the host
-# programs do not build there yet (K-772).
+# release gets all its packages or none. The Windows package only builds
+# firmware for a printer (the other programs do not build there, K-772). It
+# is cross-built with the Linux ones, then installed and tried on a Windows
+# runner (test-windows).
 #
 # Actions that are not GitHub's own are pinned to a commit: a tag can be
 # moved to other code.
@@ -34,7 +36,8 @@ permissions:
   contents: read
 
 jobs:
-  # The Linux packages build their programs themselves and start at once.
+  # The Linux and Windows packages build their programs themselves and start
+  # at once.
   package-linux:
     runs-on: ubuntu-latest
     strategy:
@@ -43,12 +46,13 @@ jobs:
         target:
           - x86_64-unknown-linux-gnu.2.31
           - aarch64-unknown-linux-gnu.2.31
+          - x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
-          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -76,6 +80,20 @@ jobs:
         with:
           name: package-${{ matrix.target }}
           path: target/release-package/kiseki-*.tar.gz
+          if-no-files-found: error
+      # An STM32H7 and an STM32F103 (whose stack frames are checked), for
+      # test-windows.
+      - name: Make a firmware request
+        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu.2.31' }}
+        run: |
+          mkdir unpacked
+          tar -xzf target/release-package/kiseki-*.tar.gz -C unpacked
+          unpacked/kiseki/bin/ks-fw build-request --config unpacked/kiseki/configs/printers/sovol-zero.kdl --out request.zip
+      - uses: actions/upload-artifact@v7
+        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu.2.31' }}
+        with:
+          name: firmware-request
+          path: request.zip
           if-no-files-found: error
 
   # The crates.io dependencies of fw/, for every target.
@@ -164,10 +182,63 @@ jobs:
           path: target/release-package/kiseki-*.tar.gz
           if-no-files-found: error
 
+  # What a Windows user does, on a machine without Rust or a linker on PATH:
+  # install with scripts/install.ps1 (Windows PowerShell 5.1, which every
+  # Windows has), then build the firmware a printer asked for. The request
+  # is made by the Linux package of this run.
+  test-windows:
+    needs: package-linux
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-x86_64-pc-windows-gnu
+          path: served
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware-request
+          path: request
+      - name: Install with install.ps1 and build a firmware request
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-ChildItem served/kiseki-*.tar.gz
+          $tag = $package.Name -replace '^kiseki-(.*)-x86_64-pc-windows-gnu\.tar\.gz$', '$1'
+          $served = New-Item -ItemType Directory "served/$tag"
+          Move-Item $package $served
+          $hash = (Get-FileHash -Algorithm SHA256 "$served/$($package.Name)").Hash.ToLower()
+          "$hash  $($package.Name)" | Set-Content -Encoding ascii "$served/SHA256SUMS"
+          $python = (Get-Command python).Source
+          $server = Start-Process -PassThru -NoNewWindow $python '-m http.server 8123 --bind 127.0.0.1 --directory served'
+          try {
+              # Nothing of the runner's own Rust or compilers.
+              $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+              $env:CARGO_HOME = "$env:RUNNER_TEMP\cargo"
+              $env:RUSTUP_HOME = "$env:RUNNER_TEMP\rustup"
+              $env:KISEKI_BASE = 'http://127.0.0.1:8123'
+              $env:KISEKI_VERSION = $tag
+              for ($i = 0; $i -lt 30; $i++) {
+                  try { Invoke-WebRequest -UseBasicParsing "$env:KISEKI_BASE/" | Out-Null; break } catch { Start-Sleep 1 }
+              }
+              # As a user runs it: the text of the script, not the file.
+              Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+              ks-fw build request/request.zip --out images.zip
+              if ($LASTEXITCODE -ne 0) { throw "ks-fw build: exit $LASTEXITCODE" }
+              if (-not (Test-Path images.zip)) { throw 'no images.zip' }
+          } finally { Stop-Process $server }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-images-built-on-windows
+          path: images.zip
+          if-no-files-found: error
+
   publish:
     # Only a pushed tag publishes; a run by hand never does, even on a tag.
     if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
-    needs: [package-linux, package-macos, package-fw-deps]
+    needs: [package-linux, package-macos, package-fw-deps, test-windows]
     # Two runs for one tag would both create its release.
     concurrency: release-${{ github.ref }}
     runs-on: ubuntu-latest

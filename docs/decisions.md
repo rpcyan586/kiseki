@@ -601,15 +601,18 @@ How-to and flags: `docs/user/04-building-firmware.md`,
   files (`build-request` zip on the printer, images zip back, `import`) and
   through the daemon (`ks-fw build --printer <url>`). The printer config
   never leaves the printer; what travels is exactly the build's inputs. No
-  `--ssh` mode, no prebuilt images in release packages; Windows out of
-  scope. Uploading images needs no permission of its own beyond the
-  regular API check.
+  `--ssh` mode, no prebuilt images in release packages.
+  Uploading images needs no permission of its own beyond the regular API
+  check.
 - The printer listens, the builder connects (user, 2026-12-15, K-884):
   `ks-fw build --use-remote-builder` on the printer serves the request on
   port 8781 while it runs, `ks-fw remote-builder --printer HOST` on the
   desktop polls it. No authentication for now: the LAN is trusted and the
   builder's address is printed. The daemon paths and `build --printer`
   stay.
+- Windows only builds firmware for a printer (user, 2026-12-27, K-1544):
+  no printer, simulator or flashing there. The firmware build itself needs
+  no shell, so it runs there too.
 - The daemon refuses to build firmware while a print runs, once it can
   build (user, 2026-12-22, K-1007). `ks-fw build` run by hand on the
   printer's computer does not look at the print and stays so.

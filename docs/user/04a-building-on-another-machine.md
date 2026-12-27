@@ -5,13 +5,30 @@ from a desktop. The printer keeps its config, the desktop builds, and the
 images come back to the printer, where you [flash](05-flashing.md) them as
 usual.
 
-The desktop runs Linux or macOS and needs the same Kiseki release as the
-printer, installed with Rust. The release's tag is the `id` line of
-`~/kiseki/RELEASE` on the printer:
+The desktop runs Linux, macOS or Windows and needs the same Kiseki release as
+the printer, installed with Rust. The release's tag is the `id` line of
+`~/kiseki/RELEASE` on the printer.
+
+On Linux or macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.sh | KISEKI_VERSION=<tag> KISEKI_RUST=yes bash
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+$env:KISEKI_VERSION = '<tag>'
+irm https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.ps1 | iex
+```
+
+This installs the firmware builder and Rust, and needs neither administrator
+rights nor Visual Studio. [Installer](14d-installer.md#on-windows) has the
+details. On Windows, `ks-fw` only builds for a printer: flash from the
+printer's computer.
+
+When you upgrade the printer, run the same command on the desktop with the new
+tag.
 
 There are three ways to carry the images:
 
@@ -53,6 +70,9 @@ everything:
 read -rs KISEKI_TOKEN && export KISEKI_TOKEN    # the password or a token, not shown
 ks-fw build --printer http://<printer-host>
 ```
+
+In PowerShell, set the password or token with
+`$env:KISEKI_TOKEN = Read-Host`, which shows it as you type.
 
 The port is 8780 unless you add another. If the daemon listens only on its
 own computer, forward the port with `ssh -L 8780:localhost:8780

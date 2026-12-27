@@ -9,6 +9,9 @@ install Kiseki for the first time, follow
 curl -fsSL https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.sh | bash
 ```
 
+That is the installer for Linux and macOS. Windows has
+[its own](#on-windows), which installs only the firmware builder.
+
 ## Settings
 
 The installer reads its questions' answers from the terminal; without a
@@ -244,6 +247,48 @@ release's `kiseki-<tag>-fw-deps.tar.gz` over the install by hand:
 tar -xzf kiseki-<tag>-fw-deps.tar.gz -C ~/kiseki --strip-components=1
 ```
 
+## On Windows
+
+On Windows, Kiseki builds firmware for a printer and does nothing else
+([Building on another machine](04a-building-on-another-machine.md)). It needs
+64-bit x86 Windows 10 version 1803 or newer, or Windows 11. In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.ps1 | iex
+```
+
+The installer needs no administrator rights. It:
+
+* downloads the release's Windows package, checks it against the release's
+  `SHA256SUMS`, and unpacks it into `kiseki` in your user directory. The
+  previous install, with any file you put there, moves to `kiseki.prev`, and
+  the next upgrade replaces that. If either directory is not a Kiseki
+  install, the installer stops and leaves it alone;
+* installs `rustup` when there is none, and then the stable Rust toolchain
+  `x86_64-pc-windows-gnu` with the firmware targets and `llvm-tools`. This
+  toolchain needs no Visual Studio. If you already use Rust, your default
+  toolchain stays as it is: only the package's `fw` directory uses this one;
+* adds the package's `bin` directory to your `PATH`.
+
+It asks no questions. Set these variables before you run it, for example
+`$env:KISEKI_VERSION = '<tag>'`:
+
+| variable | effect |
+|---|---|
+| `KISEKI_VERSION` | install this release instead of the latest |
+| `KISEKI_DIR` | install here instead of `kiseki` in your user directory. A full path. |
+| `KISEKI_RUST=no` | leave Rust alone |
+| `KISEKI_FORCE=1` | reinstall the release that is already installed |
+| `KISEKI_NO_MODIFY_PATH=1` | leave your `PATH` alone |
+
+If a step fails, run the installer again: it goes on from there. The first
+build downloads the crates it needs, so it needs a network.
+
+The build cache is in `%LOCALAPPDATA%\kiseki`, or in `KISEKI_DATA` when that is
+set. To uninstall, delete it, the install directory and `kiseki.prev`, and remove the `bin`
+directory from your `PATH`. `rustup self uninstall` removes Rust, with every
+toolchain you have.
+
 ## Release packages
 
 A *release package* is a single archive that holds the programs, the
@@ -258,12 +303,13 @@ Every tagged release (`v*`) has packages on its GitHub releases page:
 | `kiseki-<tag>-x86_64-unknown-linux-gnu.2.31.tar.gz` | 64-bit x86 Linux |
 | `kiseki-<tag>-aarch64-unknown-linux-gnu.2.31.tar.gz` | 64-bit ARM Linux, such as a Raspberry Pi |
 | `kiseki-<tag>-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
+| `kiseki-<tag>-x86_64-pc-windows-gnu.tar.gz` | 64-bit x86 Windows, to [build firmware for a printer](#on-windows) only |
 | `kiseki-<tag>-fw-deps.tar.gz` | every computer, in addition: the [sources for offline firmware builds](#sources-for-offline-firmware-builds) |
 
 The Linux programs run with glibc 2.31 or newer (Debian 11 or newer). On
 macOS, plugin programs and motion stages, CAN, sensors wired to the
 computer itself (`link "process"`) and flashing an RP2040 through its ROM
-bootloader are not available. There is no Windows package.
+bootloader are not available. The Windows package has one program, `ks-fw`, and no web interface.
 
 ### What a package holds
 
@@ -310,7 +356,7 @@ Kiseki keeps what it makes at run time in one *data directory*:
 
 * `$KISEKI_DATA`, when it is set;
 * otherwise `$XDG_DATA_HOME/kiseki`;
-* otherwise `~/.local/share/kiseki`.
+* otherwise `~/.local/share/kiseki`, or on Windows `%LOCALAPPDATA%\kiseki`.
 
 A variable set to the empty string counts as unset, and a relative path
 is taken from the current directory. `ks-printer --data DIR` gives one

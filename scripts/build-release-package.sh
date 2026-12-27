@@ -84,6 +84,10 @@ copy and not ignored (so uncommitted new files are included; ignored
 calibration files and build output are not). In a git checkout without
 jj: the files git tracks.
 
+For Windows (x86_64-pc-windows-gnu) the package only builds firmware for a
+printer: bin/ks-fw.exe is its one program, and it has no web/dist/
+(scripts/install.ps1 installs it).
+
 Needs jj (or git), cargo-zigbuild and zig and the Rust target (unless
 --bin-dir), rsync, GNU tar, python3, and npm (or a built web/dist);
 --fw-deps only jj (or git), cargo and GNU tar. On
@@ -135,6 +139,13 @@ pkgs="-p kiseki-printer -p kiseki-cli -p kiseki-tui -p kiseki-device -p kiseki-f
 gui=
 case $triple in
 *-linux-*) gui=1; bins="$bins ks-gui"; pkgs="$pkgs -p kiseki-gui" ;;
+esac
+# A Windows package only builds firmware for a printer (K-1544): ks-fw, no
+# web pages.
+web=1
+exe=
+case $triple in
+*-windows-*) bins=ks-fw; pkgs="-p kiseki-fwbuild"; web=; exe=.exe ;;
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -223,24 +234,30 @@ print(json.load(sys.stdin)["target_directory"])')
 fi
 t1=$(date +%s)
 
-echo "== web app"
-if command -v npm >/dev/null 2>&1; then
+[ -z "$web" ] || echo "== web app"
+if [ -z "$web" ]; then
+    :
+elif command -v npm >/dev/null 2>&1; then
     [ -d web/node_modules ] || (cd web && npm ci)
     (cd web && npm run build)
 else
     echo "release: npm not found, packaging the web app already in web/dist" >&2
 fi
-[ -f web/dist/index.html ] || { echo "release: no web/dist/index.html" >&2; exit 1; }
+[ -z "$web" ] || [ -f web/dist/index.html ] || { echo "release: no web/dist/index.html" >&2; exit 1; }
 t2=$(date +%s)
 
 rm -rf "$stage"
-mkdir -p "$pkg/bin" "$pkg/web"
+mkdir -p "$pkg/bin"
 for b in $bins; do
+    b=$b$exe
     [ -f "$bindir/$b" ] || { echo "release: no $bindir/$b" >&2; exit 1; }
     cp -p "$bindir/$b" "$pkg/bin/"
     chmod +x "$pkg/bin/$b"
 done
-cp -a web/dist "$pkg/web/dist"
+if [ -n "$web" ]; then
+    mkdir "$pkg/web"
+    cp -a web/dist "$pkg/web/dist"
+fi
 
 # The host crates fw/ depends on by path, transitively: the packages of the
 # firmware's resolve that have no source and live outside fw/.
@@ -300,8 +317,11 @@ chmod 644 "$pkg"/licences/*
     echo
     echo "Kiseki's own source (its crates, the firmware source, the configs and"
     echo "the web interface's source) is under the Mozilla Public License 2.0:"
-    echo "LICENSE. The web interface in web/dist/ lists the packages it is built"
-    echo "from in web/dist/THIRD-PARTY-NOTICES.txt."
+    echo "LICENSE."
+    [ -z "$web" ] || {
+        echo "The web interface in web/dist/ lists the packages it is built"
+        echo "from in web/dist/THIRD-PARTY-NOTICES.txt."
+    }
     echo
     if [ -n "$gui" ]; then
         echo "bin/ks-gui is distributed under the GNU General Public License,"

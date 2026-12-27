@@ -11,6 +11,7 @@ with `mold` (set in `.cargo/config.toml`), so `mold` must be on your
 |---|---|
 | build firmware | the Rust targets `thumbv6m-none-eabi` (STM32G0, RP2040), `thumbv7em-none-eabihf` (STM32H723, STM32H743, STM32H750) and `thumbv7m-none-eabi` (STM32F103) |
 | make a `.bin` file to flash by hand | `arm-none-eabi-objcopy`, `llvm-objcopy` or `rust-objcopy` |
+| run the checks | also the Rust target `x86_64-pc-windows-gnu`: the host lint compiles `ks-fw` for Windows |
 | build the web interface | Node 22 |
 
 ```sh
@@ -373,9 +374,9 @@ The stack frame check of
 the images with the stack below the statics (every STM32F103 image: no
 frame over the budget that keeps an overflow's first write in the
 reserved range below the SRAM, K-618) is part of `cargo fw` itself
-(`fw/check-stack-frames.sh` after the link; the build fails with it), so
-the build step covers it; its self-test `fw/check-stack-frames-test.sh`
-runs with fmt and the fw-support tests, as does `fw/check-rp-ram-test.sh` for the RP2040 image guard. Both guards find
+(`kiseki-fwbuild`'s `frames.rs`, after the link; the build fails with it), so
+the build step covers it. `fw/check-rp-ram-test.sh`, the self-test of the
+RP2040 image guard, runs with fmt and the fw-support tests. Both guards find
 `llvm-objdump`, `llvm-nm` and `llvm-readobj` on PATH or in the Rust
 toolchain (`rustup component add llvm-tools`; `fw/llvm-tools.sh`). `scripts/check-fw.sh full`
 adds `fw/test-configs/full/`: other boards of a family (Octopus H723), a
@@ -1018,7 +1019,13 @@ for it, so the first start of a program downloaded with a browser needs
 a network. The packages build side by side; publishing waits for every
 one, so a release gets all its packages or none. On macOS, `ks-fw flash`
 refuses CAN (SocketCAN) and RP2040 PICOBOOT, which are Linux only.
-Windows is not built: the host programs do not build there yet (K-772).
+The Windows package is cross-built with the Linux ones and holds only
+`ks-fw`: the other programs do not build there (K-772), and `ks-fw` leaves
+out flashing. The job `test-windows` installs it with `scripts/install.ps1`
+on a Windows runner, with no Rust or compiler on `PATH`, and builds a
+firmware request that the Linux package made; publishing waits for it. The
+host checks run clippy on `ks-fw` for Windows
+(`rustup target add x86_64-pc-windows-gnu`).
 
 Flashing from the printer host: the deployed `ks-fw` is `cargo
 fw` without cargo; `ks-fw flash` offers the deploy's own images, and
