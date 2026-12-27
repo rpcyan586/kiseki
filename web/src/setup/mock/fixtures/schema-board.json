@@ -316,7 +316,8 @@
         "can",
         "uart",
         "process",
-        "termination"
+        "termination",
+        "hold"
       ],
       "doc": "board-definition.md#choosing-a-link",
       "example": "link \"usb\" {\n    usb dp=\"PA12\" dm=\"PA11\"\n}",
@@ -490,6 +491,44 @@
           "repeat": "single",
           "required": true,
           "type": "string"
+        }
+      ],
+      "repeat": "single",
+      "required": false,
+      "values": []
+    },
+    {
+      "args": [
+        {
+          "count": 1,
+          "help": "MCU pin",
+          "many": false,
+          "name": "pin",
+          "repeat": "single",
+          "required": true,
+          "type": "pin"
+        }
+      ],
+      "children": [],
+      "doc": "board-definition.md#pins-the-firmware-holds",
+      "example": "hold \"PA1\" level=\"high\"",
+      "help": "A pin the image for this link holds at one level, such as a CAN transceiver's enable (STM32F042 only).",
+      "name": "hold",
+      "open": false,
+      "parent": "link",
+      "props": [
+        {
+          "count": 1,
+          "enum": [
+            "high",
+            "low"
+          ],
+          "help": "The level the pin is held at",
+          "many": false,
+          "name": "level",
+          "repeat": "single",
+          "required": true,
+          "type": "enum"
         }
       ],
       "repeat": "single",
@@ -2010,7 +2049,9 @@
       ],
       "children": [
         "chip",
-        "reference-clock"
+        "reference-clock",
+        "hold",
+        "clock-out"
       ],
       "doc": "board-definition.md#notes-on-nodes",
       "example": "eddy-probe \"LDC\" bus=\"LDC-I2C-BUS\" {\n    chip \"ldc1612\" address=0x2a channel=0\n    reference-clock \"external\" hz=12_000_000\n}",
@@ -2126,6 +2167,83 @@
           "repeat": "single",
           "required": false,
           "type": "f64",
+          "unit": "Hz"
+        }
+      ],
+      "repeat": "single",
+      "required": false,
+      "values": []
+    },
+    {
+      "args": [
+        {
+          "count": 1,
+          "help": "MCU pin",
+          "many": false,
+          "name": "pin",
+          "repeat": "single",
+          "required": true,
+          "type": "pin"
+        }
+      ],
+      "children": [],
+      "doc": "board-definition.md#pins-the-firmware-holds",
+      "example": "hold \"PA15\" level=\"low\"",
+      "help": "A pin the firmware holds at one level, such as the chip's enable (STM32F042 only).",
+      "name": "hold",
+      "open": false,
+      "parent": "eddy-probe",
+      "props": [
+        {
+          "count": 1,
+          "enum": [
+            "high",
+            "low"
+          ],
+          "help": "The level the pin is held at",
+          "many": false,
+          "name": "level",
+          "repeat": "single",
+          "required": true,
+          "type": "enum"
+        }
+      ],
+      "repeat": "single",
+      "required": false,
+      "values": []
+    },
+    {
+      "args": [
+        {
+          "count": 1,
+          "help": "MCU pin",
+          "many": false,
+          "name": "pin",
+          "repeat": "single",
+          "required": true,
+          "type": "pin"
+        }
+      ],
+      "children": [],
+      "doc": "board-definition.md#pins-the-firmware-holds",
+      "example": "clock-out \"PB4\" hz=24_000_000",
+      "help": "The MCU makes the chip's reference clock on this pin (STM32F042 only). `reference-clock \"external\"` must state the same frequency.",
+      "name": "clock-out",
+      "open": false,
+      "parent": "eddy-probe",
+      "props": [
+        {
+          "count": 1,
+          "help": "Frequency",
+          "many": false,
+          "name": "hz",
+          "range": [
+            1.0,
+            null
+          ],
+          "repeat": "single",
+          "required": true,
+          "type": "u32",
           "unit": "Hz"
         }
       ],

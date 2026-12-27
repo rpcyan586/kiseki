@@ -4924,6 +4924,67 @@
       "args": [
         {
           "count": 1,
+          "help": "Name of the button, as messages show it",
+          "many": false,
+          "name": "name",
+          "repeat": "single",
+          "required": true,
+          "type": "name"
+        }
+      ],
+      "children": [],
+      "doc": "config.md#emergency-stop-button",
+      "example": "emergency-stop \"knob\" input=\"main:EXP1.3\" trigger=\"high\" pull=\"up\"",
+      "help": "An emergency stop button on a board input. The board watches it by itself; a press stops the whole printer and stays latched until a recover. No children.",
+      "name": "emergency-stop",
+      "open": false,
+      "parent": "",
+      "props": [
+        {
+          "count": 1,
+          "help": "The input, `<device>:<input or header pin>` (`main:EXP1.3`)",
+          "many": false,
+          "name": "input",
+          "repeat": "single",
+          "required": true,
+          "type": "pin"
+        },
+        {
+          "count": 1,
+          "enum": [
+            "low",
+            "high"
+          ],
+          "help": "The level when pressed",
+          "many": false,
+          "name": "trigger",
+          "repeat": "single",
+          "required": true,
+          "type": "enum"
+        },
+        {
+          "count": 1,
+          "enum": [
+            "up",
+            "down",
+            "none"
+          ],
+          "help": "Overrides the board's MCU pull for the pin",
+          "many": false,
+          "name": "pull",
+          "repeat": "single",
+          "required": false,
+          "type": "enum"
+        }
+      ],
+      "repeat": "keyed",
+      "required": false,
+      "values": []
+    },
+    {
+      "args": [
+        {
+          "count": 1,
           "help": "Name the resonance test's `accel` refers to",
           "many": false,
           "name": "name",
