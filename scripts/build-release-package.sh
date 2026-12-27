@@ -5,8 +5,9 @@
 
 # Builds a release tarball for one target: the host programs cross-built
 # with cargo-zigbuild (as scripts/deploy.sh does), the configs, the web
-# pages, and the firmware source with everything it needs to build on the
-# printer's computer (ks-fw finds fw/ and configs/ beside its own binary).
+# pages, and the firmware source (ks-fw finds fw/ and configs/ beside its
+# own binary). The crates.io dependencies of fw/ are a package of their own
+# (--fw-deps), for firmware builds without a network.
 # A Linux package also carries ks-gui, whose binary is GPL-3.0 because it
 # links Slint (crates/kiseki-gui/Cargo.toml): the package says so in
 # NOTICE and carries the GPL-3.0 text, the font's OFL and, for every
@@ -20,35 +21,33 @@ set -eu
 
 usage() {
     cat <<'EOF'
-usage: scripts/build-release-package.sh TARGET [--no-vendor] [--id ID]
-                                         [--bin-dir DIR]
+usage: scripts/build-release-package.sh TARGET [--id ID] [--bin-dir DIR]
+       scripts/build-release-package.sh --fw-deps [--id ID]
 
   TARGET        a Rust target triple, optionally with a glibc version for
                 cargo-zigbuild: aarch64-unknown-linux-gnu.2.31 builds for
                 aarch64 Linux with glibc 2.31 or newer
-  --no-vendor   do not vendor the crates.io dependencies of fw/ (building
-                the firmware then downloads them)
+  --fw-deps     make the package of fw/'s crates.io dependencies instead,
+                one for every target
   --id ID       name the release ID (a tag such as v0.1.0) instead of by
                 its change and commit
   --bin-dir DIR take the programs from DIR, built for TARGET elsewhere
                 (the release workflow builds the macOS ones on macOS),
                 instead of building them
 
-Writes target/release-package/kiseki-<id>-<TARGET>.tar.gz (with -novendor
-before .tar.gz under --no-vendor) and prints its path. <id> is the jj
+Writes target/release-package/kiseki-<id>-<TARGET>.tar.gz, or
+kiseki-<id>-fw-deps.tar.gz, and prints its path. <id> is the jj
 change and commit, as scripts/deploy.sh names a deploy (in a git checkout
-without jj, as CI has: the commit). It unpacks to kiseki/:
+without jj, as CI has: the commit). A target's package unpacks to kiseki/:
 
   bin/          ks-printer, ks, ks-tui, ks-device, ks-fw, ks-moonraker
                 (release), and on Linux ks-gui
   configs/      the repository's configs/
   web/dist/     the built web pages
   fw/           the firmware workspace (Cargo.lock, .cargo/config.toml),
-                as in the checkout; fw/vendor/ unless --no-vendor
-  .cargo/       config.toml, always: the source replacement for fw/vendor/
-                (comment only under --no-vendor, so unpacking over a
-                vendored package replaces it); outside fw/, so fw/ is the
-                same file for file in every package of one source
+                as in the checkout
+  .cargo/       config.toml, a comment only: unpacking over a tree with
+                the --fw-deps package in it undoes the source replacement
   crates/       the host crates fw/ uses by path, and Cargo.toml (the
                 workspace they inherit their package fields from)
   CONFIGS.sha256  sha256 of every file under configs/ (paths from the
@@ -63,6 +62,11 @@ without jj, as CI has: the commit). It unpacks to kiseki/:
                 program in bin/: its crates.io crates, their licences and
                 licence texts
   RELEASE
+
+The --fw-deps package unpacks over it, also to kiseki/: fw/vendor/, and
+.cargo/config.toml with the source replacement that has cargo use it
+(outside fw/, so fw/ stays file for file the checkout's). Without it cargo
+downloads the crates.
 
 ks-fw saves every image it builds outside the package, in the data
 directory ($KISEKI_DATA, else $XDG_DATA_HOME/kiseki, else
@@ -81,7 +85,8 @@ calibration files and build output are not). In a git checkout without
 jj: the files git tracks.
 
 Needs jj (or git), cargo-zigbuild and zig and the Rust target (unless
---bin-dir), rsync, GNU tar, python3, and npm (or a built web/dist). On
+--bin-dir), rsync, GNU tar, python3, and npm (or a built web/dist);
+--fw-deps only jj (or git), cargo and GNU tar. On
 macOS: Homebrew's gnu-tar, coreutils and rsync first on PATH, with
 --bin-dir (the release workflow does this). ks-gui draws on a Linux
 framebuffer and is packaged for Linux targets only; with --bin-dir it
@@ -90,14 +95,14 @@ EOF
 }
 
 target=
-vendor=1
+fwdeps=
 id=
 bindir=
 bindir_given=
 while [ $# -gt 0 ]; do
     case $1 in
     -h | --help) usage; exit 0 ;;
-    --no-vendor) vendor= ;;
+    --fw-deps) fwdeps=1 ;;
     --id | --bin-dir)
         [ $# -ge 2 ] && [ -n "$2" ] || { echo "release: $1 needs a value" >&2; exit 2; }
         if [ "$1" = --id ]; then id=$2; else bindir=$(cd "$2" && pwd); bindir_given=1; fi
@@ -111,7 +116,11 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$target" ] || { usage >&2; exit 2; }
+if [ -n "$fwdeps" ]; then
+    [ -z "$target$bindir" ] || { echo "release: --fw-deps takes no TARGET and no --bin-dir" >&2; exit 2; }
+else
+    [ -n "$target" ] || { usage >&2; exit 2; }
+fi
 # The id becomes part of file names (and of ks-fw's firmware-builds/
 # directory).
 case $id in
@@ -153,15 +162,50 @@ else
     [ -n "$id" ] || id=$(git rev-parse --short=8 HEAD)
     commit=$(git log -1 --format='%H %s')
 fi
-suffix=-novendor
-[ -z "$vendor" ] || suffix=
-name=kiseki-$id-$target$suffix
 out=target/release-package
 stage=$out/stage
 pkg=$stage/kiseki
 mkdir -p "$out"
 # Leave nothing behind on failure.
 trap 'rm -rf "$stage" "$out/vendor.toml" "$out/vendor.log" "$out/files"' EXIT
+
+# pack NAME: the stage as NAME.tar.gz, its path in $tarball.
+pack() {
+    tarball=$out/$1.tar.gz
+    tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner -czf "$tarball" kiseki
+}
+
+if [ -n "$fwdeps" ]; then
+    echo "== vendoring the crates.io dependencies of fw/"
+    rm -rf "$stage"
+    mkdir -p "$pkg/fw" "$pkg/.cargo"
+    # The source replacement goes into the package root's .cargo/config.toml,
+    # which cargo reads for fw/ as an ancestor's, with the directory relative
+    # to the package root (cargo resolves a config file's relative paths
+    # against the directory holding its .cargo/): fw/ itself stays as in the
+    # checkout, so the firmware source id (crates/kiseki-fwbuild/src/source.rs)
+    # is the same with and without this package.
+    # Not --quiet: that also drops the configuration it prints. Its
+    # progress lines go to a log, shown when it fails.
+    if ! (cd fw && cargo vendor --locked "$root/$pkg/fw/vendor") >"$out/vendor.toml" 2>"$out/vendor.log"; then
+        cat "$out/vendor.log" >&2
+        echo "release: cargo vendor failed" >&2
+        exit 1
+    fi
+    [ "$(grep -c '^directory = ' "$out/vendor.toml")" = 1 ] ||
+        { echo "release: cargo vendor printed no source replacement" >&2; exit 1; }
+    {
+        echo "# Written by scripts/build-release-package.sh: the crates.io"
+        echo "# dependencies of fw/ come from fw/vendor (no network needed)."
+        sed 's,^directory = .*,directory = "fw/vendor",' "$out/vendor.toml"
+    } >"$pkg/.cargo/config.toml"
+    unpacked=$(du -sh "$pkg" | cut -f1)
+    pack "kiseki-$id-fw-deps"
+    echo "built in $(($(date +%s) - t0)) s"
+    echo "size:    $(du -h "$tarball" | cut -f1), $unpacked unpacked"
+    echo "$root/$tarball"
+    exit 0
+fi
 
 # How the programs in bin/ were built (NOTICE says it: the build is part
 # of ks-gui's corresponding source).
@@ -230,39 +274,14 @@ done
 # the user's edits from the release's files by it on an upgrade.
 (cd "$pkg" && find configs -type f -exec sha256sum {} + | sort -k2) >"$pkg/CONFIGS.sha256"
 
-# Every package ships the root .cargo/config.toml, so unpacking a
-# --no-vendor package over a vendored one replaces the source replacement.
+# Always there, so unpacking this package over a tree with the --fw-deps
+# package in it (perhaps another release's) undoes the source replacement.
 mkdir -p "$pkg/.cargo"
 {
     echo "# Written by scripts/build-release-package.sh."
-    echo "# No vendored dependencies in this package: cargo fetches them."
+    echo "# cargo downloads the firmware's dependencies. The release's fw-deps"
+    echo "# package replaces this file and brings them, for builds offline."
 } >"$pkg/.cargo/config.toml"
-
-if [ -n "$vendor" ]; then
-    echo "== vendoring the crates.io dependencies of fw/"
-    # In the package's own fw/, so the package's paths are what cargo
-    # resolves. The source replacement goes into the package root's
-    # .cargo/config.toml, which cargo reads for fw/ as an ancestor's, with
-    # the directory relative to the package root (cargo resolves a config
-    # file's relative paths against the directory holding its .cargo/):
-    # fw/ itself stays as in the checkout, so the firmware source id
-    # (crates/kiseki-fwbuild/src/source.rs) is the same vendored or not.
-    # Not --quiet: that also drops the configuration it prints. Its
-    # progress lines go to a log, shown when it fails.
-    if ! (cd "$pkg/fw" && cargo vendor --locked vendor) >"$out/vendor.toml" 2>"$out/vendor.log"; then
-        cat "$out/vendor.log" >&2
-        echo "release: cargo vendor failed" >&2
-        exit 1
-    fi
-    grep -q '^directory = "vendor"$' "$out/vendor.toml" ||
-        { echo "release: cargo vendor printed no source replacement" >&2; exit 1; }
-    {
-        echo "# Written by scripts/build-release-package.sh: the crates.io"
-        echo "# dependencies of fw/ come from fw/vendor (no network needed)."
-        sed 's,^directory = "vendor"$,directory = "fw/vendor",' "$out/vendor.toml"
-    } >"$pkg/.cargo/config.toml"
-    rm -f "$out/vendor.toml" "$out/vendor.log"
-fi
 
 # The licences beside LICENSE (the MPL-2.0, from the file list above).
 # The third-party lists follow the same features as the one build of every
@@ -325,11 +344,9 @@ chmod 644 "$pkg"/licences/*
     echo "target   $target"
     echo "built    $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "commit   $commit"
-    if [ -n "$vendor" ]; then echo "vendored yes"; else echo "vendored no"; fi
 } >"$pkg/RELEASE"
 
-tarball=$out/$name.tar.gz
-tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner -czf "$tarball" kiseki
+pack "kiseki-$id-$target"
 rm -rf "$stage"
 t3=$(date +%s)
 

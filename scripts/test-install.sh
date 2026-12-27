@@ -19,10 +19,12 @@ export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share
 export XDG_CACHE_HOME=$HOME/.cache XDG_STATE_HOME=$HOME/.local/state
 export XDG_RUNTIME_DIR=$work/run
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
-unset KISEKI_YES KISEKI_SERVICE KISEKI_FORCE KISEKI_DIR KISEKI_VERSION KISEKI_CONFIG KISEKI_DATA KISEKI_RUST
+unset KISEKI_YES KISEKI_SERVICE KISEKI_FORCE KISEKI_DIR KISEKI_VERSION KISEKI_CONFIG KISEKI_DATA KISEKI_RUST KISEKI_FW_DEPS
 unset NO_COLOR KISEKI_NO_MODIFY_PATH ZDOTDIR RUSTUP_TOOLCHAIN
 export SHELL=/bin/bash
 export CARGO_HOME=$HOME/.cargo RUSTUP_HOME=$HOME/.rustup
+# Its question has checks of its own; everywhere else the answer is no.
+export KISEKI_FW_DEPS=no
 
 case $(uname -s)-$(uname -m) in
 Linux-x86_64) target=x86_64-unknown-linux-gnu.2.31 ;;
@@ -339,7 +341,7 @@ mv "$work/sums.v1" "$work/rel/v1/SHA256SUMS"
 
 # A real terminal: the answer is read from it (a pty from python).
 ptyrun() { # ANSWER VERSION
-    printf '%s\n' "$1" | KISEKI_VERSION=$2 python3 -I -c '
+    printf '%s\n' "$1" | KISEKI_VERSION=$2 timeout 60 python3 -I -c '
 import os, pty, sys
 sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", sys.argv[1]])))' "$root/scripts/install.sh" >"$work/out" 2>&1
 }
@@ -512,6 +514,11 @@ tar -C "$work/e" -czf "$work/rel/bad/kiseki-bad-$target.tar.gz" --transform 's,^
 bad dotdot
 tar -C "$work/e" -czf "$work/rel/bad/kiseki-bad-$target.tar.gz" -P --transform "s,^other,$work/abs," other
 bad absolute
+mkdir -p "$work/many/kiseki"
+(cd "$work/many/kiseki" && seq -f "a-long-name-to-make-the-member-list-over-64-KiB-%g" 3000 | xargs touch)
+echo x >"$work/many/zz"
+tar -C "$work/many" -czf "$work/rel/bad/kiseki-bad-$target.tar.gz" kiseki zz
+bad "outside, after a long list"
 echo junk >"$work/rel/bad/kiseki-bad-$target.tar.gz"
 bad garbage
 mkpkg wrong
@@ -588,6 +595,59 @@ echo beta-x86_64-unknown-linux-gnu >"$work/rust/active"
 KISEKI_RUST=yes KISEKI_DIR=$work/r5m KISEKI_VERSION=v1 run
 check "Rust: the active toolchain is named but not installed: installed" \
     'grep -q "^      the toolchain beta-x86_64-unknown-linux-gnu$" "$work/out" && grep -qx "rustup toolchain install beta-x86_64-unknown-linux-gnu" "$work/rust.log" && grep -q "target add --toolchain beta-x86_64-unknown-linux-gnu" "$work/rust.log"'
+
+# The sources for offline firmware builds, a package of their own.
+rust_all
+mkpkg deps
+mkdir -p "$work/stage-deps/kiseki/.cargo"
+echo '# comment' >"$work/stage-deps/kiseki/.cargo/config.toml"
+tar -C "$work/stage-deps" -czf "$work/rel/deps/kiseki-deps-$target.tar.gz" kiseki
+mkdir -p "$work/deps/kiseki/fw/vendor/x" "$work/deps/kiseki/.cargo"
+echo crate >"$work/deps/kiseki/fw/vendor/x/lib.rs"
+echo 'directory = "fw/vendor"' >"$work/deps/kiseki/.cargo/config.toml"
+tar -C "$work/deps" -czf "$work/rel/deps/kiseki-deps-fw-deps.tar.gz" kiseki
+sums deps
+without() { [ ! -e "$1/fw/vendor" ] && [ "$(cat "$1/.cargo/config.toml")" = "# comment" ] && [ -x "$1/bin/ks-printer" ]; }
+KISEKI_DIR=$work/f1 KISEKI_VERSION=deps KISEKI_FW_DEPS= run
+check "fw-deps: no tty: said with the size, not downloaded" \
+    'without "$work/f1" && grep -q "about 400 MB on disk" "$work/out" && grep -q "slow drive" "$work/out" && grep -q "Not downloaded" "$work/out"'
+KISEKI_DIR=$work/f2 KISEKI_VERSION=deps KISEKI_FW_DEPS=yes run
+check "fw-deps: yes: checked, unpacked into the install, the source replacement in place" \
+    '[ "$(cat "$work/f2/fw/vendor/x/lib.rs")" = crate ] && grep -q "^directory" "$work/f2/.cargo/config.toml" && [ -f "$work/f2/fw/Cargo.toml" ] && [ "$(grep -c "SHA-256 verified" "$work/out")" = 2 ]'
+KISEKI_DIR=$work/f3 KISEKI_SERVICE=no KISEKI_FW_DEPS= ptyrun y deps
+check "fw-deps: tty, answer y: downloaded" 'grep -q "Download them now?" "$work/out" && [ -d "$work/f3/fw/vendor/x" ]'
+KISEKI_DIR=$work/f2 KISEKI_VERSION=deps KISEKI_FORCE=1 run
+check "fw-deps: no, over an install that has them: gone, cargo not pointed at them" 'without "$work/f2"'
+KISEKI_DIR=$work/f4 KISEKI_VERSION=v1 KISEKI_FW_DEPS=yes run && ok=1 || ok=
+check "fw-deps: the release has none: said, Kiseki installed, exit 0" \
+    '[ -n "$ok" ] && [ -x "$work/f4/bin/ks-printer" ] && grep -q "no SHA-256 for kiseki-v1-fw-deps.tar.gz; Kiseki itself is installed" "$work/out" && grep -q "==> Done" "$work/out"'
+echo x >>"$work/rel/deps/kiseki-deps-fw-deps.tar.gz"
+KISEKI_DIR=$work/f5 KISEKI_VERSION=deps KISEKI_FW_DEPS=yes run && ok=1 || ok=
+check "fw-deps: another SHA-256: not unpacked, Kiseki installed, exit 0" \
+    '[ -n "$ok" ] && without "$work/f5" && grep -q "SHA-256 is wrong; Kiseki itself is installed" "$work/out"'
+tar -C "$work/e" -czf "$work/rel/deps/kiseki-deps-fw-deps.tar.gz" other
+sums deps
+KISEKI_DIR=$work/f6 KISEKI_VERSION=deps KISEKI_FW_DEPS=yes run && ok=1 || ok=
+check "fw-deps: a member outside kiseki/: not unpacked, exit 0" \
+    '[ -n "$ok" ] && without "$work/f6" && grep -q "member outside kiseki/" "$work/out"'
+tar -C "$work/deps" -czf "$work/full.tar.gz" kiseki
+head -c 150 "$work/full.tar.gz" >"$work/rel/deps/kiseki-deps-fw-deps.tar.gz"
+sums deps
+KISEKI_DIR=$work/f9 KISEKI_VERSION=deps KISEKI_FW_DEPS=yes run && ok=1 || ok=
+check "fw-deps: cut short: Kiseki installed without it, exit 0" \
+    '[ -n "$ok" ] && without "$work/f9" && grep -q "not a tar.gz archive; Kiseki itself is installed" "$work/out"'
+rm "$work/rel/deps/kiseki-deps-fw-deps.tar.gz"
+KISEKI_DIR=$work/f10 KISEKI_VERSION=deps KISEKI_FW_DEPS=yes run && ok=1 || ok=
+check "fw-deps: listed, but not there: Kiseki installed without it, exit 0" \
+    '[ -n "$ok" ] && without "$work/f10" && grep -q "download failed; Kiseki itself is installed" "$work/out"'
+mkpkg old
+mkdir -p "$work/stage-old/kiseki/fw/vendor/x"
+tar -C "$work/stage-old" -czf "$work/rel/old/kiseki-old-$target.tar.gz" kiseki
+sums old
+KISEKI_DIR=$work/f7 KISEKI_VERSION=old KISEKI_FW_DEPS=yes run
+check "fw-deps: an older release, which has them in the package: not offered" '[ -d "$work/f7/fw/vendor/x" ] && ! grep -q "Sources for building" "$work/out"'
+KISEKI_FW_DEPS=maybe KISEKI_DIR=$work/f8 KISEKI_VERSION=deps run && ok=1 || ok=
+check "KISEKI_FW_DEPS other than yes or no: refused before anything" '[ -z "$ok" ] && [ ! -e "$work/f8" ]'
 
 # No rustup at all: a PATH without rustup, cargo, rustc or cc, and a curl
 # that serves a fake rustup installer for https://sh.rustup.rs.

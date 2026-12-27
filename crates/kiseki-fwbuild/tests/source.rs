@@ -370,22 +370,20 @@ fn dangling_links_are_left_out() {
     let _ = std::fs::remove_dir_all(c);
 }
 
-/// Every package, vendored or not, ships the root `.cargo/config.toml`,
-/// so unpacking over a vendored one replaces its source replacement.
+/// A target's package always ships the root `.cargo/config.toml`, so
+/// unpacking it over a tree with the vendored crates (the `--fw-deps`
+/// package) replaces their source replacement.
 #[test]
 fn the_release_script_always_writes_the_root_cargo_config() {
     let text = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/build-release-package.sh"),
     )
     .unwrap();
-    let always = text.find("} >\"$pkg/.cargo/config.toml\"").unwrap();
-    let vendor = text
-        .find("if [ -n \"$vendor\" ]; then\n    echo \"== vendoring")
-        .unwrap();
-    assert!(
-        always < vendor,
-        "the config is written before, outside the vendor block"
-    );
-    // Vendored: appended over it, still the one file.
-    assert_eq!(text.matches("} >\"$pkg/.cargo/config.toml\"").count(), 2);
+    // The first is the --fw-deps package's, which ends the script.
+    let (deps, target) = text
+        .split_once("    exit 0\nfi\n")
+        .expect("the --fw-deps part ends with exit 0");
+    for part in [deps, target] {
+        assert_eq!(part.matches("} >\"$pkg/.cargo/config.toml\"").count(), 1);
+    }
 }

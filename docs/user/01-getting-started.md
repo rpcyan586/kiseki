@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.sh
 
 This installs the latest release into `~/kiseki` and puts `~/kiseki/bin` on
 your `PATH`. Open a new shell afterwards so that the programs are found. The
-installer asks up to three questions:
+installer asks up to four questions:
 
 * whether to install the systemd user service `kiseki.service`, which runs
   the printer in the background. Say yes on the printer's computer.
@@ -32,7 +32,9 @@ installer asks up to three questions:
   in. The installer prints the command that makes it start at boot;
 * whether to install Rust, so that this computer can build firmware. A small
   computer can have its firmware
-  [built on another machine](04a-building-on-another-machine.md) instead.
+  [built on another machine](04a-building-on-another-machine.md) instead;
+* whether to download the sources that a firmware build on this computer
+  needs to work without a network. They take about 400 MB on disk.
 
 None of them is needed to try the simulator. To upgrade, run the same command
 again: your configs, your data and the service are kept.

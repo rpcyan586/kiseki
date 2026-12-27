@@ -113,7 +113,7 @@ pub fn firmware_elf(start: u32, len: usize, hash: Option<u64>) -> Vec<u8> {
     e
 }
 
-pub const RELEASE: &str = "id       abcd1234-ef567890\ntarget   aarch64-unknown-linux-gnu\nbuilt    2026-12-14T10:00:00Z\nvendored no\n";
+pub const RELEASE: &str = "id       abcd1234-ef567890\ntarget   aarch64-unknown-linux-gnu\nbuilt    2026-12-14T10:00:00Z\n";
 
 /// A source file of the fake firmware source.
 pub const FW_SRC: &str = "// firmware\n";

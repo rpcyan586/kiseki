@@ -25,6 +25,9 @@ Environment:
                    neither, without asking
   KISEKI_RUST      yes|no: install what a firmware build on this computer
                    needs (rustup, Rust, targets), without asking
+  KISEKI_FW_DEPS   yes|no: download the sources a firmware build on this
+                   computer needs to work offline (about 400 MB on disk),
+                   without asking
   KISEKI_YES=1     answer every question yes (a service you disabled stays so)
   KISEKI_FORCE=1   reinstall the version that is already installed
   KISEKI_NO_MODIFY_PATH=1
@@ -36,8 +39,8 @@ Environment:
                    (default: https://github.com/vvuk/kiseki/releases/download)
   NO_COLOR=1       no colours
 
-The package's SHA-256 is checked before it is unpacked, when the release
-has a SHA256SUMS file.
+The SHA-256 of a download is checked before it is unpacked, when the
+release has a SHA256SUMS file.
 
 Without a terminal every question is answered no. A printer config is
 created (empty) at ~/.config/kiseki/printer.kdl when there is none. An
@@ -49,6 +52,8 @@ EOF
 # State the EXIT trap needs (main's locals are gone when it runs on a
 # normal return).
 G_TMP= G_DIED= G_RESTART= G_SYSCTL= G_SWAP= G_DIR= G_PREV= G_INSTALLED=
+# What a failed download or a bad archive leaves behind, for its message.
+G_KEPT="nothing was changed"
 
 # Colours, for stdout, stderr and the questions apart: only on a terminal,
 # never with NO_COLOR (docs/development.md, the CLI messages).
@@ -136,23 +141,25 @@ fetch() {
 
 # download URL PACKAGE TMP: the package in TMP/pkg.tar.gz, its SHA-256
 # checked against the SHA256SUMS beside it. Without that file it warns and
-# goes on; dies on another hash, or on a list without the package.
+# goes on; fails, with the message, on another hash, or on a list without
+# the package.
 download() {
     local url=$1 asset=$2 tmp=$3 want= got
     if fetch "$url/SHA256SUMS" "$tmp/SHA256SUMS" quiet; then
         want=$(listed_hash "$tmp/SHA256SUMS" "$asset")
         case $want in *[!0-9a-f]*) want= ;; esac
-        [ "${#want}" = 64 ] || die "SHA256SUMS has no SHA-256 for $asset; nothing was changed"
+        [ "${#want}" = 64 ] || { fail "SHA256SUMS has no SHA-256 for $asset; $G_KEPT"; return 1; }
     else
         warn "cannot get SHA256SUMS for this release: the package's SHA-256 is not checked"
     fi
     say "$asset"
-    fetch "$url/$asset" "$tmp/pkg.tar.gz" progress || die "download failed; nothing was changed" "check the network and the release name"
+    fetch "$url/$asset" "$tmp/pkg.tar.gz" progress || { fail "download failed; $G_KEPT" "check the network and the release name"; return 1; }
     [ -n "$want" ] || return 0
     got=$(sha256_of "$tmp/pkg.tar.gz")
     if [ "$got" != "$want" ]; then
         printf '  expected %s\n  received %s\n' "$want" "$got" >&2
-        die "the package's SHA-256 is wrong; nothing was changed" "run the installer again; if it repeats, report it and do not use the file"
+        fail "the package's SHA-256 is wrong; $G_KEPT" "run the installer again; if it repeats, report it and do not use the file"
+        return 1
     fi
     good "SHA-256 verified"
 }
@@ -174,12 +181,19 @@ feed() {
     return 0
 }
 
-# unpack FILE DIR: tar's status.
+# unpack FILE DIR: FILE into DIR, only when every member is kiseki/...,
+# nothing absolute, no "..". Fails with the message.
 unpack() {
-    local rc=0
+    local rc=0 m
+    # The first bad member. No here-document: it can need a temp file.
+    m=$(tar -tzf "$1" | awk '(!/^kiseki(\/|$)/ || /(^|\/)\.\.(\/|$)/) && !n++') ||
+        { fail "not a tar.gz archive; $G_KEPT"; return 1; }
+    [ -z "$m" ] || { fail "bad package: member outside kiseki/: $m; $G_KEPT"; return 1; }
     # -o: as root too, the files belong to who runs this.
-    feed "$1" | tar -xzof - -C "$2" || rc=$?
+    # A full disk has tar complain about every file: the first lines do.
+    feed "$1" | tar -xzof - -C "$2" 2>&1 | awk 'NR <= 5' >&2 || rc=$?
     [ ! -t 2 ] || printf '\r        \r' >&2
+    [ "$rc" = 0 ] || fail "unpacking failed; $G_KEPT" "check the free space in $(dirname "$2")"
     return "$rc"
 }
 
@@ -510,6 +524,46 @@ rust_install() {
     good "Rust for firmware builds is installed (toolchain $tc)"
 }
 
+# fw_deps_step: offers the release's fw-deps package, the crates.io sources
+# of fw/, and unpacks it into the installed tree (KISEKI_FW_DEPS, else
+# KISEKI_YES or the question). On main's locals. Always returns 0: the
+# install is done without it.
+fw_deps_step() {
+    local go= deps=kiseki-$tag-fw-deps.tar.gz new=$tmp/kiseki
+    # Releases up to v0.2.0 have them in the package.
+    [ ! -d "$dir/fw/vendor" ] || return 0
+    step "Sources for building firmware offline"
+    say "Optional: without them, a firmware build on this computer downloads what"
+    say "it needs. Firmware built on another machine does not need them here."
+    say "The download is about 40 MB. Unpacked they take about 400 MB on disk, and"
+    say "unpacking may take a while on a slow drive."
+    case ${KISEKI_FW_DEPS:-} in
+    yes) go=1 ;;
+    no) ;;
+    *) if ask "Download them now?"; then go=1; fi ;;
+    esac
+    if [ -z "$go" ]; then
+        say "Not downloaded. To be asked again, run the installer with KISEKI_FORCE=1"
+        return 0
+    fi
+    rm -rf "$tmp/pkg.tar.gz" "$new"
+    download "$base/$tag" "$deps" "$tmp" || return 0
+    say "Unpacking"
+    unpack "$tmp/pkg.tar.gz" "$tmp" || return 0
+    if [ ! -d "$new/fw/vendor" ] || [ ! -f "$new/.cargo/config.toml" ]; then
+        fail "bad package: no fw/vendor or .cargo/config.toml; $G_KEPT"
+        return 0
+    fi
+    # The config last: it is what has cargo use fw/vendor.
+    if mkdir -p "$dir/.cargo" && mv "$new/fw/vendor" "$dir/fw/vendor" &&
+        mv -f "$new/.cargo/config.toml" "$dir/.cargo/config.toml"; then
+        good "Firmware builds on this computer need no network now"
+    else
+        fail "cannot move the sources into $dir; $G_KEPT"
+    fi
+    return 0
+}
+
 main() {
     case ${1:-} in
     -h | --help) usage; return 0 ;;
@@ -521,6 +575,7 @@ main() {
     printf '%sKiseki installer%s\n' "$BOLD" "$OFF"
     [ -n "${HOME:-}" ] || die "HOME is not set"
     case ${KISEKI_RUST:-} in '' | yes | no) ;; *) die "KISEKI_RUST is yes or no" ;; esac
+    case ${KISEKI_FW_DEPS:-} in '' | yes | no) ;; *) die "KISEKI_FW_DEPS is yes or no" ;; esac
     case ${KISEKI_SERVICE:-} in '' | yes | no) ;; *) die "KISEKI_SERVICE is yes or no" ;; esac
     command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 ||
         die "curl or wget is needed"
@@ -586,7 +641,7 @@ main() {
     if [ -n "$old_id" ]; then say "replaces   $old_id"; fi
 
     mkdir -p "$parent"
-    local tmp asset
+    local tmp asset base=${KISEKI_BASE:-https://github.com/vvuk/kiseki/releases/download}
     trap finish EXIT
     tmp=$(mktemp -d "$parent/.kiseki-install.XXXXXX")
     G_TMP=$tmp G_DIR=$dir G_PREV=$prev
@@ -596,21 +651,11 @@ main() {
     trap 'exit 141' PIPE
     asset=kiseki-$tag-$target.tar.gz
     step "Downloading"
-    download "${KISEKI_BASE:-https://github.com/vvuk/kiseki/releases/download}/$tag" "$asset" "$tmp"
+    download "$base/$tag" "$asset" "$tmp" || { G_DIED=1; exit 1; }
 
     step "Unpacking"
     say "This can take a few minutes on a slow SD or eMMC card"
-    # Only kiseki/..., nothing absolute, no "..".
-    local list m
-    list=$(tar -tzf "$tmp/pkg.tar.gz") || die "not a tar.gz archive"
-    while IFS= read -r m; do
-        case $m in
-        kiseki | kiseki/*) ;;
-        *) die "bad package: member outside kiseki/: $m" ;;
-        esac
-        case /$m/ in */../*) die "bad package: member with '..': $m" ;; esac
-    done <<<"$list"
-    unpack "$tmp/pkg.tar.gz" "$tmp" || die "unpacking failed; nothing was changed" "check the free space in $parent"
+    unpack "$tmp/pkg.tar.gz" "$tmp" || { G_DIED=1; exit 1; }
     local new=$tmp/kiseki
     [ -f "$new/RELEASE" ] && [ -x "$new/bin/ks-printer" ] && [ ! -L "$new/RELEASE" ] ||
         die "bad package: no kiseki/RELEASE or bin/ks-printer"
@@ -673,7 +718,7 @@ main() {
         mv "$new" "$dir"
         good "Installed Kiseki $tag"
     fi
-    G_INSTALLED=1
+    G_INSTALLED=1 G_KEPT="Kiseki itself is installed"
 
     # The printer config the programs find by default (ks-printer's
     # lookup, kiseki_config::lookup): an empty one when there is none, on
@@ -700,9 +745,10 @@ main() {
     path_step "$dir" "$tmp"
     service_step
 
-    # The Rust step comes last: a long download cannot leave the rest
-    # undone.
+    # The steps for firmware builds come last: a long download cannot
+    # leave the rest undone.
     rust_step "$tmp" "$dir/fw"
+    fw_deps_step
 
     step "Done"
     good "Kiseki $tag is installed in $dir"

@@ -941,18 +941,21 @@ config kept elsewhere, such as `~/.config/kiseki/printer.kdl`, needs no
 uses the image.
 
 **Release package** (`scripts/build-release-package.sh TARGET
-[--no-vendor] [--id ID] [--bin-dir DIR]`, `--help`; K-722): the same
+[--id ID] [--bin-dir DIR]`, `--help`; K-722): the same
 cross-build for any target
 (`aarch64-unknown-linux-gnu.2.31`), packed with `configs/`, `web/dist/` and
 the firmware source into `target/release-package/kiseki-<id>-<TARGET>.tar.gz`
 (`<id>` as a deploy's). The host crates under `crates/` are the path
 packages of `cargo metadata` in `fw/` (no hand-kept list), the root
 `Cargo.toml` comes along for their inherited fields, and only files jj
-tracks are copied (no `fw/target`, no saved data). `cargo vendor`
-runs in the staged `fw/` and its source replacement goes into the staged
-package root's `.cargo/config.toml` with `directory = "fw/vendor"`;
+tracks are copied (no `fw/target`, no saved data). The crates.io
+dependencies of `fw/` are not in it: `--fw-deps` in place of the target
+makes `kiseki-<id>-fw-deps.tar.gz`, one for every target, which unpacks
+over the package for firmware builds without a network. It holds
+`cargo vendor`'s `fw/vendor/`, and its source replacement in the package
+root's `.cargo/config.toml` with `directory = "fw/vendor"`;
 `fw/` stays as in the checkout, so the firmware source id in the saved
-images' keys is the same vendored or not. The packaged `ks-fw` builds
+images' keys is the same with and without it. The packaged `ks-fw` builds
 against the package (`fw/README.md`, "Which tree") and saves every image
 it builds in `firmware-builds/<YYYYMMDD>-<id>/` of the data directory
 (`$KISEKI_DATA`, else `$XDG_DATA_HOME/kiseki`, else
@@ -984,9 +987,9 @@ dependencies, and which names about 190 more crates for `ks-gui`.
 
 **Release workflow** (`.github/workflows/release.yml`, K-771): a pushed
 tag `v*` builds the package for `x86_64-unknown-linux-gnu.2.31`,
-`aarch64-unknown-linux-gnu.2.31` and `aarch64-apple-darwin`, named by the
-tag (`--id`), and publishes them with their `SHA256SUMS` as the tag's
-GitHub release. All files are attached before the release is published, so
+`aarch64-unknown-linux-gnu.2.31` and `aarch64-apple-darwin`, and the
+`fw-deps` package, named by the tag (`--id`), and publishes them with
+their `SHA256SUMS` as the tag's GitHub release. All files are attached before the release is published, so
 that GitHub's immutable releases can be on. To write the release notes
 first, save the release as a draft, then push the tag: the workflow fills
 the draft and you publish it. Do not publish a release by hand before the

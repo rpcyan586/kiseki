@@ -15,6 +15,8 @@
 # Its programs are signed and notarized in between (scripts/sign-macos.sh)
 # with the secrets of the environment "release", which admits only main and
 # tags v*: a run by hand on another branch builds no macOS package.
+# The firmware's vendored crates are a package of their own (fw-deps), the
+# same for every target: only a firmware build without a network needs it.
 # The packages build side by side; publish waits for every one, so a
 # release gets all its packages or none. Windows is not built: the host
 # programs do not build there yet (K-772).
@@ -73,6 +75,28 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.target }}
+          path: target/release-package/kiseki-*.tar.gz
+          if-no-files-found: error
+
+  # The crates.io dependencies of fw/, for every target.
+  package-fw-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - name: Build the package
+        env:
+          # The tag names the release; a run by hand is named by its commit.
+          RELEASE_ID: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -- --fw-deps
+          [ -z "$RELEASE_ID" ] || set -- "$@" --id "$RELEASE_ID"
+          scripts/build-release-package.sh "$@"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-fw-deps
           path: target/release-package/kiseki-*.tar.gz
           if-no-files-found: error
 
@@ -143,7 +167,7 @@ jobs:
   publish:
     # Only a pushed tag publishes; a run by hand never does, even on a tag.
     if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
-    needs: [package-linux, package-macos]
+    needs: [package-linux, package-macos, package-fw-deps]
     # Two runs for one tag would both create its release.
     concurrency: release-${{ github.ref }}
     runs-on: ubuntu-latest

@@ -21,6 +21,7 @@ override them. `install.sh --help` lists them too.
 | `KISEKI_DIR=<path>` | install here instead of `~/kiseki`. No `.` or `..` components. The unit is written only for a path without white space or any of `% $ \ " '`. |
 | `KISEKI_SERVICE=yes\|no` | install and enable the service, or neither, without asking |
 | `KISEKI_RUST=yes\|no` | set up Rust for firmware builds, or not, without asking |
+| `KISEKI_FW_DEPS=yes\|no` | download the [sources for offline firmware builds](#sources-for-offline-firmware-builds), or not, without asking |
 | `KISEKI_YES=1` | answer every question yes, but leave a service you disabled as it is |
 | `KISEKI_FORCE=1` | reinstall the release that is already installed |
 | `KISEKI_NO_MODIFY_PATH=1` | leave the shell profiles alone |
@@ -184,7 +185,7 @@ installer skips the service with a warning.
 
 ### Rust
 
-Last, the installer checks what a firmware build on this computer needs
+After that, the installer checks what a firmware build on this computer needs
 ([below](#rust-for-firmware-builds)): `rustup`, Rust 1.95 or newer, the
 three firmware targets and `llvm-tools`. It checks the toolchain `ks-fw`
 will build with, which is the one `cargo` picks in the package's `fw/`
@@ -216,6 +217,27 @@ status 0 and prints the commands to finish by hand. A rerun of the same
 release stops before this step. To be offered Rust again later, run the
 installer with `KISEKI_FORCE=1 KISEKI_RUST=yes`.
 
+### Sources for offline firmware builds
+
+A firmware build uses crates (Rust libraries) from crates.io. Without a
+local copy, the build downloads the ones it needs, so it needs a network the
+first time. The installer offers to download a copy of all of them, for a
+computer that builds firmware without a network. You do not need it if you
+[build firmware on another machine](04a-building-on-another-machine.md).
+
+The download is about 40 MB. Unpacked, the files take about 400 MB on disk,
+and unpacking them may take a while on a slow drive. If the download fails,
+Kiseki stays installed without them.
+
+An upgrade does not carry them over, because each release has its own: the
+installer asks again. To be offered them later for the installed release, run
+the installer with `KISEKI_FORCE=1 KISEKI_FW_DEPS=yes`, or unpack the
+release's `kiseki-<tag>-fw-deps.tar.gz` over the install by hand:
+
+```sh
+tar -xzf kiseki-<tag>-fw-deps.tar.gz -C ~/kiseki --strip-components=1
+```
+
 ## Release packages
 
 A *release package* is a single archive that holds the programs, the
@@ -230,6 +252,7 @@ Every tagged release (`v*`) has packages on its GitHub releases page:
 | `kiseki-<tag>-x86_64-unknown-linux-gnu.2.31.tar.gz` | 64-bit x86 Linux |
 | `kiseki-<tag>-aarch64-unknown-linux-gnu.2.31.tar.gz` | 64-bit ARM Linux, such as a Raspberry Pi |
 | `kiseki-<tag>-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
+| `kiseki-<tag>-fw-deps.tar.gz` | every computer, in addition: the [sources for offline firmware builds](#sources-for-offline-firmware-builds) |
 
 The Linux programs run with glibc 2.31 or newer (Debian 11 or newer). On
 macOS, plugin programs and motion stages, CAN, sensors wired to the
@@ -238,7 +261,7 @@ bootloader are not available. There is no Windows package.
 
 ### What a package holds
 
-A package unpacks to a directory `kiseki/`:
+A package for a computer unpacks to a directory `kiseki/`:
 
 | path | contents |
 |---|---|
@@ -246,9 +269,9 @@ A package unpacks to a directory `kiseki/`:
 | `configs/` | the shipped configs. The programs search it for included files, and `configs/boards/` for board files, after every other place, so `include "printers/<name>.kdl"` works from a config anywhere. |
 | `web/dist/` | the web interface |
 | `fw/`, `crates/`, `Cargo.toml` | the firmware source, and the host crates it uses |
-| `.cargo/config.toml` | in a package with vendored sources: tells cargo to take the crates.io dependencies from `fw/vendor/` |
+| `.cargo/config.toml` | a comment. The `fw-deps` package replaces it with one that tells cargo to take the crates from `fw/vendor/`, which that package adds. |
 | `CONFIGS.sha256` | the SHA-256 of every file under `configs/`; an upgrade tells your changes from shipped files by it |
-| `RELEASE` | the version, the target, the commit, and whether the sources are vendored |
+| `RELEASE` | the version, the target, the build time and the commit |
 | `LICENSE` | the Mozilla Public License 2.0: the licence of Kiseki's source and of every program but `ks-gui` |
 | `NOTICE` | which licence covers what. `ks-gui` links the Slint toolkit, which it uses under the GNU General Public License version 3, so the `ks-gui` binary is distributed under that licence; its source is the Kiseki repository at the commit `RELEASE` names. |
 | `licences/` | `GPL-3.0.txt` (the licence of `ks-gui`) and `Inter-OFL.txt` (the licence of the font built into it), in a Linux package; `THIRD-PARTY-<program>.txt` for every program in `bin/`: the crates it is built from, their licences and licence texts |
@@ -267,8 +290,9 @@ To build firmware on a computer you need:
   rustup component add llvm-tools
   ```
 
-The installer offers all of these but the C toolchain. The package holds the
-firmware's dependencies in `fw/vendor/`, so a build needs no network.
+The installer offers all of these but the C toolchain. The first build
+downloads the crates it needs, unless you have the
+[sources for offline builds](#sources-for-offline-firmware-builds).
 
 `ks-fw` finds `fw/` and `configs/` beside its own `bin/` directory. To run
 it from somewhere else, make a symbolic link to it; a copy does not find

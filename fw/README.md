@@ -665,18 +665,19 @@ tool was compiled in (`cargo fw` and a `target/*/ks-fw`, which have no
 `fw/` beside their directory). A deploy, whose `fw/` holds images, builds
 nothing. `plan::tree_root`. The package
 carries the host crates `fw/` uses by path under `crates/` and the root `Cargo.toml`
-(they inherit their package fields from it), and by default `fw/vendor/`
-with the source replacement in the package root's `.cargo/config.toml`
-(`directory = "fw/vendor"`, relative to the package root; cargo reads it
-as an ancestor's config; K-785: `fw/` stays file for file the checkout's,
-so the source id below is the same vendored or not), so it
-builds offline (`docs/user/14d-installer.md`, "Release
-release package"). An image built from a vendored package has the same
-code as the checkout's but not the same bytes: panic locations in the
-vendored crates read `/kiseki/fw/vendor/...` instead of
+(they inherit their package fields from it). The crates.io dependencies are
+a package of their own, `kiseki-<id>-fw-deps.tar.gz`, which unpacks over it:
+`fw/vendor/` with the source replacement in the package root's
+`.cargo/config.toml` (`directory = "fw/vendor"`, relative to the package
+root; cargo reads it as an ancestor's config; `fw/` stays file for file the
+checkout's, so the source id below is the same with and without it). With
+it the package builds offline; without it cargo downloads the crates
+(`docs/user/14d-installer.md`, "Release packages"). An image built from
+vendored crates has the same code as the checkout's but not the same
+bytes: panic locations in the vendored crates read `/kiseki/fw/vendor/...` instead of
 `/cargo/registry/src/...` (the SKR Mini E3 image of `deadender.kdl` `main`
-was 752 bytes smaller, 2026-12-13); a `--no-vendor` package's image has
-the checkout's size.
+was 752 bytes smaller, 2026-12-13); an image built without
+them has the checkout's size.
 
 **Subcommands** (user decision 2026-12-14; `print` renamed `plan` and
 `run` renamed `debug-run` by K-762, the old names refused with the new

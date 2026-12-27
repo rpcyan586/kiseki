@@ -6,8 +6,8 @@
 //! decision 2026-12-14): SHA-256 over the source the firmware is built
 //! from, computed by `ks-fw` when it runs, in a release package and in a
 //! checkout alike. Two trees with the same id build the same code from the
-//! same options (with the same compiler; a vendored and a `--no-vendor`
-//! package differ in panic locations, so not byte for byte); an edited
+//! same options (with the same compiler; with and without the
+//! vendored crates the panic locations differ, so not byte for byte); an edited
 //! tree has another id.
 //!
 //! The file set, sorted by relative path (`/`-separated, UTF-8), each fed
@@ -15,7 +15,7 @@
 //!
 //! - the root `Cargo.toml` (the crates inherit their package fields);
 //! - every file under `fw/` but `fw/target/`, `fw/target-*/`, `fw/vendor/`,
-//!   `fw/*.bin` and any `*.rs.bk` (build output, the release package's
+//!   `fw/*.bin` and any `*.rs.bk` (build output, a release's
 //!   vendored crates, editor backups: [`excluded`], kept in step with the
 //!   repository's `.gitignore` by a test);
 //! - every file under `crates/<dir>/` but its `target/`, for each path

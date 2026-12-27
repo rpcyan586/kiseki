@@ -332,7 +332,7 @@ computer without it gets its images from a desktop:
 | `build-request`, `import`, `remote-builder` | Build on another machine; see [Building on another machine](04a-building-on-another-machine.md). |
 | `source-id` | Prints the firmware source id, the hash of the source that saved images are keyed on. `--files` lists every file's hash. |
 | `plan` | Shows the resolved options, the build hash and the cargo command, and builds nothing. Without `--device`, for every device. |
-| `clippy` | Runs the Rust linter on the image's code with the same options. Without `--device`, for every device. |
+| `clippy` | Runs the Rust linter on the image's code with the same options. It needs `rustup component add clippy` on a toolchain the installer set up. Without `--device`, for every device. |
 | `debug-run` | Builds the image and runs it under a debug probe, printing its log; see [Flashing](05-flashing.md#debug-probe). |
 | `options-file PATH` | Writes the resolved options file, for an editor's view of the firmware code. |
 

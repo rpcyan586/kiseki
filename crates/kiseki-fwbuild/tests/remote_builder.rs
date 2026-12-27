@@ -22,7 +22,7 @@ use std::time::Duration;
 
 const ENDER: &str = "configs/printers/ender3-skr-mini-eddy.kdl";
 const NO_CARGO: &str = "/nonexistent/cargo-must-not-run";
-const DESK_RELEASE: &str = "id       desk0001-00000000\ntarget   x86_64-unknown-linux-gnu\nbuilt    2026-12-15T08:00:00Z\nvendored no\n";
+const DESK_RELEASE: &str = "id       desk0001-00000000\ntarget   x86_64-unknown-linux-gnu\nbuilt    2026-12-15T08:00:00Z\n";
 /// The longest any one step may take.
 const WITHIN: Duration = Duration::from_secs(60);
 
