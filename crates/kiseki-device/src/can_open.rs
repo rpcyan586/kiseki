@@ -79,7 +79,7 @@ mod imp {
                 }
                 if !s.collisions.is_empty() {
                     return Err(format!(
-                        "{iface}: {} discovery key(s) held by more than one device; not used",
+                        "{iface}: {} device(s) refused: a discovery key or node id may be held by more than one device",
                         s.collisions.len()
                     )
                     .into());

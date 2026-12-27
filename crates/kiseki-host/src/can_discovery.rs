@@ -21,16 +21,18 @@
 //! round is found by the next one (assigned devices fall silent in the
 //! bring-up search). Every wait goes through the bus's [`Clock`].
 
-use crate::{Client, HostError};
+use crate::{Client, Event, HostError};
 use kiseki_link::BlockingLink;
 use kiseki_link::can::{CanFrame, Reassembler};
 use kiseki_link::can_discovery::{
     IDENTITY_ID, KEY_NIBBLES, Msg, NODE_BASE_ID, NODES, Scope, TWIN_ROUNDS, is_node_id, key_from,
 };
 use kiseki_link::mem::BlockingCanIo;
-use kiseki_proto::{EndpointId, Identify, Identity};
+use kiseki_proto::{
+    EndpointId, Fault, FaultCode, FaultTopic, Identify, Identity, SCHEMA_HASH, TopicId, VarSeq,
+};
 use kiseki_time::Clock;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// Receiver of progress lines of a long wait (a daemon logs them as
@@ -152,8 +154,13 @@ pub struct BusScan {
     /// Devices (key order for a passive scan, node order at bring-up).
     pub devices: Vec<BusDevice>,
     /// Keys held by more than one device (clones with identical UIDs, or
-    /// a hash coincidence): never assigned or used.
+    /// a hash coincidence), never assigned; and the keys of
+    /// [`BusScan::shared_nodes`]. None of them gets a link.
     pub collisions: Vec<u64>,
+    /// Bring-up: nodes (with the key each was assigned to) refused at the
+    /// identify because more than one device may hold them; the warnings
+    /// say why.
+    pub shared_nodes: Vec<(u8, u64)>,
     /// Anomalies seen (another host, lost answers, ...).
     pub warnings: Vec<String>,
     /// Commands sent.
@@ -471,6 +478,32 @@ where
         })
     }
 
+    /// The keys that hold each node id: a search of the assigned devices
+    /// (at least two walks, as in [`Bus::search_rounds`]) and a probe of
+    /// each.
+    fn holders(&mut self) -> Result<Holders, HostError> {
+        let mut keys = BTreeSet::new();
+        for r in 0..self.opts.rounds.max(2) {
+            self.loss = false;
+            keys.extend(self.search(Scope::Assigned)?);
+            if r > 0 && !self.loss {
+                break;
+            }
+        }
+        let mut h = Holders {
+            nodes: BTreeMap::new(),
+            complete: !self.loss,
+        };
+        for key in keys {
+            let nodes = self.probe(key)?;
+            h.complete &= !nodes.is_empty();
+            for n in nodes.into_iter().flatten() {
+                h.nodes.entry(n).or_default().insert(key);
+            }
+        }
+        Ok(h)
+    }
+
     /// The stable identity of the device with `key`, read by key.
     fn read_id(&mut self, key: u64) -> Result<Identity, String> {
         let mut last = String::from("no answer");
@@ -689,6 +722,188 @@ pub fn decode_identity_reply(msg: &[u8]) -> Result<Identity, String> {
     kiseki_proto::identity::decode_identity(body).map_err(|e| format!("{e:?}"))
 }
 
+/// What a node link brought during the identify step of bring-up.
+#[derive(Default)]
+struct Heard {
+    /// Sequence numbers of the identify requests sent.
+    sent: Vec<u8>,
+    /// Sequence numbers of the identify replies.
+    replies: Vec<u8>,
+    /// A reply that is not the node's device's: another identity, or to no
+    /// request of ours.
+    stranger: bool,
+    /// Messages other than identify replies, whatever their schema.
+    other: usize,
+    /// A fault was among them.
+    faulted: bool,
+    /// Those faults that decode.
+    faults: Vec<Fault>,
+}
+
+impl Heard {
+    fn reply(&mut self, id: &Identity, seq: VarSeq, body: &[u8]) {
+        match seq {
+            VarSeq::Seq1(n)
+                if self.sent.contains(&n)
+                    && kiseki_proto::identity::decode_identity(body).as_ref() == Ok(id) =>
+            {
+                self.replies.push(n);
+            }
+            _ => self.stranger = true,
+        }
+    }
+
+    fn message(&mut self, id: &Identity, msg: &[u8]) {
+        match kiseki_proto::split(msg) {
+            Ok((h, body)) if h.key == Identify::RESP_ID => self.reply(id, h.seq_no, body),
+            Ok((h, body)) => {
+                self.other += 1;
+                if h.key == FaultTopic::TOPIC_ID {
+                    self.faulted = true;
+                    self.faults.extend(kiseki_proto::decode::<Fault>(body));
+                }
+            }
+            Err(_) => self.other += 1,
+        }
+    }
+
+    /// Take what `c` kept while it waited, then listen until the link is
+    /// quiet.
+    fn listen<L: BlockingLink>(
+        &mut self,
+        c: &mut Client<L>,
+        id: &Identity,
+        opts: &DiscoveryOptions,
+    ) -> Result<(), HostError>
+    where
+        L::Error: std::fmt::Debug,
+    {
+        self.other += c.discard_reports();
+        for e in c.drain_events() {
+            match e {
+                Event::Response { key, seq, body, .. } if key == Identify::RESP_ID => {
+                    self.reply(id, seq, &body);
+                }
+                Event::Fault(f) => {
+                    self.other += 1;
+                    self.faulted = true;
+                    self.faults.push(f);
+                }
+                _ => self.other += 1,
+            }
+        }
+        c.drain_input_with(opts.quiet, opts.quiet * 4, |m| self.message(id, m))
+    }
+
+    /// Whether two devices answered: two replies to one request, or a reply
+    /// of another device. One reply to an earlier request is only late.
+    fn several(&self) -> bool {
+        self.stranger
+            || self
+                .sent
+                .iter()
+                .any(|s| self.replies.iter().filter(|r| *r == s).count() > 1)
+    }
+}
+
+const SEVERAL: &str = "more than one device answered";
+
+/// Listen on the link of a node whose device answered identify request
+/// `seq` with `id`: what came, and an error if the link must not be used.
+/// A message other than an identify reply may be the device's own report (a
+/// fault latched at boot follows its first reply) or the first trace of a
+/// second device, so the host then asks again until one of the new requests
+/// is answered; [`Bus::holders`] settles what this cannot see.
+fn listen_node<L: BlockingLink>(
+    c: &mut Client<L>,
+    seq: u8,
+    id: &Identity,
+    opts: &DiscoveryOptions,
+) -> (Heard, Result<(), &'static str>)
+where
+    L::Error: std::fmt::Debug,
+{
+    let mut heard = Heard {
+        sent: vec![seq],
+        replies: vec![seq],
+        ..Heard::default()
+    };
+    // A link that fails here fails its session too.
+    let _ = heard.listen(c, id, opts);
+    if heard.several() {
+        return (heard, Err(SEVERAL));
+    }
+    if heard.other == 0 {
+        return (heard, Ok(()));
+    }
+    for _ in 0..opts.tries.max(1) {
+        let Ok((seq, again)) = c.identify_stable_seq() else {
+            continue;
+        };
+        heard.sent.push(seq);
+        match again {
+            Ok(a) if a == *id => heard.replies.push(seq),
+            Ok(_) => heard.stranger = true,
+            Err(_) => {}
+        }
+        let end = heard.listen(c, id, opts);
+        if heard.several() {
+            return (heard, Err(SEVERAL));
+        }
+        if heard.replies.len() > 1 && end.is_ok() {
+            return (heard, Ok(()));
+        }
+    }
+    (
+        heard,
+        Err("unexpected messages, then no clean answer to a second identify (two devices?)"),
+    )
+}
+
+/// Which keys hold which node, asked of the devices.
+struct Holders {
+    nodes: BTreeMap<u8, BTreeSet<u64>>,
+    /// Every device found said which node it holds, with no answer lost.
+    complete: bool,
+}
+
+impl Holders {
+    /// Whether `key` alone holds `node`; `asked`: the node had unexpected
+    /// messages, so doubt refuses it.
+    fn check(&self, node: u8, key: u64, asked: bool) -> Result<(), String> {
+        let keys = self.nodes.get(&node);
+        let others: Vec<String> = keys
+            .into_iter()
+            .flatten()
+            .filter(|k| **k != key)
+            .map(|k| format!("{k:012x}"))
+            .collect();
+        if !others.is_empty() {
+            return Err(format!(
+                "more than one device (also key {})",
+                others.join(", ")
+            ));
+        }
+        if asked && !(self.complete && keys.is_some()) {
+            return Err(
+                "unexpected messages, and the search for a second device lost answers".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A fault in words: code, source, and the cause of a failed boot check.
+fn fault_text(f: &Fault) -> String {
+    match f.code {
+        FaultCode::BootCheck => format!(
+            "BootCheck, locked out until reset: {}",
+            kiseki_proto::boot_check::describe(f.detail)
+        ),
+        code => format!("{code:?} ({:?}, detail {:#x})", f.source, f.detail),
+    }
+}
+
 fn bus<'a, IO>(io: &'a mut IO, clock: &'a Clock, opts: &DiscoveryOptions) -> Bus<'a, IO> {
     Bus {
         io,
@@ -743,7 +958,7 @@ where
         Ok(())
     })?;
     devices.sort_by_key(|d| d.key);
-    let mut by_node: std::collections::BTreeMap<u8, Vec<u64>> = Default::default();
+    let mut by_node: BTreeMap<u8, Vec<u64>> = Default::default();
     for d in &devices {
         if let Some(n) = d.node {
             by_node.entry(n).or_default().push(d.key);
@@ -762,6 +977,7 @@ where
     let mut s = BusScan {
         devices,
         collisions,
+        shared_nodes: Vec::new(),
         warnings: b.warnings,
         queries: b.queries,
     };
@@ -852,31 +1068,67 @@ where
             b.assign(key, node)?;
         }
     }
+    let mut nodes = Vec::new();
+    for (key, node) in assigned {
+        let opened = open(node).and_then(|link| {
+            let mut c = Client::new(link);
+            let t = c.timeout;
+            c.timeout = opts.identify_timeout;
+            let (seq, id) = c.identify_stable_seq().map_err(|e| e.to_string())?;
+            let id = id.map_err(|e| e.to_string())?;
+            let (heard, alone) = listen_node(&mut c, seq, &id, opts);
+            c.timeout = t;
+            Ok((c, id, heard, alone))
+        });
+        nodes.push((key, node, opened));
+    }
+    // Something other than identify replies came: a second device on a node
+    // may answer late or never, so ask the devices themselves.
+    let holders = if nodes
+        .iter()
+        .any(|(_, _, o)| matches!(o, Ok((_, _, h, Ok(()))) if h.other > 0))
+    {
+        Some(b.holders()?)
+    } else {
+        None
+    };
     let mut warnings = b.warnings;
     let queries = b.queries;
     let mut devices = Vec::new();
     let mut links = Vec::new();
-    for (key, node) in assigned {
-        let identity = match open(node) {
+    let mut shared_nodes = Vec::new();
+    for (key, node, opened) in nodes {
+        let identity = match opened {
             Err(e) => Err(e),
-            Ok(link) => {
-                let mut c = Client::new(link);
-                let t = c.timeout;
-                c.timeout = opts.identify_timeout;
-                let r = c.identify_stable().map_err(|e| e.to_string());
-                // A second answer means two devices hold this node.
-                if r.is_ok() && c.drain_input(opts.quiet, opts.quiet * 4).unwrap_or(0) > 0 {
+            Ok((c, id, heard, alone)) => {
+                let alone = alone.map_err(String::from).and_then(|()| {
+                    holders
+                        .as_ref()
+                        .map_or(Ok(()), |h| h.check(node, key, heard.other > 0))
+                });
+                if let Err(why) = alone {
+                    if heard.faulted {
+                        warnings.push(format!(
+                            "a fault was reported on node {node}; which device sent it is not known"
+                        ));
+                    }
+                    warnings.push(format!("{why} on node {node} (key {key:012x})"));
                     collisions.push(key);
-                    warnings.push(format!(
-                        "more than one device answered on node {node} (key {key:012x})"
-                    ));
+                    shared_nodes.push((node, key));
                     continue;
                 }
-                c.timeout = t;
-                if r.is_ok() {
-                    links.push((node, c.into_link()));
+                // Another schema's faults may decode to something else.
+                if id.schema_hash == SCHEMA_HASH {
+                    for f in &heard.faults {
+                        warnings.push(format!(
+                            "device `{}` reported a fault: {}",
+                            id.device_id,
+                            fault_text(f)
+                        ));
+                    }
                 }
-                r
+                links.push((node, c.into_link()));
+                Ok(id)
             }
         };
         devices.push(BusDevice {
@@ -888,6 +1140,7 @@ where
     let mut s = BusScan {
         devices,
         collisions,
+        shared_nodes,
         warnings,
         queries,
     };

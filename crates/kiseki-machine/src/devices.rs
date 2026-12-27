@@ -411,22 +411,44 @@ pub fn resolve_can(
         .map(|w| format!("{interface}: {w}"))
         .collect();
     if !s.collisions.is_empty() {
+        let mut why = Vec::new();
+        let twins: Vec<String> = s
+            .collisions
+            .iter()
+            .filter(|k| !s.shared_nodes.iter().any(|(_, n)| n == *k))
+            .map(|k| format!("{k:012x}"))
+            .collect();
         // Two devices with one key (identical UIDs: clones, or a hash
         // coincidence) would share a node id and corrupt the bus.
-        return Err(MachineError::Open {
-            device: want.iter().map(|w| w.1).collect::<Vec<_>>().join("`, `"),
-            link: format!("CAN {interface}"),
-            msg: format!(
+        if !twins.is_empty() {
+            why.push(format!(
                 "{} discovery key(s) are held by more than one device ({}); these devices were not assigned a node id. \
                  Two boards with the same chip UID (clones) or the same `id=` on a chip without a usable UID: \
                  give them distinct ids, or remove one",
-                s.collisions.len(),
-                s.collisions
+                twins.len(),
+                twins.join(", ")
+            ));
+        }
+        if !s.shared_nodes.is_empty() {
+            why.push(format!(
+                "node {} refused: it cannot be told that a single device talks there. \
+                 Restart every device on the bus, then connect again",
+                s.shared_nodes
                     .iter()
-                    .map(|k| format!("{k:012x}"))
+                    .map(|(n, _)| n.to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
-            ),
+            ));
+        }
+        let seen = if s.warnings.is_empty() {
+            String::new()
+        } else {
+            format!(". Seen on the bus: {}", s.warnings.join("; "))
+        };
+        return Err(MachineError::Open {
+            device: want.iter().map(|w| w.1).collect::<Vec<_>>().join("`, `"),
+            link: format!("CAN {interface}"),
+            msg: format!("{}{seen}", why.join(". ")),
         });
     }
     let mut out = Vec::new();

@@ -769,20 +769,31 @@ where
     /// `max` in total). Removes replies and topics left over from an earlier
     /// session on the same device.
     pub fn drain_input(&mut self, quiet: Duration, max: Duration) -> Result<usize, HostError> {
-        let end = self.clock.now() + max;
         let mut n = 0;
+        self.drain_input_with(quiet, max, |_| n += 1)?;
+        Ok(n)
+    }
+
+    /// [`Client::drain_input`], showing `each` every discarded message.
+    pub(crate) fn drain_input_with(
+        &mut self,
+        quiet: Duration,
+        max: Duration,
+        mut each: impl FnMut(&[u8]),
+    ) -> Result<(), HostError> {
+        let end = self.clock.now() + max;
         loop {
             let left = end.saturating_duration_since(self.clock.now());
             if left.is_zero() {
-                return Ok(n);
+                return Ok(());
             }
             match self
                 .link
                 .recv_timeout(&mut self.buf, quiet.min(left))
                 .map_err(|e| HostError::Link(format!("{e:?}")))?
             {
-                Some(_) => n += 1,
-                None => return Ok(n),
+                Some(n) => each(self.buf.get(..n).unwrap_or_default()),
+                None => return Ok(()),
             }
         }
     }
@@ -812,11 +823,40 @@ where
     /// hash, board hash, device id, firmware), readable from any Kiseki
     /// firmware whatever its schema. No compatibility check.
     pub fn identify_stable(&mut self) -> Result<Identity, HostError> {
+        self.identify_stable_seq()?.1
+    }
+
+    /// [`Client::identify_stable`] with the request's sequence number; the
+    /// outer error is a failed send.
+    pub(crate) fn identify_stable_seq(
+        &mut self,
+    ) -> Result<(u8, Result<Identity, HostError>), HostError> {
         let seq = self.send_request::<Identify>(&())?;
-        let body = self.wait_raw(Identify::RESP_ID, seq, Identify::PATH)?;
-        let id = identity::decode_identity(&body).map_err(|_| HostError::Decode(Identify::PATH))?;
-        self.identity = Some(id);
-        Ok(id)
+        let id = self
+            .wait_raw(Identify::RESP_ID, seq, Identify::PATH)
+            .and_then(|body| {
+                identity::decode_identity(&body).map_err(|_| HostError::Decode(Identify::PATH))
+            });
+        if let Ok(id) = &id {
+            self.identity = Some(*id);
+        }
+        Ok((seq, id))
+    }
+
+    /// Discard the messages received so far that are kept outside the event
+    /// queue; how many there were.
+    pub(crate) fn discard_reports(&mut self) -> usize {
+        let n = self.thermal.len()
+            + self.eddy_probe.len()
+            + self.load_cell.len()
+            + self.accel.len()
+            + usize::from(self.link_stats.is_some());
+        self.thermal.clear();
+        self.eddy_probe.clear();
+        self.load_cell.clear();
+        self.accel.clear();
+        self.link_stats = None;
+        n
     }
 
     /// The frozen chip id (`kiseki/chip-id`, K-924), readable from any

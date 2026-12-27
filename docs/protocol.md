@@ -1044,7 +1044,16 @@ keys report the same node.
 3. Search with scope *unassigned*; per new key the twin check, then
    `ASSIGN` the next free node (two acks: collision, forgotten again).
 4. The stable identify on each node's id pair; those links are kept for
-   the session.
+   the session. Two replies to one request, or a reply with another
+   identity, mean two devices on the node: it is refused and gets no link.
+   Any other message, such as the fault a device locked out at boot sends
+   right after its reply, makes the host identify again (3 tries) until a
+   new request is answered; a reply to an earlier request is only late.
+   After such a message the host also searches with scope *assigned* and
+   sends `PROBE` to every key found: another key on the node, or an answer
+   lost in that search, refuses it. A bus without such messages is not
+   searched again. A fault heard here becomes a warning that names the
+   device, or only the node if it was refused.
 
 A daemon's config reload or reconnect brings the bus up again and waits
 out the devices' timeout from the *previous* session: the wait is bounded

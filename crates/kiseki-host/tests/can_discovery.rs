@@ -8,17 +8,22 @@
 //! CAN bus with seeded latency, jitter and loss.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use kiseki_host::Client;
 use kiseki_host::HostError;
 use kiseki_host::can_discovery::{BusScan, DiscoveryOptions, bring_up, passive_scan, reset};
+use kiseki_host::{Client, Event};
 use kiseki_link::can::CanFrameIo;
 use kiseki_link::can_discovery::{Msg, Scope, node_ids};
 use kiseki_link::canlink::CanLink;
 use kiseki_link::membus::{MemBusEnd, MemCanBus};
-use kiseki_proto::{DeviceId, SCHEMA_HASH};
+use kiseki_link::{BlockingLink, Link};
+use kiseki_proto::{
+    Credit, CreditTopic, DeviceId, EndpointId, Fault, FaultCode, FaultSource, FaultTopic, Identify,
+    Identity, PROTOCOL_VERSION, SCHEMA_HASH, Severity, ThermalReport, ThermalTopic, TopicId,
+    VarSeq, WireKey, boot_check, encode,
+};
 use kiseki_sim::{SimChannelSpec, SimConfig, SimHandle, SimThermalSpec, spawn_can_virtual};
 use kiseki_thermal::sensor::{Curve, Divider};
-use kiseki_time::{Clock, World};
+use kiseki_time::{Clock, Joiner, World};
 use std::time::Duration;
 
 type Links = Vec<(u8, CanLink<MemBusEnd>)>;
@@ -931,4 +936,446 @@ fn another_live_host_on_the_bus_is_still_refused() {
     assert_eq!(p.with_id("a")[0].node, Some(0));
     chatter.join().unwrap();
     a.stop().unwrap();
+}
+
+/// The fault a device failing a firmware check at boot holds.
+fn boot_check() -> Fault {
+    Fault {
+        source: FaultSource::System,
+        code: FaultCode::BootCheck,
+        severity: Severity::Shutdown,
+        tick: 0,
+        detail: boot_check::detail(boot_check::CRYSTAL_BEFORE, 61_234),
+    }
+}
+
+/// A device locked out at boot sends its fault right behind its first
+/// identify reply: bring-up keeps the device, and the session sees the
+/// fault.
+#[test]
+fn a_device_locked_out_at_boot_is_found_and_its_fault_seen() {
+    let (clock, bus) = world();
+    let locked = spawn_can_virtual(
+        bus.endpoint(),
+        &clock,
+        SimConfig {
+            boot_lock_out: vec![boot_check()],
+            ..sim("locked", b"1", None)
+        },
+    );
+    let fine = dev(&clock, &bus, "fine", b"2", None);
+    let (s, mut links) = up(&clock, &bus);
+    assert_eq!(ids(&s), ["fine", "locked"]);
+    assert!(s.collisions.is_empty(), "{s:?}");
+    let [w] = s.warnings.as_slice() else {
+        panic!("{:?}", s.warnings)
+    };
+    assert!(
+        w.starts_with("device `locked` reported a fault: BootCheck, locked out until reset: "),
+        "{w}"
+    );
+    let node = s.with_id("locked")[0].node.unwrap();
+    let mut c = Client::new(take(&mut links, node));
+    c.identify().unwrap();
+    assert_eq!(c.clear_fault().unwrap(), None);
+    c.pump(Duration::from_millis(5)).unwrap();
+    let f = boot_check();
+    assert!(
+        c.drain_events()
+            .iter()
+            .any(|e| matches!(e, Event::Fault(g) if g.code == f.code && g.detail == f.detail))
+    );
+    locked.stop().unwrap();
+    fine.stop().unwrap();
+}
+
+const THERMAL: ThermalReport = ThermalReport {
+    tick: 0,
+    raw: [0; kiseki_proto::MAX_WIRE_ADC],
+    duty: [0; kiseki_proto::MAX_WIRE_HEATERS],
+    outputs_forced: 0,
+    armed: 0,
+};
+
+/// What a scripted node says.
+#[derive(Clone, Copy)]
+enum Say {
+    /// Its reply to the identify just heard, under this device id.
+    Reply(&'static str),
+    /// Its boot fault.
+    Fault,
+    /// A report of a kind other than a fault.
+    Credit,
+    /// A thermal report.
+    Thermal,
+    /// A message with a key this host does not know (other firmware).
+    Unknown,
+    /// Nothing for this long.
+    Wait(u64),
+}
+
+/// A voice on node 0: it hears the host's identifies there and says
+/// `script[i]` to the `i`-th (the last entry to every later one), with its
+/// own CAN framing.
+fn voice(clock: &Clock, bus: &MemCanBus, script: &'static [&'static [Say]]) -> Joiner<()> {
+    let (host, node) = node_ids(0);
+    let mut l = CanLink::with_clock(bus.endpoint(), node, host, clock.clone());
+    let clock2 = clock.clone();
+    clock
+        .spawn("voice", move || {
+            let mut b = [0u8; 255];
+            let mut heard = 0;
+            while let Ok(Some(n)) = l.recv_timeout(&mut b, Duration::from_secs(2)) {
+                let (h, _) = kiseki_proto::split(&b[..n]).unwrap();
+                assert_eq!(h.key, Identify::REQ_ID);
+                let VarSeq::Seq1(seq) = h.seq_no else {
+                    panic!("{h:?}")
+                };
+                let says = script[heard.min(script.len() - 1)];
+                heard += 1;
+                for say in says {
+                    let mut out = [0u8; 255];
+                    let n = match *say {
+                        Say::Wait(us) => {
+                            clock2.sleep(Duration::from_micros(us));
+                            continue;
+                        }
+                        Say::Reply(id) => {
+                            let id = Identity {
+                                protocol_version: PROTOCOL_VERSION,
+                                schema_hash: SCHEMA_HASH,
+                                device_id: DeviceId::new(id).unwrap(),
+                                build_hash: 0,
+                                firmware: Default::default(),
+                                image_id: Default::default(),
+                            };
+                            encode(&mut out, Identify::RESP_ID, seq, &id)
+                        }
+                        Say::Fault => encode(&mut out, FaultTopic::TOPIC_ID, 0, &boot_check()),
+                        Say::Thermal => encode(&mut out, ThermalTopic::TOPIC_ID, 0, &THERMAL),
+                        Say::Credit => encode(
+                            &mut out,
+                            CreditTopic::TOPIC_ID,
+                            0,
+                            &Credit {
+                                motor: 0,
+                                free: 1,
+                                completed: 0,
+                            },
+                        ),
+                        Say::Unknown => encode(&mut out, WireKey(0xfe), 0, &7u32),
+                    }
+                    .unwrap();
+                    l.send(&out[..n]).unwrap();
+                }
+            }
+        })
+        .unwrap()
+}
+
+/// Bring up a bus where one device takes part in discovery, silent on its
+/// node, and `voices` speak on that node instead.
+fn up_with_voices(voices: &[&'static [&'static [Say]]]) -> (BusScan, usize) {
+    let (clock, bus) = world();
+    // The first endpoint of the bus is the device's (id 0).
+    let d = dev(&clock, &bus, "mute", b"1", None);
+    let (_, node) = node_ids(0);
+    bus.set_fault(Some(Box::new(move |f, from, _| {
+        !(from == 0 && f.id == node)
+    })));
+    let voices: Vec<_> = voices.iter().map(|v| voice(&clock, &bus, v)).collect();
+    let (s, links) = up(&clock, &bus);
+    for v in voices {
+        v.join().unwrap();
+    }
+    d.stop().unwrap();
+    (s, links.len())
+}
+
+/// One device whose reports come before, after and around its identify
+/// replies is one device, whatever it reports.
+#[test]
+fn a_devices_own_reports_are_not_a_second_device() {
+    use Say::{Credit, Fault, Reply, Unknown, Wait};
+    let cases: [(&str, &'static [&'static [Say]], usize); 12] = [
+        ("quiet", &[&[Reply("a")]], 0),
+        ("before", &[&[Fault, Reply("a")], &[Reply("a")]], 1),
+        ("after", &[&[Reply("a"), Fault], &[Reply("a")]], 1),
+        (
+            "later",
+            &[&[Reply("a"), Wait(900), Fault], &[Reply("a")]],
+            1,
+        ),
+        ("around", &[&[Fault, Reply("a"), Fault], &[Reply("a")]], 2),
+        ("every time", &[&[Reply("a"), Fault]], 2),
+        ("credit", &[&[Reply("a"), Credit], &[Reply("a")]], 0),
+        ("unknown", &[&[Reply("a"), Unknown], &[Reply("a")]], 0),
+        // The second identify's reply is lost once.
+        ("lost", &[&[Reply("a"), Fault], &[], &[Reply("a")]], 1),
+        // It comes while the host waits for the next one.
+        (
+            "8 ms late",
+            &[
+                &[Reply("a"), Fault],
+                &[Wait(8000), Reply("a")],
+                &[Reply("a")],
+            ],
+            1,
+        ),
+        (
+            "12 ms late",
+            &[
+                &[Reply("a"), Fault],
+                &[Wait(12000), Reply("a")],
+                &[Reply("a")],
+            ],
+            1,
+        ),
+        (
+            "always 8 ms late",
+            &[&[Reply("a"), Fault], &[Wait(8000), Reply("a")]],
+            1,
+        ),
+    ];
+    for (name, script, faults) in cases {
+        let (s, links) = up_with_voices(&[script]);
+        assert_eq!(ids(&s), ["a"], "{name}: {s:?}");
+        assert_eq!(links, 1, "{name}");
+        assert!(s.collisions.is_empty(), "{name}: {s:?}");
+        assert_eq!(s.warnings.len(), faults, "{name}: {s:?}");
+    }
+}
+
+/// Two devices on one node are reported and get no link, with a fault from
+/// either of them before, between or after their replies, and also when the
+/// fault is the first trace of the second one.
+#[test]
+fn two_devices_on_a_node_are_reported_with_faults_around_their_replies() {
+    use Say::{Fault, Reply, Wait};
+    // The second device speaks after the first is done (at the same time
+    // they garble each other, and nobody identifies).
+    let cases: [(&str, [&'static [&'static [Say]]; 2]); 9] = [
+        ("replies", [&[&[Reply("a")]], &[&[Wait(500), Reply("b")]]]),
+        ("same id", [&[&[Reply("a")]], &[&[Wait(500), Reply("a")]]]),
+        (
+            "before, first",
+            [&[&[Fault, Reply("a")]], &[&[Wait(500), Reply("b")]]],
+        ),
+        (
+            "before, second",
+            [
+                &[&[Wait(500), Reply("a")]],
+                &[&[Fault, Wait(900), Reply("b")]],
+            ],
+        ),
+        (
+            "between, first",
+            [&[&[Reply("a"), Fault]], &[&[Wait(500), Reply("b")]]],
+        ),
+        (
+            "between, second",
+            [&[&[Reply("a")]], &[&[Wait(500), Fault, Reply("b")]]],
+        ),
+        (
+            "after, second",
+            [&[&[Reply("a")]], &[&[Wait(500), Reply("b"), Fault]]],
+        ),
+        (
+            "second's first reply lost",
+            [
+                &[&[Reply("a")]],
+                &[&[Wait(500), Fault], &[Wait(500), Reply("b")]],
+            ],
+        ),
+        (
+            "another device answers the second identify",
+            [&[&[Reply("a")], &[]], &[&[Wait(500), Fault], &[Reply("b")]]],
+        ),
+    ];
+    for (name, voices) in cases {
+        let (s, links) = up_with_voices(&voices);
+        assert_eq!(links, 0, "{name}: {s:?}");
+        assert_eq!(s.collisions.len(), 1, "{name}: {s:?}");
+        assert!(
+            s.warnings
+                .iter()
+                .any(|w| w.contains("more than one device answered on node 0")),
+            "{name}: {s:?}"
+        );
+    }
+    // Garbling each other for good after the fault: no link either.
+    let (s, links) = up_with_voices(&[&[&[Reply("a"), Fault], &[]]]);
+    assert_eq!((links, s.collisions.len()), (0, 1), "{s:?}");
+    assert!(
+        s.warnings.iter().any(|w| w.contains("two devices?")),
+        "{s:?}"
+    );
+}
+
+/// Two whole devices moved onto one node, one of them locked out: neither
+/// gets a link.
+#[test]
+fn a_locked_out_device_sharing_a_node_gets_no_link() {
+    for locked in [0, 1] {
+        let (clock, bus) = world();
+        let d: Vec<SimHandle> = (0..2)
+            .map(|i| {
+                let mut c = sim(["a", "b"][i], &[i as u8], Some(((i as u64) + 1) << 40));
+                if i == locked {
+                    c.boot_lock_out = vec![boot_check()];
+                }
+                spawn_can_virtual(bus.endpoint(), &clock, c)
+            })
+            .collect();
+        let (s, links) = bring_up(
+            &mut bus.endpoint(),
+            &clock,
+            &DiscoveryOptions::default(),
+            false,
+            |n| {
+                if n == 0 {
+                    let mut e = bus.endpoint();
+                    let key = 2 << 40;
+                    e.try_send_frame(&Msg::Assign { node: 0, key }.to_frame())
+                        .unwrap();
+                    clock.sleep(Duration::from_millis(2));
+                }
+                Ok(node_link(&clock, &bus, n))
+            },
+        )
+        .unwrap();
+        assert!(links.is_empty(), "{s:?}");
+        assert_eq!(s.collisions.len(), 1, "{s:?}");
+        assert!(
+            s.warnings
+                .iter()
+                .any(|w| w == "a fault was reported on node 0; which device sent it is not known"),
+            "{s:?}"
+        );
+        assert!(
+            !s.warnings.iter().any(|w| w.contains("reported a fault")),
+            "{s:?}"
+        );
+        for d in d {
+            d.stop().unwrap();
+        }
+    }
+}
+
+/// Node 0 shared by two devices that both take part in discovery, the
+/// second moved there after its assignment (`known`) or come to the bus
+/// after the search. Their voices there are scripted.
+fn up_shared(known: bool, a: &'static [&'static [Say]], b: &'static [&'static [Say]]) -> BusScan {
+    let (clock, bus) = world();
+    let first = spawn_can_virtual(bus.endpoint(), &clock, sim("a", b"1", Some(1 << 40)));
+    let key = 2 << 40;
+    let end = bus.endpoint();
+    let (_, node) = node_ids(0);
+    // Endpoints 0 and 1 are the two devices'.
+    bus.set_fault(Some(Box::new(move |f, from, _| {
+        !(from <= 1 && f.id == node)
+    })));
+    let join = |end| spawn_can_virtual(end, &clock, sim("b", b"2", Some(key)));
+    let mut later = Some(end);
+    let mut second = if known { later.take().map(join) } else { None };
+    let voices = [voice(&clock, &bus, a), voice(&clock, &bus, b)];
+    let (s, links) = bring_up(
+        &mut bus.endpoint(),
+        &clock,
+        &DiscoveryOptions::default(),
+        false,
+        |n| {
+            if n == 0 {
+                if let Some(end) = later.take() {
+                    second = Some(join(end));
+                    clock.sleep(Duration::from_millis(2));
+                }
+                bus.endpoint()
+                    .try_send_frame(&Msg::Assign { node: 0, key }.to_frame())
+                    .unwrap();
+                clock.sleep(Duration::from_millis(2));
+            }
+            Ok(node_link(&clock, &bus, n))
+        },
+    )
+    .unwrap();
+    assert!(!links.iter().any(|(n, _)| *n == 0), "{s:?}");
+    for v in voices {
+        v.join().unwrap();
+    }
+    first.stop().unwrap();
+    second.unwrap().stop().unwrap();
+    s
+}
+
+/// The only prompt trace of the second device is its report: it answers the
+/// identify late or never.
+#[test]
+fn a_second_device_that_only_reports_in_time_is_found() {
+    use Say::{Credit, Fault, Reply, Wait};
+    let seconds: [&'static [&'static [Say]]; 10] = [
+        &[&[Wait(500), Credit]],
+        &[&[Wait(500), Credit, Wait(2500), Reply("b")]],
+        &[&[Wait(500), Credit, Wait(4500), Reply("b")]],
+        &[&[Wait(500), Credit, Wait(7500), Reply("b")]],
+        &[&[Wait(500), Credit, Wait(19_500), Reply("b")]],
+        &[&[Wait(500), Fault]],
+        &[&[Wait(500), Fault, Wait(2500), Reply("b")]],
+        &[&[Wait(500), Fault, Wait(4500), Reply("b")]],
+        &[&[Wait(500), Fault, Wait(7500), Reply("b")]],
+        &[&[Wait(500), Fault, Wait(19_500), Reply("b")]],
+    ];
+    for known in [true, false] {
+        for (i, b) in seconds.into_iter().enumerate() {
+            let s = up_shared(known, &[&[Reply("a")]], b);
+            assert_eq!(s.collisions, [1 << 40], "{known} {i}: {s:?}");
+            assert!(
+                !s.warnings.iter().any(|w| w.contains("reported a fault")),
+                "{known} {i}: {s:?}"
+            );
+            assert_eq!(
+                s.warnings
+                    .iter()
+                    .any(|w| w.starts_with("a fault was reported on node 0;")),
+                i >= 5,
+                "{known} {i}: {s:?}"
+            );
+        }
+    }
+}
+
+/// A report before the first reply counts whatever queue the client keeps
+/// it in.
+#[test]
+fn a_thermal_report_before_the_reply_is_checked() {
+    use Say::{Reply, Thermal, Wait};
+    let s = up_shared(true, &[&[Wait(1000), Reply("a")]], &[&[Thermal]]);
+    assert_eq!(s.collisions, [1 << 40], "{s:?}");
+}
+
+/// The search for a second holder runs only after an unexpected message.
+#[test]
+fn a_bus_without_extra_messages_is_not_searched_again() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for locked in [false, true] {
+        let (clock, bus) = world();
+        let mut c = sim("a", b"1", None);
+        if locked {
+            c.boot_lock_out = vec![boot_check()];
+        }
+        let d = spawn_can_virtual(bus.endpoint(), &clock, c);
+        let probes = Arc::new(AtomicUsize::new(0));
+        let n = probes.clone();
+        bus.set_fault(Some(Box::new(move |f, _, _| {
+            if matches!(Msg::from_frame(f), Some(Msg::Probe { .. })) {
+                n.fetch_add(1, Ordering::Relaxed);
+            }
+            true
+        })));
+        let (s, links) = up(&clock, &bus);
+        assert_eq!(links.len(), 1, "{s:?}");
+        assert_eq!(probes.load(Ordering::Relaxed) > 0, locked);
+        d.stop().unwrap();
+    }
 }

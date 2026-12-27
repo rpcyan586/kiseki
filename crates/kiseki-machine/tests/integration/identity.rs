@@ -432,32 +432,97 @@ fn device_locked_out_at_boot_is_refused_naming_the_cause() {
         tick: 0,
         detail: kiseki_proto::boot_check::detail(kiseki_proto::boot_check::TICK_CLOCK, 64_000),
     };
-    let opts = SimOptions {
-        // Priorities wrong too, latched first (as at boot): the host names
-        // the one the device holds, BootCheck.
-        boot_lock_out: vec![
-            Vec::new(),
-            vec![
-                kiseki_proto::Fault {
-                    code: kiseki_proto::FaultCode::InterruptPriority,
-                    detail: 0,
-                    ..f
-                },
-                f,
+    // Links of their own, then one CAN bus with discovery.
+    for can_bus in [false, true] {
+        let opts = SimOptions {
+            can_bus,
+            // Priorities wrong too, latched first (as at boot): the host names
+            // the one the device holds, BootCheck.
+            boot_lock_out: vec![
+                Vec::new(),
+                vec![
+                    kiseki_proto::Fault {
+                        code: kiseki_proto::FaultCode::InterruptPriority,
+                        detail: 0,
+                        ..f
+                    },
+                    f,
+                ],
             ],
-        ],
-        ..sim_opts([150.0, 150.0, 10.0])
-    };
-    let (sim, links) = SimPrinter::spawn(&cfg, &opts).unwrap();
-    match Machine::connect(cfg, links, MachineOptions::default()) {
-        Err(e @ MachineError::LockedOut { .. }) => {
-            let msg = e.to_string();
-            println!("{msg}");
-            assert!(msg.contains("device `tool`"), "{msg}");
-            assert!(msg.contains("locked out until reset"), "{msg}");
-            assert!(msg.contains("tick rate wrong"), "{msg}");
+            ..sim_opts([150.0, 150.0, 10.0])
+        };
+        let (sim, links) = SimPrinter::spawn(&cfg, &opts).unwrap();
+        match Machine::connect(cfg.clone(), links, MachineOptions::default()) {
+            Err(e @ MachineError::LockedOut { .. }) => {
+                let msg = e.to_string();
+                println!("{msg}");
+                assert!(msg.contains("device `tool`"), "{msg}");
+                assert!(msg.contains("locked out until reset"), "{msg}");
+                assert!(msg.contains("tick rate wrong"), "{msg}");
+            }
+            r => panic!("{r:?}"),
         }
-        r => panic!("{r:?}"),
+        sim.stop();
     }
-    sim.stop();
+}
+
+/// A node refused because several devices may hold it: the error carries
+/// what the bring-up saw, and blames no discovery key.
+#[test]
+fn a_shared_can_node_is_refused_with_its_reasons() {
+    use std::time::Duration;
+    let clock = kiseki_time::World::new(3);
+    let bus = kiseki_link::membus::MemCanBus::new(&clock, 3);
+    bus.set_latency(Duration::from_micros(150), Duration::from_micros(100));
+    let sim = |id: &str, key| {
+        kiseki_sim::spawn_can_virtual(
+            bus.endpoint(),
+            &clock,
+            kiseki_sim::SimConfig {
+                device_id: kiseki_proto::DeviceId::new(id).unwrap(),
+                unique_id: id.as_bytes().to_vec(),
+                discovery_key: Some(key),
+                link: kiseki_proto::LinkKind::Can,
+                ..Default::default()
+            },
+        )
+    };
+    let devs = [sim("a", 1 << 40), sim("b", 2 << 40)];
+    let e = devices::open_can_bus(
+        &[(1, "tool", "a")],
+        &[],
+        "can0",
+        &mut bus.endpoint(),
+        &clock,
+        &bus_opts().discovery,
+        false,
+        |n| {
+            if n == 0 {
+                use kiseki_link::can::CanFrameIo;
+                let m = kiseki_link::can_discovery::Msg::Assign {
+                    node: 0,
+                    key: 2 << 40,
+                };
+                bus.endpoint().try_send_frame(&m.to_frame()).unwrap();
+                clock.sleep(Duration::from_millis(2));
+            }
+            let (tx, rx) = can_ids(n);
+            Ok(kiseki_link::canlink::CanLink::with_clock(
+                bus.endpoint(),
+                tx,
+                rx,
+                clock.clone(),
+            ))
+        },
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    println!("{e}");
+    assert!(e.contains("node 0"), "{e}");
+    assert!(e.contains("more than one device"), "{e}");
+    assert!(!e.contains("were not assigned a node id"), "{e}");
+    for d in devs {
+        d.stop().unwrap();
+    }
 }
