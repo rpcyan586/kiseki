@@ -255,21 +255,22 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
     // Accelerometer: the image has the accelerometer task only with an
     // `accelerometer` node on the device (user decision 2026-12-08). The
     // option names the board resource and no bus: the bus is the `spi-bus`
-    // option's. The STM32G0 and STM32F103 firmware read one (the F103 on
-    // SPI2 only: the firmware build checks the bus).
+    // option's, or the `rtd-bus` option's when an `rtd` names it too. The
+    // STM32G0, STM32F103 and RP2040 firmware read one (the F103 in hardware
+    // on SPI2 only: the firmware build checks the bus).
     if let Some(a) = view.accelerometers.iter().find(|a| a.device == index) {
-        if !matches!(family, ChipFamily::G0 | ChipFamily::F1) {
+        if !matches!(family, ChipFamily::G0 | ChipFamily::F1 | ChipFamily::Rp2040) {
             return Err(format!(
                 "device `{}`: accelerometer \"{}\" ({}) is on an {} device: the accelerometer is read by the \
-                 STM32G0 and STM32F103 firmware only so far; \
+                 STM32G0, STM32F103 and RP2040 firmware only so far; \
                  an image would claim a sensor it cannot read",
                 d.name,
                 a.name,
                 at(&a.origin),
-                match family {
-                    ChipFamily::Rp2040 => "RP2040",
-                    ChipFamily::F4 => "STM32F4",
-                    _ => "STM32H7",
+                if family == ChipFamily::F4 {
+                    "STM32F4"
+                } else {
+                    "STM32H7"
                 }
             ));
         }
@@ -309,7 +310,8 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
     for b in view.spi_buses.iter().filter(|b| b.device == index) {
         let node = format!("spi-bus \"{}\" ({})", b.name, at(&b.origin));
         if rtds.iter().any(|r| r.bus == b.name) {
-            // The rtds' bus: its wires, and how each converter is wired. The
+            // The rtds' bus, also when the accelerometer names it: its
+            // wires, and how each converter is wired. The
             // reference resistor is the host's alone: it changes no image.
             let specs: Vec<_> = rtds.iter().map(|r| r.spec.clone()).collect();
             let from = rtds
@@ -332,9 +334,18 @@ pub fn derive(view: &FirmwareView, index: usize) -> Result<Derived, String> {
             }
             continue;
         }
-        if rp {
+        let accelerometers = view.accelerometers.iter();
+        let read = accelerometers.filter(|a| a.device == index).any(|a| {
+            use kiseki_board::model::{DeviceBus, ResourceKind};
+            matches!(
+                d.board.resource(&a.resource).map(|r| &r.kind),
+                Some(ResourceKind::Accelerometer(x))
+                    if matches!(&x.bus, DeviceBus::Spi { bus, .. } if b.board_bus.as_ref() == Some(bus))
+            )
+        });
+        if rp && !read {
             return Err(format!(
-                "device `{}`: {node} is on an RP2040 device: the RP2040 image has no SPI bus but one its `rtd` nodes name",
+                "device `{}`: {node} is on an RP2040 device: the RP2040 image has no SPI bus but one an `accelerometer` or `rtd` names",
                 d.name
             ));
         }

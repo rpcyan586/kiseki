@@ -31,6 +31,9 @@
 
 // Shared source with the STM32 image (`logger.rs`, `outbox.rs`,
 // `adc.rs`); `dropped_total` (its statistics line) has no user here.
+#[cfg(accelerometer)]
+#[path = "../../kiseki-fw-stm32/src/accel.rs"]
+mod accel;
 #[cfg(adc)]
 #[path = "../../kiseki-fw-stm32/src/adc.rs"]
 mod adc;
@@ -79,6 +82,10 @@ mod ramimage;
 #[path = "../../kiseki-fw-stm32/src/rtd.rs"]
 mod rtd;
 mod safe;
+// The accelerometer's bit-banged bus, when it has the wires alone.
+#[cfg(accel_spi_gpio)]
+#[path = "../../kiseki-fw-stm32/src/soft_spi_bus.rs"]
+mod spi_bus;
 mod status;
 #[cfg(motors)]
 mod stepper;
@@ -112,7 +119,7 @@ mod board {
 /// What the shared logger and ADC task need from a chip module.
 mod chip {
     /// Core clock (the logger's panic wait).
-    #[cfg(any(log, rtd))]
+    #[cfg(any(log, rtd, accelerometer))]
     pub const SYSCLK_HZ: u32 = crate::board::SYSCLK_HZ;
 
     /// The thermistor inputs on the RP2040's ADC (12-bit, ADC_AVDD as the
@@ -355,6 +362,8 @@ async fn main(_spawner: Spawner) {
         }
         link_hal.set_leds(neopixel::port(), chain);
     }
+    #[cfg(accelerometer)]
+    link_hal.set_accel();
     let device_id = kiseki_fw_core::DeviceIdentity::device_id(&link_hal);
     info!(
         "kiseki-fw-rp {} on {} ({}, opt-level {}), board hash {=u64:016x}, device id {} ({}){}",
@@ -543,8 +552,15 @@ async fn main(_spawner: Spawner) {
     #[cfg(not(adc))]
     let adc_task = core::future::pending::<()>();
     // RTD converters (rtd.rs), beside it.
-    #[cfg(rtd)]
+    #[cfg(all(rtd, not(accel_on_rtd_bus)))]
     let adc_task = embassy_futures::join::join(adc_task, rtd::run(board::rtd_pins!(p)));
+    // The accelerometer on their wires with them.
+    #[cfg(accel_on_rtd_bus)]
+    let adc_task =
+        embassy_futures::join::join(adc_task, rtd::run(board::rtd_pins!(p), board::accel_cs!(p)));
+    // Accelerometer sampling (accel.rs) on wires of its own.
+    #[cfg(accel_spi_gpio)]
+    let adc_task = embassy_futures::join::join(adc_task, accel::run(board::accel_parts!(p)));
     // The LED chain's frame sequencing (neopixel.rs), beside the ADC task.
     #[cfg(neopixel)]
     let adc_task = embassy_futures::join::join(adc_task, neopixel::run());

@@ -211,7 +211,7 @@ pub fn wake_link() {
     LINK_WORK.signal(());
 }
 
-/// Thread mode: L's transmit path and eddy probe batch flush, woken by the
+/// Thread mode: L's transmit path and the sensors' batch flush, woken by the
 /// motion interrupt's doorbell.
 pub async fn link_work() {
     loop {
@@ -226,6 +226,11 @@ pub async fn link_work() {
                 #[cfg(eddy_probe_bus)]
                 l.ctx
                     .flush_eddy_probe_batches(crate::hal::TickTimer::now_raw(), &mut out);
+                // Accelerometer batches: the outbox's `grant_stream` keeps
+                // the stream to one queued batch.
+                #[cfg(accelerometer)]
+                l.ctx
+                    .flush_accel_batches(&mut l.hal, crate::hal::TickTimer::now_raw(), &mut out);
                 l.ctx.pump(&mut out)
             }) == Some(true);
             if !more {

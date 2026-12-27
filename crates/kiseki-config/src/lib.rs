@@ -2895,8 +2895,9 @@ fn build_firmware(
         .map(|r: &rtd::RawRtd| r.bus.0.clone())
         .collect();
     let spi_buses = spi_bus::resolve(&devices, &mut find, &rtd_buses, raw_spi, &mut e);
-    let accelerometers =
-        accelerometer::resolve_sensors(&devices, &mut find, &spi_buses, raw_accels, &mut e);
+    let accelerometers = accelerometer::resolve_sensors(
+        &devices, &mut find, &spi_buses, &rtd_buses, raw_accels, &mut e,
+    );
     // The Z motors' devices, as far as the config names them (the full
     // load checks the steppers themselves).
     let z_devices: Vec<usize> = raw_roles
@@ -5620,6 +5621,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         &devices,
         &mut find,
         &spi_buses,
+        &rtd_buses,
         raw_accels,
         raw_resonance_test,
         kin.as_ref().map_or(0.0, |k| k.max_accel),

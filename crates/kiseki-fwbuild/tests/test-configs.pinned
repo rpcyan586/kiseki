@@ -30,6 +30,17 @@
     neopixel "off"
     log "off"
 
+[ebb36-adxl345-rtd-shared] kiseki-fw-stm32 thumbv6m-none-eabi release-small features=stm32g0b1re hash=0x00780885d1ce47f2
+    board "btt-ebb36-v1.2"
+    link "can"
+    can-bitrate "1000000"
+    rtd-bus "SPI2-BUS"
+    rtd "@PB3=2w50"
+    thermistors "TH0"
+    accelerometer "ADXL345"
+    neopixel "off"
+    log "off"
+
 [ebb36-i2c] kiseki-fw-stm32 thumbv6m-none-eabi release-small features=stm32g0b1re hash=0x0078088549725fa6
     board "btt-ebb36-v1.2"
     link "can"
@@ -384,18 +395,24 @@
     neopixel "off"
     log "on"
 
-[sht36-v3] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d01440ac0eee40
+[sht36-v3] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d01440fb189748
     board "mellow-fly-sht36-v3"
     link "usb"
     i2c-bus "I2C1-BUS"
+    spi-bus "SPI0-BUS"
+    accelerometer "LIS2DW"
     neopixel "board"
     log "on"
 
-[sht36-v3-can] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d0144110496e3f
+[sht36-v3-can] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d014419b2f6ebf
     board "mellow-fly-sht36-v3"
     link "can"
     can-bitrate "1000000"
     i2c-bus "I2C1-BUS"
+    rtd-bus "SPI0-BUS"
+    rtd "PT100=4w50"
+    thermistors "none"
+    accelerometer "LIS2DW"
     step-output "precise-pio"
     neopixel "board"
     log "on"
@@ -416,7 +433,18 @@
     neopixel "board"
     log "on"
 
-[sht36-v3-rtd] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d0144027a23c68
+[sht36-v3-rtd] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d01440ddb48535
+    board "mellow-fly-sht36-v3"
+    link "usb"
+    i2c-bus "I2C1-BUS"
+    rtd-bus "SPI0-BUS"
+    rtd "PT100=4w50"
+    thermistors "TH1"
+    accelerometer "LIS2DW"
+    neopixel "board"
+    log "on"
+
+[sht36-v3-rtd-only] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d0144027a23c68
     board "mellow-fly-sht36-v3"
     link "usb"
     i2c-bus "I2C1-BUS"
@@ -866,6 +894,17 @@
     link "can"
     can-bitrate "1000000"
     spi-bus "SPI2-BUS"
+    accelerometer "LIS2DW"
+    neopixel "off"
+    log "off"
+
+[zero-toolhead-lis2dw-rtd-shared] kiseki-fw-stm32 thumbv7m-none-eabi release-small features=stm32f103cb hash=0x0180048544864e35
+    board "sovol-zero-toolhead"
+    link "can"
+    can-bitrate "1000000"
+    rtd-bus "SPI2-BUS"
+    rtd "@PB2=2w50"
+    thermistors "none"
     accelerometer "LIS2DW"
     neopixel "off"
     log "off"

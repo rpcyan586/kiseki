@@ -117,11 +117,13 @@ bfw --test-config fw/test-configs/sv08-main.kdl
 bfw --test-config fw/test-configs/full/sv08-main-port-d.kdl
 # The Mellow Fly SHT36 V3 (RP2040): its extruder's TMC2209 on a PIO line,
 # from the board and with the LED chain; precise-pio; the extruder unused.
-# Its SPI devices are refused when a config names them; so is an analyser
-# mirror (the RP2040's candidate pins are on no header here: chips on the
-# board drive two of them).
+# Its accelerometer alone (with the converter below); an SPI bus nothing is
+# read on is refused; so is an analyser mirror (the RP2040's candidate pins
+# are on no header here: chips on the board drive two of them).
 bfw --board mellow-fly-sht36-v3
 expect_out 'neopixel "board"' \
+    "$KS_FW" plan --test-config fw/test-configs/sht36-v3.kdl
+expect_out 'accelerometer "LIS2DW"' \
     "$KS_FW" plan --test-config fw/test-configs/sht36-v3.kdl
 bfw --test-config fw/test-configs/full/sht36-v3-precise-pio.kdl
 bfw --test-config fw/test-configs/full/sht36-v3-unused-e.kdl
@@ -141,7 +143,13 @@ expect_refusal 'GPIO29 cannot be a mirror pin' \
 # uses, in board order, then the converters. An Octopus takes a module on its
 # sockets' wires only without a motor in use.
 expect_out 'thermistors "TH0"' "$KS_FW" plan --test-config fw/test-configs/ebb36-adxl345-rtd.kdl
+expect_out 'rtd "PT100=4w50"' "$KS_FW" plan --test-config fw/test-configs/full/sht36-v3-rtd-only.kdl
+# An accelerometer on the converters' wires: on the RP2040, the STM32G0 and
+# the STM32F103.
+expect_out 'accelerometer "LIS2DW"' "$KS_FW" plan --test-config fw/test-configs/sht36-v3-rtd.kdl
 expect_out 'rtd "PT100=4w50"' "$KS_FW" plan --test-config fw/test-configs/sht36-v3-rtd.kdl
+expect_out 'rtd "@PB3=2w50"' "$KS_FW" plan --test-config fw/test-configs/full/ebb36-adxl345-rtd-shared.kdl
+expect_out 'rtd "@PB2=2w50"' "$KS_FW" plan --test-config fw/test-configs/full/zero-toolhead-lis2dw-rtd-shared.kdl
 expect_out 'rtd "@PA15=3w50,@PE8=2w60"' "$KS_FW" plan --test-config fw/test-configs/octopus-f446-rtd.kdl
 expect_out 'thermistors "T1,T3"' "$KS_FW" plan --test-config fw/test-configs/octopus-f446-rtd.kdl
 expect_out 'thermistors "TB,TH1,TH3"' "$KS_FW" plan --test-config fw/test-configs/manta-rtd.kdl

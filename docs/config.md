@@ -1450,16 +1450,17 @@ resonance-test {
     glide-distance 40             // mm from turn to turn, 5 to 200, or 0 (no glide); default 40: the axis travels slowly back and forth under the shaking
     glide-accel 400               // mm/s^2, 100 to 5000; default 400: the glide's highest acceleration, at its turns
     frequency-range 5 130         // Hz: 5 <= min < max <= min(150, sample-rate / 4); default 5 130
-    sample-rate 1600              // 800, 1600 (default) or 3200 (not with a LIS2DW12 or a bit-banged bus)
+    sample-rate 1600              // 800, 1600 (default) or 3200 (not with a LIS2DW12 or a bit-banged bus: any on an RP2040, or shared with an rtd)
 }
 ```
 
 * `bus=` (required) names the declared `spi-bus` of the board bus the
   sensor's resource names (`from=` form only), on the same
   device, not the bus of the board's SPI drivers (one SPI bus per device).
+  An `rtd` on the same wires names the same `spi-bus`.
   The node gives the `accelerometer` build option; without it the image
   has no accelerometer task ("this firmware image has no accelerometer").
-* STM32G0 and STM32F103 only (the F103: SPI2, or a bit-banged bus); an STM32H7 or RP2040
+* STM32G0, STM32F103 (SPI2, or a bit-banged bus) and RP2040; an STM32H7 or STM32F4
   device is refused by `cargo fw` and the host's image check. A sensor on
   the Linux host's own SPI (`link "process"`) needs no image; the daemon
   refuses the bring-up when its `/dev/spidev*` node is missing or not
@@ -1870,7 +1871,8 @@ stepper "y" motor="main:Y" { driver bus="drivers"; }   // a soldered TMC5160
   `rtd` names. No children.
 * One per board bus, per wire set and per device (one SPI bus per device:
   the drivers' or the accelerometer's), and one more that the device's
-  `rtd` nodes name, on wires of its own
+  `rtd` nodes name, on wires of its own. The accelerometer may name the
+  rtds' bus; the wires then count as theirs
   ([thermal.md](thermal.md#rtd-converters)).
 * Every TMC5160 and `accelerometer` names it with `bus=`; an undeclared
   or wrong bus, or `bus=` on a driver without SPI, is a load error and

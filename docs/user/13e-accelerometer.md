@@ -12,8 +12,9 @@ You need the sensor only for that measurement. Without one, print the
 ## What you need
 
 * An ADXL345 or an ST LIS2DW12.
-* A place for it: on a board with an STM32G0 or STM32F103 chip, such as the
-  EBB36 or the toolheads of the Sovol Zero and SV06 ACE, or on the SPI pins
+* A place for it: on a board with an STM32G0, STM32F103 or RP2040 chip, such
+  as the EBB36, the Mellow Fly SHT36 V3 or the toolheads of the Sovol Zero
+  and SV06 ACE, or on the SPI pins
   of the
   [printer's own computer](03e-devices-and-links.md#a-sensor-on-the-printers-own-computer).
   A board takes one accelerometer.
@@ -37,6 +38,10 @@ resonance-test {
 | `spi-bus` | The [bus](03e-devices-and-links.md#buses) the sensor is on. |
 | `accelerometer` | The sensor, under a name you choose. `from=` names it as the board file does. |
 | `resonance-test` | Which sensor measures which axis, and the limits of the test. |
+
+On a board where an RTD converter shares the sensor's wires, as on the
+SHT36 V3 Plus and Max, declare one `spi-bus` and name it in both the
+`accelerometer` and the `rtd`.
 
 You need not say how the sensor is turned: the measurement finds that out.
 

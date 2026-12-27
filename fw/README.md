@@ -35,10 +35,10 @@ fw/
     src/rtd.rs           RTD converters (MAX31865), beside the ADC task: fw-support's driver on bit-banged pins (rtd-bus, rtd); shared with kiseki-fw-rp
     src/ldc1612.rs       LDC1612 driver seam: fw-support's shared task (ldc1612_task) with the fw-core hand-off (i2c-bus)
     src/i2c_bus.rs       the build's I2C bus as the task's BusPort: async driver at the build's clock, GPIO bus clear
-    src/accel.rs         accelerometer seam: fw-support's shared task (accel_task) for the board's chip (ADXL345 or LIS2DW12) with the fw-core hand-off (accelerometer)
+    src/accel.rs         accelerometer seam: fw-support's shared task (accel_task) for the board's chip (ADXL345 or LIS2DW12) with the fw-core hand-off (accelerometer); shared with kiseki-fw-rp
     src/spi_open.rs      a declared SPI bus nothing drives: opened, never used
     src/spi_bus.rs       the accelerometer's SPI bus as the task's SpiDevice: async SPI master (DMA), chip select as a GPIO
-    src/soft_spi_bus.rs  the same bus bit-banged on GPIO pins (a board spi-bus with peripheral="none")
+    src/soft_spi_bus.rs  the same bus bit-banged on GPIO pins (a board spi-bus with peripheral="none"; every one of kiseki-fw-rp, which shares the file)
     src/status.rs        supervisor: IWDG feed, status LED patterns, reset cause, delayed reboot
     src/panic.rs         panic handler (outputs safe, LED on; the IWDG then resets)
     src/logger.rs        defmt global logger over a lock-free ring (RTT-compatible control block)
@@ -3024,15 +3024,12 @@ whose SCK, MISO and MOSI a SPI of the chip serves
 (`kiseki_fw_support::tables::STM32G0B1_SPI`, from DS13560 Rev 6 Tables 13 to
 18; on the F103 `STM32F103_SPI`, and SPI2 only, see "STM32F103" below),
 or a bit-banged one on any port pins ("Bit-banged bus" below).
-STM32G0 and STM32F103 only (the F103 since ksk-iwoq): `cargo fw`
-refuses an accelerometer on an H7 or RP2040 device, the STM32 build an H7
-one, and the RP2040 build any `spi-bus` (no sensor is fitted to
-such a board; slice 7). Without the option nothing of it is
-built, and the accelerometer endpoints answer as unknown keys: the EBB36
-CAN, USB and eddy-probe images and the RP2040 image are byte for byte those
-of the branch's base, built in the same directory (flash image compared,
-2026-12-07); the SKR image differs only in two panic-location line numbers
-of `main.rs`.
+An accelerometer on the wires of the RTD converters (`rtd-bus`) takes no
+`spi-bus` ("On the RTD converters' wires" below).
+STM32G0, STM32F103 and RP2040 (`docs/rp2040.md` "Sensors on SPI"): `cargo fw`
+and the build refuse an accelerometer on an H7 or F4 device, and on the
+RP2040 a `spi-bus` that nothing is read on. Without the option nothing of it
+is built, and the accelerometer endpoints answer as unknown keys.
 
 * **LIS2DW12** (ksk-bthe): no real board in the repo carries one yet; the
   Sovol Zero toolhead's (F1) is built (ksk-iwoq, "STM32F103" below). The build-check fixture
@@ -3106,6 +3103,20 @@ of `main.rs`.
   runs; polling the other tasks after each transaction comes on top. 3200 Hz (ADXL345) is refused by the
   config and by a recording. The STM32G0 takes such a bus too; only a
   build-check board has one (`fw/test-configs/full/g0-soft-spi.kdl`).
+* **On the RTD converters' wires:** when the sensor's board bus is the
+  `rtd-bus`, both are read by one bit-banged master
+  (`cfg(accel_on_rtd_bus)`; `rtd.rs` joins the two tasks), also where the
+  bus is an SPI peripheral's: no SPI and no DMA channel is taken, and the
+  bit-banged limits apply. Each task borrows the master for one
+  transaction (`kiseki_fw_support::soft_spi::Wires`), which never waits
+  while it has it, so the two cannot overlap and the 1 ms transfer timeout
+  never counts a wait for the bus. MOSI moves only while SCK is low: a chip
+  that listens for I2C while its chip select is high sees no start
+  condition. Clock: the accelerometer's 4 MHz at most and the
+  converters' 1 MHz at most, each for its own transactions. Images:
+  `fw/test-configs/full/ebb36-adxl345-rtd-shared.kdl` (G0),
+  `full/zero-toolhead-lis2dw-rtd-shared.kdl` (F103), `sht36-v3-rtd.kdl`
+  (RP2040).
 * **Where it runs:** a thread-mode task joined with the eddy probe task in
   `main.rs` (the local `eddy_probe_task` holds both then; not renamed,
   because editing `main.rs` moves bytes of the SKR image); nothing in the

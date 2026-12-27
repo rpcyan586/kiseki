@@ -137,7 +137,7 @@ impl DelayNs for Wait {
 
 const HALF: u32 = half_period_ns(4_000_000);
 
-fn rig() -> (Shared, SoftSpiDevice<Pin, Pin, Miso, Pin, Wait>) {
+fn rig() -> (Shared, SoftSpiDevice<SoftSpi<Pin, Pin, Miso, Wait>, Pin>) {
     let mut regs = [0u8; 128];
     for (i, r) in regs.iter_mut().enumerate() {
         *r = (i as u8).wrapping_mul(37) ^ 0xA5;
@@ -162,7 +162,7 @@ fn rig() -> (Shared, SoftSpiDevice<Pin, Pin, Miso, Pin, Wait>) {
         Wait(s.clone()),
         HALF,
     );
-    let d = SoftSpiDevice::new(spi, Pin(s.clone(), 2));
+    let d = SoftSpiDevice::new(spi, Pin(s.clone(), 2), HALF);
     assert!(s.borrow().cs && s.borrow().sck, "idle: CS and SCK high");
     s.borrow_mut().log.clear();
     (s, d)

@@ -105,7 +105,7 @@ mod socket_bus;
 #[cfg(all(driver_lines, chip_family = "f4"))]
 #[path = "socket_bus_f4.rs"]
 mod socket_bus;
-#[cfg(all(accelerometer, not(accel_spi_gpio)))]
+#[cfg(all(accelerometer, not(any(accel_spi_gpio, accel_on_rtd_bus))))]
 mod spi_bus;
 #[cfg(accel_spi_gpio)]
 #[path = "soft_spi_bus.rs"]
@@ -829,8 +829,11 @@ async fn main(_spawner: Spawner) {
         // Thermistor sampling (adc.rs).
         let adc_task = adc::run(thermistors);
         // RTD converters (rtd.rs), beside it.
-        #[cfg(rtd)]
+        #[cfg(all(rtd, not(accel_on_rtd_bus)))]
         let adc_task = join(adc_task, rtd::run(board::rtd_pins!(p)));
+        // The accelerometer on their wires with them.
+        #[cfg(accel_on_rtd_bus)]
+        let adc_task = join(adc_task, rtd::run(board::rtd_pins!(p), board::accel_cs!(p)));
 
         // The F103 image with both sensors: I2C2 and SPI2 share DMA1 channels
         // 4 and 5, one sensor at a time (K-553; i2c_bus.rs, spi_bus.rs).
@@ -845,7 +848,7 @@ async fn main(_spawner: Spawner) {
         let eddy_probe_task = async {};
         // Accelerometer sampling (accel.rs), when the build has one
         // (`accelerometer`).
-        #[cfg(all(accelerometer, not(shared_sensor_dma)))]
+        #[cfg(all(accelerometer, not(any(shared_sensor_dma, accel_on_rtd_bus))))]
         let eddy_probe_task = join(eddy_probe_task, accel::run(board::accel_parts!(p)));
         #[cfg(shared_sensor_dma)]
         let eddy_probe_task = join(

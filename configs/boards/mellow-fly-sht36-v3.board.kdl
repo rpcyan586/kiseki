@@ -84,7 +84,7 @@ link "can" {
 
 // SPI0: GPIO2 SCK, GPIO3 MOSI (TX), GPIO4 MISO (RX) [SCH] ([DS] GPIO function table: GPIO2 SPI0 SCK,
 // GPIO3 SPI0 TX, GPIO4 SPI0 RX). It carries the LIS2DW12 and the MAX31865 (own chip selects).
-// The RP2040 firmware has no SPI (docs/rp2040.md "Not built on the RP2040"): an image leaves both out.
+// The firmware bit-bangs it and reads either chip or both (docs/rp2040.md "Sensors on SPI").
 spi-bus "SPI0-BUS" peripheral="SPI0" sck="GPIO2" miso="GPIO4" mosi="GPIO3"
 
 // I2C1: GPIO18 SDA, GPIO19 SCL [SCH] ([DS]: GPIO18 I2C1 SDA, GPIO19 I2C1 SCL). It reaches the LDC1612

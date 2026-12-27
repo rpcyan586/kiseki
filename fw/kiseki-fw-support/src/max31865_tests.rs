@@ -6,12 +6,15 @@
 
 extern crate std;
 use super::*;
-use crate::soft_spi::HALF_PERIOD_NS;
+use crate::soft_spi::{InputPin, SoftSpi};
 use core::convert::Infallible;
 use core::task::{Context, Poll, Waker};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::vec::Vec;
+
+#[path = "shared_spi_tests.rs"]
+mod shared;
 
 /// What is wrong with a chip or its sensor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,9 +212,29 @@ struct World {
     sck: bool,
     mosi: bool,
     slaves: Vec<Slave>,
+    /// An accelerometer on the same wires.
+    accel: Option<shared::Accel>,
+    /// The last SCK edge with a chip selected: its time and chip.
+    edge: Option<(u64, Line)>,
+    /// The shortest time between two SCK edges under one chip select, ns:
+    /// converters, accelerometer.
+    half_ns: [u64; 2],
 }
 
 impl World {
+    fn clock_edge(&mut self) {
+        let selected = match self.accel.as_ref().is_some_and(|a| !a.cs) {
+            true => Some(Line::AccelCs),
+            false => self.slaves.iter().position(|s| !s.cs).map(Line::Cs),
+        };
+        let Some(line) = selected else { return };
+        if let Some((t, _)) = self.edge.filter(|e| e.1 == line) {
+            let half = &mut self.half_ns[usize::from(line == Line::AccelCs)];
+            *half = (*half).min(self.ns - t);
+        }
+        self.edge = Some((self.ns, line));
+    }
+
     fn pass(&mut self, ns: u64) {
         self.ns += ns;
         if let Some((_, ill)) = self.event.take_if(|(at, _)| self.ns >= *at) {
@@ -219,17 +242,28 @@ impl World {
         }
         let us = self.ns / 1000;
         self.slaves.iter_mut().for_each(|s| s.time(us));
+        if let Some(a) = &mut self.accel {
+            a.time(self.ns);
+        }
+    }
+
+    /// No two chips have their chip selects low at once.
+    fn one_selected(&self) {
+        let accel = self.accel.as_ref().is_some_and(|a| !a.cs);
+        let n = self.slaves.iter().filter(|s| !s.cs).count() + usize::from(accel);
+        assert!(n <= 1, "{n} chips selected");
     }
 }
 
 type Shared = Rc<RefCell<World>>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Line {
     Sck,
     Mosi,
     Miso,
     Cs(usize),
+    AccelCs,
 }
 
 struct Pin(Shared, Line);
@@ -244,23 +278,36 @@ impl Pin {
         match self.1 {
             Line::Sck => {
                 if w.sck != high {
+                    w.clock_edge();
                     let mosi = w.mosi;
                     w.slaves
                         .iter_mut()
                         .filter(|s| !s.cs)
                         .for_each(|s| s.clock(high, mosi));
+                    if let Some(a) = w.accel.as_mut().filter(|a| !a.cs) {
+                        a.clock(high, mosi, w.ns);
+                    }
                 }
                 w.sck = high;
             }
-            Line::Mosi => w.mosi = high,
+            Line::Mosi => {
+                // Else an I2C start or stop to a deselected accelerometer.
+                assert!(!w.sck || w.mosi == high, "MOSI moved while SCK is high");
+                w.mosi = high;
+            }
             Line::Miso => unreachable!(),
             Line::Cs(i) => {
+                w.edge = None;
                 let us = w.ns / 1000;
                 w.slaves[i].select(high, us);
-                assert!(
-                    w.slaves.iter().filter(|s| !s.cs).count() <= 1,
-                    "two chips selected"
-                );
+                w.one_selected();
+            }
+            Line::AccelCs => {
+                w.edge = None;
+                if let Some(a) = &mut w.accel {
+                    a.select(high);
+                }
+                w.one_selected();
             }
         }
     }
@@ -280,6 +327,9 @@ impl OutputPin for Pin {
 impl InputPin for Pin {
     fn is_high(&mut self) -> Result<bool, Infallible> {
         let w = self.0.borrow();
+        if let Some(level) = w.accel.as_ref().and_then(shared::Accel::miso) {
+            return Ok(level);
+        }
         Ok(match w.slaves.iter().find(|s| !s.cs) {
             Some(s) => match s.ill {
                 Ill::Absent(level) => level,
@@ -342,7 +392,7 @@ impl Sink for Seen {
     }
 }
 
-type Bus<const N: usize> = SoftBus<Pin, Pin, Pin, Pin, Delay, N>;
+type Bus<const N: usize> = SoftBus<SoftSpi<Pin, Pin, Pin, Delay>, Pin, N>;
 
 struct Rig<const N: usize> {
     w: Shared,
@@ -364,6 +414,9 @@ impl<const N: usize> Rig<N> {
             sck: true,
             mosi: false,
             slaves: (0..N).map(|_| Slave::new(code)).collect(),
+            accel: None,
+            edge: None,
+            half_ns: [u64::MAX; 2],
         }));
         let pin = |l| Pin(w.clone(), l);
         let spi = SoftSpi::new(
@@ -375,7 +428,7 @@ impl<const N: usize> Rig<N> {
         );
         let cs = core::array::from_fn(|i| pin(Line::Cs(i)));
         Rig {
-            bus: SoftBus::new(spi, cs, Delay(w.clone(), slow)),
+            bus: SoftBus::new(spi, cs),
             chips: cfgs.map(Chip::new),
             seen: Seen {
                 w: w.clone(),

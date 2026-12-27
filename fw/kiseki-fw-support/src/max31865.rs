@@ -48,7 +48,9 @@
 //! together (docs/thermal.md "RTD converters").
 
 use crate::accel_task::TaskTime;
-use crate::soft_spi::{DelayNs, ErrorKind, InputPin, OutputPin, SoftSpi, SpiBus, yield_once};
+use crate::soft_spi::{
+    CS_HIGH_NS, DelayNs, ErrorKind, HALF_PERIOD_NS, OutputPin, SpiBus, Wires, yield_once,
+};
 
 /// Wait after each half of the fault detection, µs: 5 time constants of a
 /// 4.3 kΩ reference with 0.1 µF across the sensor (2.15 ms) and some.
@@ -265,53 +267,41 @@ pub trait Sink {
     fn note(&mut self, chip: usize, state: State);
 }
 
-/// A [`SoftSpi`] with one chip select per chip.
-pub struct SoftBus<Sck, Mosi, Miso, Cs, D, const N: usize> {
-    spi: SoftSpi<Sck, Mosi, Miso, D>,
+/// A bit-banged master's [`Wires`] with one chip select per chip.
+pub struct SoftBus<W, Cs, const N: usize> {
+    spi: W,
     cs: [Cs; N],
-    delay: D,
 }
 
-impl<Sck, Mosi, Miso, Cs, D, const N: usize> SoftBus<Sck, Mosi, Miso, Cs, D, N>
-where
-    Sck: OutputPin,
-    Mosi: OutputPin,
-    Miso: InputPin,
-    Cs: OutputPin,
-    D: DelayNs,
-{
+impl<W: Wires, Cs: OutputPin, const N: usize> SoftBus<W, Cs, N> {
     /// The bus; every chip select is driven high at once.
-    pub fn new(spi: SoftSpi<Sck, Mosi, Miso, D>, mut cs: [Cs; N], delay: D) -> Self {
+    pub fn new(spi: W, mut cs: [Cs; N]) -> Self {
         for c in cs.iter_mut() {
             let _ = c.set_high();
         }
-        Self { spi, cs, delay }
+        Self { spi, cs }
     }
 }
 
-impl<Sck, Mosi, Miso, Cs, D, const N: usize> ChipBus for SoftBus<Sck, Mosi, Miso, Cs, D, N>
-where
-    Sck: OutputPin,
-    Mosi: OutputPin,
-    Miso: InputPin,
-    Cs: OutputPin,
-    D: DelayNs,
-{
+impl<W: Wires, Cs: OutputPin, const N: usize> ChipBus for SoftBus<W, Cs, N> {
     async fn transfer(&mut self, chip: usize, buf: &mut [u8]) -> Result<(), ErrorKind> {
         let cs = self.cs.get_mut(chip).ok_or(ErrorKind::Other)?;
         // Chip select to clock and the time between transactions: 400 ns at
         // least each (SPI timing table), here a whole microsecond.
-        let r = match cs.set_low() {
-            Ok(()) => {
-                self.delay.delay_ns(crate::soft_spi::CS_HIGH_NS);
-                self.spi.transfer_in_place(buf)
-            }
-            Err(_) => Err(ErrorKind::ChipSelectFault),
-        };
-        let up = cs.set_high();
-        self.delay.delay_ns(crate::soft_spi::CS_HIGH_NS);
+        let r = self.spi.lend(HALF_PERIOD_NS, |spi| {
+            let r = match cs.set_low() {
+                Ok(()) => {
+                    spi.delay_ns(CS_HIGH_NS);
+                    spi.transfer_in_place(buf)
+                }
+                Err(_) => Err(ErrorKind::ChipSelectFault),
+            };
+            let up = cs.set_high();
+            spi.delay_ns(CS_HIGH_NS);
+            r.and(up.map_err(|_| ErrorKind::ChipSelectFault))
+        });
         yield_once().await;
-        r.and(up.map_err(|_| ErrorKind::ChipSelectFault))
+        r
     }
 }
 
@@ -357,8 +347,8 @@ async fn read_back<B: ChipBus>(bus: &mut B, i: usize, chip: &Chip) -> Check {
 }
 
 /// One cycle of every chip. Under 83 ms ([`SETTLE_US`] twice, the longest
-/// conversion wait and a few transactions), so a 250 ms report always has
-/// at least three readings.
+/// conversion wait and a few transactions) while other tasks take no time,
+/// so a 250 ms report has at least three readings. Their time adds to it.
 pub async fn cycle<B: ChipBus, T: TaskTime, S: Sink>(
     bus: &mut B,
     time: T,

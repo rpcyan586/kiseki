@@ -306,7 +306,11 @@ pub(crate) fn resolve(
                         resolved.name, o.name
                     )
                 },
-                Some("one `spi-bus` per device, and one more that its `rtd` nodes name".into()),
+                Some(if same {
+                    "chips on the same wires name the same `spi-bus`".into()
+                } else {
+                    "one `spi-bus` per device, and one more that its `rtd` nodes name".into()
+                }),
             );
             continue;
         }

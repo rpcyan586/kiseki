@@ -108,7 +108,8 @@ pub fn parse_thermistors(v: &str) -> Vec<&str> {
 }
 
 /// The converters' bus of an image from its build options (`rtd-bus`,
-/// `rtd`, `thermistors`, `spi-bus`, `unused-motors`); `None`: it reads no converter. An
+/// `rtd`, `thermistors`, `spi-bus`, `accelerometer`, `unused-motors`);
+/// `None`: it reads no converter. An
 /// image is refused unless its options are complete and in the order
 /// [`Channels`] gives, so equal options mean equal channels.
 pub fn from_options(
@@ -137,7 +138,8 @@ pub fn from_options(
         .filter(|(r, _)| !unused.contains(&r.name.as_str()))
         .map(|(r, _)| (r.name.as_str(), String::new()))
         .collect();
-    let made = resolve(board, bus, &parse_rtds(rtds)?, &used, &motors, other)?;
+    let accel = get(OptionKey::Accelerometer).filter(|v| *v != "off");
+    let made = resolve(board, bus, &parse_rtds(rtds)?, &used, &motors, other, accel)?;
     if made.channels.thermistors() != used.as_slice() {
         return Err(format!(
             "`thermistors` \"{th}\": expected each once, in board order: {}",
@@ -242,8 +244,11 @@ pub struct RtdBus {
     pub channels: Channels,
     /// The converters, in channel order.
     pub chips: Vec<RtdChip>,
-    /// Chip selects of the board's other chips on these wires, (name,
-    /// pin): held high from early boot, so they stay off MISO.
+    /// The accelerometer the image reads on these same wires, (name, chip
+    /// select pin): one bit-banged master serves both.
+    pub accelerometer: Option<(String, String)>,
+    /// Chip selects of the board's other chips on these wires, none of
+    /// which the image reads, (name, pin): held high from early boot, so they stay off MISO.
     pub idle_cs: Vec<(String, String)>,
 }
 
@@ -251,7 +256,8 @@ impl RtdBus {
     /// Every chip select on the bus, the converters' first.
     pub fn chip_selects(&self) -> impl Iterator<Item = &str> {
         let own = self.chips.iter().map(|c| c.cs.as_str());
-        own.chain(self.idle_cs.iter().map(|(_, p)| p.as_str()))
+        own.chain(self.accelerometer.iter().map(|(_, p)| p.as_str()))
+            .chain(self.idle_cs.iter().map(|(_, p)| p.as_str()))
     }
 }
 
@@ -259,9 +265,11 @@ impl RtdBus {
 ///
 /// `thermistors`: those the config uses on the device ([`Channels`]);
 /// `motors_used`: the board motors in use, with who uses each (empty: not
-/// known); `others`: the `spi-bus` value of the image's other bus, if any.
-/// Refused: more channels than a report carries, a converter on other
-/// wires, wires shared with the other bus, and wires that reach a motor in
+/// known); `other`: the `spi-bus` value of the image's other bus, if any;
+/// `accel`: the board accelerometer the image reads, if any, which may be on
+/// these same three wires. Refused: more channels than a report carries, a
+/// converter on other wires, wires shared with the other bus, some but not
+/// all wires shared with the accelerometer, and wires that reach a motor in
 /// use (its socket's SPI lines are a TMC2209 module's address pins).
 pub fn resolve(
     board: &Board,
@@ -270,6 +278,7 @@ pub fn resolve(
     thermistors: &[&str],
     motors_used: &[(&str, String)],
     other: Option<&str>,
+    accel: Option<&str>,
 ) -> Result<RtdBus, String> {
     if board.mcu.is_linux() {
         return Err(
@@ -287,9 +296,19 @@ pub fn resolve(
         && shares(&option_pins(board, o)?)
     {
         return Err(format!(
-            "the rtd bus ({wires}) shares wires with SPI bus `{o}` of the drivers or the accelerometer"
+            "the rtd bus ({wires}) shares wires with SPI bus `{o}`, which the image drives as well"
         ));
     }
+    let accelerometer = match accel.and_then(|a| accelerometer_pins(board, a)) {
+        Some((name, on, cs)) if on == pins => Some((name, cs)),
+        Some((name, on, _)) if shares(&on) => {
+            return Err(format!(
+                "the rtd bus ({wires}) shares some of the wires of accelerometer `{name}` ({}): all three or none",
+                on.join(", ")
+            ));
+        }
+        _ => None,
+    };
     let names: Vec<&str> = rtds.iter().map(|r| r.chip.as_str()).collect();
     let channels = Channels::new(board, thermistors, &names)?;
     let mut chips: Vec<RtdChip> = Vec::new();
@@ -321,7 +340,8 @@ pub fn resolve(
             }
         };
         let cs = cs.as_str().to_string();
-        if pins.contains(&cs) || chips.iter().any(|c| c.cs == cs) {
+        let accel_cs = accelerometer.as_ref().is_some_and(|(_, p)| *p == cs);
+        if accel_cs || pins.contains(&cs) || chips.iter().any(|c| c.cs == cs) {
             return Err(format!("rtd `{}`: chip select {cs} is used twice", r.chip));
         }
         chips.push(RtdChip {
@@ -332,6 +352,63 @@ pub fn resolve(
         });
     }
     check_pins(board, bus, &pins, &chips)?;
+    for (r, s) in board.steppers() {
+        let Some(sp) = s.driver.as_ref().and_then(|d| d.spi.as_ref()) else {
+            continue;
+        };
+        if on_wires(&sp.bus)
+            && let Some((_, user)) = motors_used.iter().find(|(m, _)| *m == r.name)
+        {
+            let user = if user.is_empty() {
+                String::new()
+            } else {
+                format!(" ({user})")
+            };
+            return Err(format!(
+                "the rtd bus ({wires}) also reaches the driver of motor `{}`{user}, which is in use: \
+                 the readings would clock the driver's pins",
+                r.name
+            ));
+        }
+    }
+    let read: Vec<&str> = chips
+        .iter()
+        .map(|c| c.cs.as_str())
+        .chain(accelerometer.iter().map(|(_, p)| p.as_str()))
+        .collect();
+    let idle_cs = other_chip_selects(board, &pins, &read);
+    Ok(RtdBus {
+        pins,
+        channels,
+        chips,
+        accelerometer,
+        idle_cs,
+    })
+}
+
+/// The board's SPI accelerometer `name` with the pins of its bus and its
+/// chip select; `None` when it has none by that name on MCU pins.
+fn accelerometer_pins(board: &Board, name: &str) -> Option<(String, [String; 3], String)> {
+    let Some(ResourceKind::Accelerometer(d)) = board.resource(name).map(|r| &r.kind) else {
+        return None;
+    };
+    let DeviceBus::Spi { bus, cs } = &d.bus else {
+        return None;
+    };
+    let pins = bus_pins(board, bus)?;
+    Some((name.to_string(), pins, cs.as_str().to_string()))
+}
+
+/// The chip selects of the board's chips on any of the SPI wires `pins`,
+/// (name, pin), without those in `read`: a chip the image does not read has
+/// to be held off MISO.
+pub fn other_chip_selects(
+    board: &Board,
+    pins: &[String; 3],
+    read: &[&str],
+) -> Vec<(String, String)> {
+    let on_wires =
+        |name: &str| bus_pins(board, name).is_some_and(|p| p.iter().any(|x| pins.contains(x)));
     let mut idle_cs: Vec<(String, String)> = Vec::new();
     for r in &board.resources {
         let cs = match &r.kind {
@@ -341,18 +418,6 @@ pub fn resolve(
                 };
                 if !on_wires(&sp.bus) {
                     continue;
-                }
-                if let Some((_, user)) = motors_used.iter().find(|(m, _)| *m == r.name) {
-                    let user = if user.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({user})")
-                    };
-                    return Err(format!(
-                        "the rtd bus ({wires}) also reaches the driver of motor `{}`{user}, which is in use: \
-                         the readings would clock the driver's pins",
-                        r.name
-                    ));
                 }
                 // A socket's line is its SPI module's chip select.
                 let line = s.driver.as_ref().and_then(|d| d.comm_pin.as_ref());
@@ -368,18 +433,13 @@ pub fn resolve(
             _ => None,
         };
         if let Some(cs) = cs.map(|p| p.as_str().to_string())
-            && !chips.iter().any(|c| c.cs == cs)
+            && !read.contains(&cs.as_str())
             && !idle_cs.iter().any(|(_, p)| *p == cs)
         {
             idle_cs.push((r.name.clone(), cs));
         }
     }
-    Ok(RtdBus {
-        pins,
-        channels,
-        chips,
-        idle_cs,
-    })
+    idle_cs
 }
 
 /// The pins the image takes that the board file does not give the

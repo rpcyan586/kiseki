@@ -9,6 +9,7 @@
 //! slice 5).
 
 use crate::{Axis, Errs, LinkClass, Origin, Ref, Transport, parse};
+use kiseki_board::build_target::ChipFamily;
 use kiseki_board::model::ResourceKind;
 use kiseki_kdl::kdl::KdlNode;
 use kiseki_kdl::*;
@@ -102,7 +103,8 @@ pub struct AccelerometerConfig {
     pub resource: String,
     /// The chip (the board resource's `kind=`).
     pub kind: kiseki_proto::AccelKind,
-    /// Its board `spi-bus` is bit-banged (`peripheral="none"`).
+    /// Its SPI bus is bit-banged: a board bus without a peripheral
+    /// (`peripheral="none"`), one an `rtd` names too, or any on an RP2040.
     pub bit_banged: bool,
     /// Where.
     pub origin: Origin,
@@ -373,13 +375,14 @@ pub(crate) fn resolve(
     devices: &[crate::DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
     spi_buses: &[crate::SpiBusConfig],
+    rtd_buses: &[String],
     raw: Vec<RawAccelerometer>,
     raw_rt: Option<RawResonanceTest>,
     kin_max_accel: f64,
     warnings: &mut Vec<Diagnostic>,
     e: &mut Errs,
 ) -> (Vec<AccelerometerConfig>, ResonanceTestConfig) {
-    let out = resolve_sensors(devices, find_dev, spi_buses, raw, e);
+    let out = resolve_sensors(devices, find_dev, spi_buses, rtd_buses, raw, e);
     resolve_test(devices, out, raw_rt, kin_max_accel, warnings, e)
 }
 
@@ -390,6 +393,7 @@ pub(crate) fn resolve_sensors(
     devices: &[crate::DeviceConfig],
     find_dev: &mut dyn FnMut(&mut Errs, &Ref) -> Option<usize>,
     spi_buses: &[crate::SpiBusConfig],
+    rtd_buses: &[String],
     raw: Vec<RawAccelerometer>,
     e: &mut Errs,
 ) -> Vec<AccelerometerConfig> {
@@ -562,12 +566,14 @@ pub(crate) fn resolve_sensors(
             index: 0,
             resource: res.name.clone(),
             kind,
-            bit_banged: board.bus("spi-bus", board_bus).is_some_and(|b| {
-                matches!(
-                    b.kind,
-                    kiseki_board::model::BusKind::Spi { periph: None, .. }
-                )
-            }),
+            bit_banged: rtd_buses.contains(bus_name)
+                || ChipFamily::of_chip(&board.mcu.chip) == Some(ChipFamily::Rp2040)
+                || board.bus("spi-bus", board_bus).is_some_and(|b| {
+                    matches!(
+                        b.kind,
+                        kiseki_board::model::BusKind::Spi { periph: None, .. }
+                    )
+                }),
             origin: a.origin.clone(),
         });
     }

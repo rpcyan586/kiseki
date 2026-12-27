@@ -18,7 +18,7 @@ fn board(name: &str) -> Board {
 
 fn go(b: &Board, bus: &str, rtds: &str, used: &[&str]) -> Result<RtdBus, String> {
     let used: Vec<(&str, String)> = used.iter().map(|m| (*m, "stepper `s`".into())).collect();
-    resolve(b, bus, &parse_rtds(rtds).unwrap(), &[], &used, None)
+    resolve(b, bus, &parse_rtds(rtds).unwrap(), &[], &used, None, None)
 }
 
 #[test]
@@ -46,6 +46,43 @@ fn board_converters_resolve() {
     assert_eq!(r.chips[0].cs, "GPIO17");
     let idle: Vec<&str> = r.idle_cs.iter().map(|c| c.1.as_str()).collect();
     assert_eq!(idle, ["GPIO12"]);
+}
+
+/// The SHT36's accelerometer in use on the converter's wires: its chip
+/// select is no longer an idle one, and still one of the bus's. An
+/// accelerometer on other wires changes nothing; one on some of the wires
+/// is refused, as is a converter on its chip select.
+#[test]
+fn an_accelerometer_in_use_shares_the_wires() {
+    use crate::build_options::{BuildOptions, OptionKey};
+    let b = board("mellow-fly-sht36-v3");
+    let with = |b: &Board, bus: &str, rtds: &str, accel| {
+        resolve(b, bus, &parse_rtds(rtds).unwrap(), &[], &[], None, accel)
+    };
+    let r = with(&b, "SPI0-BUS", "PT100=4w50", Some("LIS2DW")).unwrap();
+    assert_eq!(r.accelerometer, Some(("LIS2DW".into(), "GPIO12".into())));
+    assert!(r.idle_cs.is_empty(), "{r:?}");
+    assert_eq!(r.chip_selects().collect::<Vec<_>>(), ["GPIO17", "GPIO12"]);
+
+    let mut o = BuildOptions::empty();
+    o.set(OptionKey::RtdBus, "SPI0-BUS");
+    o.set(OptionKey::Rtd, "PT100=4w50");
+    o.set(OptionKey::Thermistors, "none");
+    o.set(OptionKey::Accelerometer, "LIS2DW");
+    assert_eq!(from_options(&b, &o).unwrap(), Some(r));
+
+    let ebb = board("btt-ebb36-v1.2");
+    let r = with(&ebb, "SPI1-BUS", "PT100=2w50", Some("ADXL345")).unwrap();
+    assert_eq!(r.accelerometer, None);
+    let r = with(&ebb, "SPI2-BUS", "@PB3=2w50", Some("ADXL345")).unwrap();
+    assert_eq!(r.accelerometer, Some(("ADXL345".into(), "PB12".into())));
+    let e = with(&ebb, "@PB10,@PB3,@PB4", "@PB5=2w50", Some("ADXL345")).unwrap_err();
+    assert!(
+        e.contains("all three or none") || e.contains("is the board's"),
+        "{e}"
+    );
+    let e = with(&ebb, "SPI2-BUS", "@PB12=2w50", Some("ADXL345")).unwrap_err();
+    assert!(e.contains("used twice"), "{e}");
 }
 
 /// Wires that reach a driver in use are refused, by board bus and by
@@ -169,6 +206,7 @@ fn refusals() {
         &[],
         &[],
         Some("SPI1-BUS"),
+        None,
     );
     assert!(shared.unwrap_err().contains("shares wires"));
 }

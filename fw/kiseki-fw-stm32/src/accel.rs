@@ -6,10 +6,14 @@
 //! (`kiseki_fw_support::accel_task`, host-tested) for the build's chip
 //! (`board::AccelChip`, from the board resource's `kind=`: the ADXL345 or
 //! the LIS2DW12) on this crate's SPI bus ([`crate::spi_bus`]: hardware SPI,
-//! or `soft_spi_bus.rs` for a bit-banged one) and link lock.
+//! or `soft_spi_bus.rs` for a bit-banged one) and link lock. On the RTD
+//! converters' wires `rtd.rs` has the bus and runs this task beside its own
+//! (`cfg(accel_on_rtd_bus)`).
+//!
+//! Shared source: `kiseki-fw-rp` includes this file by `#[path]`.
 //!
 //! A thread-mode task, never the motion interrupt. Each hand-off below
-//! takes the link lock (site `Other`) for a few µs: one FIFO entry stored
+//! takes the link lock (on an STM32 as site `Other`) for a few µs: one FIFO entry stored
 //! in fw-core's batch buffers (`LinkCtx::accel_push`, constant work), a
 //! job taken or finished, the stream state copied. SPI transfers, the read
 //! tick and log lines are outside the lock. The read tick is taken before
@@ -19,7 +23,6 @@ use crate::board::AccelChip as Chip;
 use crate::hal::TickTimer;
 use crate::motion;
 use crate::outbox::ChannelOutbox;
-use crate::sites::Site;
 use kiseki_fw_support::accel_chip::AccelChip;
 use kiseki_fw_support::accel_task::{self as task, AccelLink, Run};
 use kiseki_proto::{AccelConfig, AccelConfigResult, AccelStatus};
@@ -31,13 +34,13 @@ struct Link;
 
 impl AccelLink for Link {
     fn take_job(&mut self) -> Option<AccelConfig> {
-        motion::with_link_at(Site::Other, |l| l.ctx.take_accel_job(&mut l.hal))
+        motion::with_link(|l| l.ctx.take_accel_job(&mut l.hal))
             .flatten()
             .map(|j| j.cfg)
     }
 
     fn run(&mut self) -> Option<Run> {
-        motion::with_link_at(Site::Other, |l| l.ctx.accel_run(&mut l.hal, ACCEL))
+        motion::with_link(|l| l.ctx.accel_run(&mut l.hal, ACCEL))
             .flatten()
             .map(|r| Run {
                 cfg: r.cfg,
@@ -50,7 +53,7 @@ impl AccelLink for Link {
     }
 
     fn push(&mut self, tick: u32, left: u8, raw: [u8; 6]) {
-        motion::with_link_at(Site::Other, |l| {
+        motion::with_link(|l| {
             l.ctx.accel_push(&mut l.hal, ACCEL, tick, left, raw);
         });
     }
@@ -59,7 +62,7 @@ impl AccelLink for Link {
         if status != AccelStatus::Overflow {
             defmt::warn!("{}: stream ended: {}", Chip::NAME, status);
         }
-        motion::with_link_at(Site::Other, |l| {
+        motion::with_link(|l| {
             l.ctx.accel_event(&mut l.hal, ACCEL, status);
         });
     }
@@ -71,7 +74,7 @@ impl AccelLink for Link {
         }
         // The session ended meanwhile: finishing is then a no-op.
         let _ = crate::outbox::wait_room(&motion::TX).await;
-        motion::with_link_at(Site::Other, |l| {
+        motion::with_link(|l| {
             let mut out = ChannelOutbox::new(&motion::TX);
             l.ctx.finish_accel_job(&mut l.hal, r, &mut out);
         });
@@ -92,8 +95,15 @@ fn hello() {
     );
 }
 
+/// The sampling task on the converters' wires (never returns).
+#[cfg(accel_on_rtd_bus)]
+pub async fn run(dev: &mut impl task::spi::SpiDevice) -> ! {
+    hello();
+    task::run::<Chip, _, _>(dev, &mut Link).await
+}
+
 /// The sampling task (never returns).
-#[cfg(not(shared_sensor_dma))]
+#[cfg(not(any(shared_sensor_dma, accel_on_rtd_bus)))]
 pub async fn run(parts: crate::board::AccelParts) -> ! {
     hello();
     let mut dev = crate::spi_bus::open(parts);

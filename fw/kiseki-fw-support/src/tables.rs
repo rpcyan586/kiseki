@@ -1644,71 +1644,142 @@ pub fn rtd_pins_render(r: &Resources) -> String {
     s
 }
 
-/// The converters' pins on an RP2040 as `GPIOn` numbers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rp2040Rtd {
-    /// The bus.
-    pub bus: RtdBus,
-    /// SCK, MISO, MOSI.
-    pub pins: [u8; 3],
-    /// The converters' chip selects, in channel order.
-    pub cs: Vec<u8>,
-    /// The chip selects of the other chips on the wires.
-    pub idle: Vec<u8>,
-}
-
-impl Rp2040Rtd {
+/// The bit-banged SPI buses of an RP2040 image: the RTD converters', the
+/// accelerometer's, or one for both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rp2040Spi {
+    /// The converters' bus.
+    pub rtd: Option<RtdBus>,
+    /// The accelerometer.
+    pub accel: Option<AccelBus>,
     /// SCK, MISO and MOSI (bit n = `GPIOn`).
-    pub fn bus_mask(&self) -> u32 {
-        self.pins.iter().fold(0, |w, n| w | 1 << n)
-    }
-
-    /// Every chip select (bit n = `GPIOn`): high from the boot code on, in
-    /// no safe level (a forced one would break a transfer).
-    pub fn cs_mask(&self) -> u32 {
-        self.cs.iter().chain(&self.idle).fold(0, |w, n| w | 1 << n)
-    }
+    pub bus_mask: u32,
+    /// Every chip select on the wires (bit n = `GPIOn`), of the chips the
+    /// image reads and of the others: high from the boot code on, in no safe
+    /// level (a forced one would break a transfer).
+    pub cs_mask: u32,
 }
 
-/// The RTD converters of an RP2040 image ([`rtd_bus`]'s rules). `safe`: the
-/// image's safe levels.
-pub fn rp2040_rtd(
+/// The SPI buses of an RP2040 image ([`rtd_bus`]'s and
+/// [`spi_bus_accelerometer`]'s rules; no bus that nothing reads). `safe`:
+/// the image's safe levels.
+pub fn rp2040_spi(
     board: &kiseki_board::Board,
     opts: &kiseki_board::build_options::BuildOptions,
     safe: SafeWords,
-) -> Result<Option<Rp2040Rtd>, String> {
+) -> Result<Rp2040Spi, String> {
     use kiseki_board::build_options::OptionKey;
-    let Some(bus) = kiseki_board::rtd::from_options(board, opts)? else {
-        return Ok(None);
+    let rtd = kiseki_board::rtd::from_options(board, opts).map_err(|e| format!("`rtd`: {e}"))?;
+    let set = |k| {
+        opts.get(k)
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && *v != "off")
     };
-    let n = |p: &str| bank_pin(p).ok_or_else(|| format!("rtd: {p} is not GPIO0..GPIO29"));
-    let [sck, miso, mosi] = &bus.pins;
-    let made = Rp2040Rtd {
-        pins: [n(sck)?, n(miso)?, n(mosi)?],
-        cs: bus
-            .chips
-            .iter()
-            .map(|c| n(&c.cs))
-            .collect::<Result<_, _>>()?,
-        idle: bus
-            .idle_cs
-            .iter()
-            .map(|(_, p)| n(p))
-            .collect::<Result<_, _>>()?,
-        bus,
+    let spi = set(OptionKey::SpiBus);
+    let shared = rtd.as_ref().is_some_and(|b| b.accelerometer.is_some());
+    let accel = match set(OptionKey::Accelerometer) {
+        None => None,
+        Some(a) => {
+            if !shared {
+                accelerometer_bus_declared(board, a, spi)?;
+            }
+            Some(accelerometer_bus(board, a, None, shared)?)
+        }
     };
+    if let Some(s) = spi
+        && (accel.is_none() || shared)
+    {
+        return Err(format!(
+            "`spi-bus` {s}: the RP2040 image has no SPI bus but one an accelerometer or an rtd is read on"
+        ));
+    }
+    let bits = |pins: Vec<&str>| {
+        pins.into_iter().try_fold(0u32, |w, p| {
+            let n = bank_pin(p).ok_or_else(|| format!("SPI pin {p} is not GPIO0..GPIO29"))?;
+            Ok::<_, String>(w | 1 << n)
+        })
+    };
+    let (mut wires, mut selects) = (Vec::new(), Vec::new());
+    if let Some(b) = &rtd {
+        wires.extend(b.pins.iter().map(String::as_str));
+        selects.extend(b.chip_selects());
+    }
+    if let Some(a) = &accel {
+        wires.extend([a.sck.as_str(), &a.miso, &a.mosi]);
+        selects.push(&a.cs);
+        selects.extend(a.idle.iter().map(String::as_str));
+    }
     let i2c = bus_option_pins(board, "i2c-bus", opts.get(OptionKey::I2cBus))?;
     let mirror = opts.get(OptionKey::StepMirror).unwrap_or_default();
     let mirror: Vec<&str> = mirror.split([',', '/']).map(str::trim).collect();
-    for p in rtd_pins(&made.bus) {
-        let bit = 1u32 << n(p)?;
-        if (safe.high | safe.low) & bit != 0 || i2c.iter().any(|u| u == p) || mirror.contains(&p) {
+    for p in wires.iter().chain(&selects) {
+        let forced = (safe.high | safe.low) & bits(vec![p])? != 0;
+        if forced || i2c.iter().any(|u| u == p) || mirror.contains(p) {
             return Err(format!(
-                "rtd: {p} is also used by another part of this build"
+                "SPI pin {p} is also used by another part of this build"
             ));
         }
     }
-    Ok(Some(made))
+    let (bus_mask, cs_mask) = (bits(wires)?, bits(selects)?);
+    if bus_mask & cs_mask != 0 {
+        return Err("a chip select is also a wire of an SPI bus".into());
+    }
+    Ok(Rp2040Spi {
+        bus_mask,
+        cs_mask,
+        rtd,
+        accel,
+    })
+}
+
+/// `rtd_pins!` of an RP2040 image: the converters' SCK, MOSI, MISO, their
+/// chip selects, and those of the chips the image does not read. Empty
+/// without a converter.
+pub fn rp2040_rtd_pins_render(rtd: Option<&RtdBus>) -> String {
+    let Some(b) = rtd else {
+        return String::new();
+    };
+    let out = |p: &str| gpio_out(None, p, true);
+    let [sck, miso, mosi] = &b.pins;
+    let own: Vec<String> = b.chips.iter().map(|c| out(&c.cs)).collect();
+    let idle: Vec<String> = b.idle_cs.iter().map(|(_, p)| out(p)).collect();
+    format!(
+        "/// The RTD converters' pins: SCK, MOSI, MISO, their chip selects, those of the chips not read.\nmacro_rules! rtd_pins {{ ($p:ident) => {{ ({}, {}, {}, [{}], {{ let idle: [embassy_rp::gpio::Output<'static>; {}] = [{}]; idle }}) }}; }}\npub(crate) use rtd_pins;\n",
+        out(sck),
+        out(mosi),
+        gpio_in(None, miso),
+        own.join(", "),
+        idle.len(),
+        idle.join(", "),
+    )
+}
+
+/// Source that opens board pin `p` as a push-pull output at `high`.
+/// `family`: an STM32's; `None`: the RP2040.
+fn gpio_out(family: Option<crate::chip::Family>, p: &str, high: bool) -> String {
+    let level = if high { "High" } else { "Low" };
+    match family {
+        Some(_) => format!(
+            "embassy_stm32::gpio::Output::new($p.{p}, embassy_stm32::gpio::Level::{level}, embassy_stm32::gpio::Speed::Medium)"
+        ),
+        None => format!(
+            "embassy_rp::gpio::Output::new($p.PIN_{}, embassy_rp::gpio::Level::{level})",
+            p.trim_start_matches("GPIO")
+        ),
+    }
+}
+
+/// Source that opens board pin `p` as an input with pull-up.
+fn gpio_in(family: Option<crate::chip::Family>, p: &str) -> String {
+    match family {
+        Some(_) => {
+            format!("embassy_stm32::gpio::Input::new($p.{p}, embassy_stm32::gpio::Pull::Up)")
+        }
+        None => format!(
+            "embassy_rp::gpio::Input::new($p.PIN_{}, embassy_rp::gpio::Pull::Up)",
+            p.trim_start_matches("GPIO")
+        ),
+    }
 }
 
 /// Boot-stage marker for the bench (`--set boot-marker=<pin>`, test
@@ -2781,8 +2852,8 @@ pub struct AccelBus {
     pub kind: kiseki_proto::AccelKind,
     /// The board's `spi-bus` name.
     pub bus: String,
-    /// Peripheral (`"SPI2"`); `None`: bit-banged on the pins
-    /// (`peripheral="none"`), no DMA.
+    /// Peripheral (`"SPI2"`); `None`: bit-banged on the pins, no DMA (a
+    /// board bus with `peripheral="none"`, a shared one, any on an RP2040).
     pub periph: Option<String>,
     /// SCK pin.
     pub sck: String,
@@ -2792,9 +2863,14 @@ pub struct AccelBus {
     pub mosi: String,
     /// Chip select (a GPIO).
     pub cs: String,
-    /// The chip family of the build: picks the DMA channels and their
-    /// interrupts ([`accelerometer_render`]).
-    pub family: crate::chip::Family,
+    /// The STM32 family of the build: picks the DMA channels and their
+    /// interrupts ([`accelerometer_render`]). `None`: the RP2040.
+    pub family: Option<crate::chip::Family>,
+    /// Its wires are the RTD converters' too: one master for both.
+    pub shared: bool,
+    /// On an RP2040, unless `shared`: chip selects of the board's other
+    /// chips on the wires, held high.
+    pub idle: Vec<String>,
 }
 
 /// Hardware SPI SCK, MISO and MOSI alternate functions of the STM32G0B1
@@ -3763,7 +3839,8 @@ pub fn driver_table_render(r: &Resources) -> String {
 /// an `accelerometer` node, user decision 2026-12-08), read on the SPI bus
 /// the `spi-bus` option names, which must be the board bus the sensor is
 /// on. `None`: no accelerometer option. Refused: the sensor's bus not
-/// named (the pin form included), and a bus that
+/// named (the pin form included), unless the sensor is on the RTD
+/// converters' wires ([`Resources::rtd`], [`accelerometer_on_rtd_bus`]), and a bus that
 /// carries the board's SPI drivers as well (the two tasks do not share one
 /// SPI peripheral; bean ksk-lcxp). A name that is no SPI accelerometer is
 /// passed on for [`accelerometer`] to refuse. Call before
@@ -3775,21 +3852,18 @@ pub fn spi_bus_accelerometer(
     accel: Option<&str>,
 ) -> Result<Option<String>, String> {
     use kiseki_board::model::{DeviceBus, ResourceKind};
-    let set = |v: Option<&str>| {
-        v.map(str::trim)
-            .filter(|v| !v.is_empty() && *v != "off")
-            .map(str::to_string)
-    };
-    let Some(a) = set(accel) else {
+    let Some(a) = accel
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "off")
+    else {
         return Ok(None);
     };
+    let a = a.to_string();
     if let Some(ResourceKind::Accelerometer(d)) = board.resource(&a).map(|r| &r.kind)
         && let DeviceBus::Spi { bus, .. } = &d.bus
     {
-        if set(spi).as_deref() != Some(bus.as_str()) {
-            return Err(format!(
-                "accelerometer `{a}` is on spi-bus `{bus}`, which the build does not open: declare it (spi-bus \"{bus}\"; the board bus by name, not its pins)"
-            ));
+        if !accelerometer_on_rtd_bus(res) {
+            accelerometer_bus_declared(board, &a, spi)?;
         }
         if res.driver_spi.as_ref().is_some_and(|d| d.name == *bus) {
             return Err(format!(
@@ -3798,6 +3872,31 @@ pub fn spi_bus_accelerometer(
         }
     }
     Ok(Some(a))
+}
+
+/// Whether the image's accelerometer is on the RTD converters' wires: its
+/// bus is then theirs, and `spi-bus` may name the drivers' or another.
+pub fn accelerometer_on_rtd_bus(res: &Resources) -> bool {
+    res.rtd.as_ref().is_some_and(|b| b.accelerometer.is_some())
+}
+
+/// The `spi-bus` option `spi` names the board bus of accelerometer `a` (an
+/// `a` that is no SPI accelerometer passes: [`accelerometer_bus`] refuses it).
+fn accelerometer_bus_declared(
+    board: &kiseki_board::Board,
+    a: &str,
+    spi: Option<&str>,
+) -> Result<(), String> {
+    use kiseki_board::model::{DeviceBus, ResourceKind};
+    match board.resource(a).map(|r| &r.kind) {
+        Some(ResourceKind::Accelerometer(d)) => match &d.bus {
+            DeviceBus::Spi { bus, .. } if spi.map(str::trim) != Some(bus.as_str()) => Err(format!(
+                "accelerometer `{a}` is on spi-bus `{bus}`, which the build does not open: declare it (spi-bus \"{bus}\"; the board bus by name, not its pins)"
+            )),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
 }
 
 /// A declared bus that no task of this build drives, to be opened all the
@@ -3851,8 +3950,8 @@ pub fn spi_bus_open_render(b: &DriverSpiBus) -> String {
 /// The accelerometer `name` (from [`spi_bus_accelerometer`]): an
 /// `accelerometer` of the board with `kind="adxl345"` or `kind="lis2dw12"`
 /// on a `spi-bus` whose pins a SPI peripheral of the family serves
-/// ([`spi_table`]), or a bit-banged one (`peripheral="none"`) on any port
-/// pins. Families: the STM32G0 (any SPI: DMAMUX picks the DMA
+/// ([`spi_table`]), or a bit-banged one (`peripheral="none"`, or the RTD
+/// converters' wires) on any port pins. Families: the STM32G0 (any SPI: DMAMUX picks the DMA
 /// channels) and the STM32F103, in hardware on SPI2 (its DMA requests are fixed: SPI2
 /// RX on DMA1 channel 4, TX on channel 5, RM0008 Rev 21, section 13.3.7,
 /// Table 78 "Summary of DMA1 requests for each channel", p. 282; SPI1 and
@@ -3865,12 +3964,10 @@ pub fn accelerometer(
     family: crate::chip::Family,
 ) -> Result<AccelBus, String> {
     use crate::chip::Family;
-    use kiseki_board::model::{DeviceBus, ResourceKind};
-    let board = device.board;
     let name = spec.trim();
     if matches!(family, Family::H7 | Family::F4) {
         return Err(format!(
-            "accelerometer `{name}`: the accelerometer is read by the STM32G0 and STM32F103 firmware only so far (not the {})",
+            "accelerometer `{name}`: the accelerometer is read by the STM32G0, STM32F103 and RP2040 firmware only so far (not the {})",
             if family == Family::H7 {
                 "STM32H7"
             } else {
@@ -3878,6 +3975,41 @@ pub fn accelerometer(
             }
         ));
     }
+    let shared = accelerometer_on_rtd_bus(res);
+    let bus = accelerometer_bus(device.board, name, Some(family), shared)?;
+    let pins = [&bus.sck, &bus.miso, &bus.mosi, &bus.cs];
+    if let Some(p) = pins
+        .iter()
+        .find(|p| res.pins.iter().any(|o| o.sig.pin == ***p))
+    {
+        return Err(format!(
+            "accelerometer `{name}`: {p} is also a spare output pin (`spare-pins`)"
+        ));
+    }
+    if let Some(b) = res.rtd.as_ref().filter(|_| !shared)
+        && let Some(p) = pins.iter().find(|p| rtd_pins(b).any(|r| r == p.as_str()))
+    {
+        return Err(format!("accelerometer `{name}`: {p} is also an rtd's"));
+    }
+    for i in res.inputs.iter_mut() {
+        if pins.contains(&&i.pin) {
+            i.available = false;
+        }
+    }
+    Ok(bus)
+}
+
+/// The board accelerometer `name` with its bus, checked against the chip
+/// (`family`: an STM32's, `None`: the RP2040). `shared`: on the RTD
+/// converters' wires.
+fn accelerometer_bus(
+    board: &kiseki_board::Board,
+    name: &str,
+    family: Option<crate::chip::Family>,
+    shared: bool,
+) -> Result<AccelBus, String> {
+    use crate::chip::Family;
+    use kiseki_board::model::{DeviceBus, ResourceKind};
     let list = || {
         let v: Vec<&str> = board
             .resources
@@ -3926,7 +4058,9 @@ pub fn accelerometer(
         ));
     };
     let (sck, miso, mosi, cs) = (sck.as_str(), miso.as_str(), mosi.as_str(), cs.as_str());
-    if let Some(periph) = periph {
+    // Shared wires are bit-banged, and so is every bus of an RP2040 image.
+    let periph = periph.as_ref().filter(|_| !shared && family.is_some());
+    if let (Some(periph), Some(family)) = (periph, family) {
         let (table, table_name) = spi_table(family);
         let fits = table.iter().any(|(p, k, i, o)| {
             p == periph && k.contains(&sck) && i.contains(&miso) && o.contains(&mosi)
@@ -3944,34 +4078,33 @@ pub fn accelerometer(
         }
     }
     let pins = [sck, miso, mosi, cs];
-    if pins.iter().any(|p| port_pin(p).is_none()) {
+    let known = |p: &str| match family {
+        Some(_) => port_pin(p).is_some(),
+        None => bank_pin(p).is_some(),
+    };
+    if !pins.iter().all(|p| known(p)) {
         return Err(format!(
-            "accelerometer `{name}`: a pin of {pins:?} is not an STM32 port pin"
+            "accelerometer `{name}`: a pin of {pins:?} is not a GPIO pin of the chip"
         ));
     }
-    if let Some(p) = pins
-        .iter()
-        .find(|p| res.pins.iter().any(|o| o.sig.pin == **p))
-    {
-        return Err(format!(
-            "accelerometer `{name}`: {p} is also a spare output pin (`spare-pins`)"
-        ));
-    }
-    for i in res.inputs.iter_mut() {
-        if pins.contains(&i.pin.as_str()) {
-            i.available = false;
-        }
-    }
+    let wires = [sck, miso, mosi].map(str::to_string);
+    let idle = if family.is_some() || shared {
+        Vec::new()
+    } else {
+        kiseki_board::rtd::other_chip_selects(board, &wires, &[cs])
+    };
     Ok(AccelBus {
         resource: name.to_string(),
         kind,
         bus: bus.clone(),
-        periph: periph.clone(),
+        periph: periph.cloned(),
         sck: sck.to_string(),
         miso: miso.to_string(),
         mosi: mosi.to_string(),
         cs: cs.to_string(),
         family,
+        shared,
+        idle: idle.into_iter().map(|(_, p)| p).collect(),
     })
 }
 
@@ -3984,8 +4117,11 @@ pub fn accelerometer(
 /// 4, TX on channel 5, the fixed SPI2 requests (RM0008 Rev 21, Table 78,
 /// p. 282), one vector each.
 ///
-/// A bit-banged bus ([`AccelBus::periph`] `None`) has only its pins: no
-/// SPI, no DMA channel, no interrupt (the crate's `soft_spi_bus.rs`).
+/// A bit-banged bus ([`AccelBus::periph`] `None`) has only its pins, which
+/// the parts macro opens: no SPI, no DMA channel, no interrupt
+/// (`soft_spi_bus.rs`). On the RTD converters' wires
+/// ([`AccelBus::shared`]) only the chip select is left, `accel_cs!`: the
+/// master is `rtd.rs`'s.
 ///
 /// `shared_dma`: the image also has the eddy probe's I2C on the same DMA
 /// channels (the F103's DMA1 channels 4 and 5, K-553): the parts then
@@ -4011,32 +4147,47 @@ pub fn accelerometer_render(a: &AccelBus, shared_dma: bool) -> String {
         mosi = a.mosi,
         cs = a.cs,
     );
-    let pin = |n: &str| format!("embassy_stm32::Peri<'static, embassy_stm32::peripherals::{n}>");
+    if a.shared {
+        return format!(
+            "{head}\
+             /// Takes the accelerometer's chip select, high; its wires are the RTD converters' (`rtd_pins!`).\n\
+             macro_rules! accel_cs {{ ($p:ident) => {{ {} }}; }}\npub(crate) use accel_cs;\n",
+            gpio_out(a.family, &a.cs, true)
+        );
+    }
     let Some(periph) = &a.periph else {
+        let hal = if a.family.is_some() {
+            "embassy_stm32"
+        } else {
+            "embassy_rp"
+        };
+        let idle: Vec<String> = a.idle.iter().map(|p| gpio_out(a.family, p, true)).collect();
         return format!(
             "{head}\
              /// The accelerometer's pins (`accel_parts!`), bit-banged.\n\
-             pub struct AccelParts {{ pub sck: {}, pub miso: {}, pub mosi: {}, pub cs: {} }}\n\
-             /// Takes the accelerometer's pins.\n\
-             macro_rules! accel_parts {{ ($p:ident) => {{ crate::board::AccelParts {{ sck: $p.{sck}, miso: $p.{miso}, mosi: $p.{mosi}, cs: $p.{cs} }} }}; }}\npub(crate) use accel_parts;\n",
-            pin(&a.sck),
-            pin(&a.miso),
-            pin(&a.mosi),
-            pin(&a.cs),
-            sck = a.sck,
-            miso = a.miso,
-            mosi = a.mosi,
-            cs = a.cs,
+             pub struct AccelParts {{ pub sck: AccelOut, pub miso: AccelIn, pub mosi: AccelOut, pub cs: AccelOut, pub idle: [AccelOut; ACCEL_IDLE] }}\n\
+             /// Chips on their wires that nothing reads.\npub const ACCEL_IDLE: usize = {n};\n\
+             /// An output of theirs.\npub type AccelOut = {hal}::gpio::Output<'static>;\n\
+             /// Their input.\npub type AccelIn = {hal}::gpio::Input<'static>;\n\
+             /// Opens the accelerometer's pins: chip select and SCK high (idle in mode 3), MISO with its pull-up (no chip reads all ones), and the chip selects of the other chips on the wires, high.\n\
+             macro_rules! accel_parts {{ ($p:ident) => {{ crate::board::AccelParts {{ cs: {cs}, sck: {sck}, mosi: {mosi}, miso: {miso}, idle: [{idle}] }} }}; }}\npub(crate) use accel_parts;\n",
+            n = idle.len(),
+            idle = idle.join(", "),
+            cs = gpio_out(a.family, &a.cs, true),
+            sck = gpio_out(a.family, &a.sck, true),
+            mosi = gpio_out(a.family, &a.mosi, false),
+            miso = gpio_in(a.family, &a.miso),
         );
     };
     let (tx, rx, irqs) = match a.family {
-        Family::F1 => (
+        Some(Family::F1) => (
             "DMA1_CH5",
             "DMA1_CH4",
             "DMA1_CHANNEL4 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH4>; DMA1_CHANNEL5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH5>;",
         ),
-        // The H7 and the F4 are refused by `accelerometer`.
-        Family::G0 | Family::H7 | Family::F4 => (
+        // The H7 and the F4 are refused by `accelerometer`; the RP2040's
+        // bus is bit-banged.
+        _ => (
             "DMA1_CH4",
             "DMA1_CH5",
             "DMA1_CH4_7_DMA2_CH1_5_DMAMUX1_OVR => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH4>, embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA1_CH5>;",
@@ -4939,16 +5090,90 @@ mod tests {
         let b = rp_board("mellow-fly-sht36-v3");
         let safe = default_link_words(&b).unwrap();
         let mut o = BuildOptions::empty();
-        assert_eq!(rp2040_rtd(&b, &o, safe).unwrap(), None);
+        assert_eq!(rp2040_spi(&b, &o, safe).unwrap(), Rp2040Spi::default());
         o.set(OptionKey::RtdBus, "SPI0-BUS");
         o.set(OptionKey::Rtd, "PT100=4w50");
         o.set(OptionKey::Thermistors, "TH1");
-        let r = rp2040_rtd(&b, &o, safe).unwrap().unwrap();
-        assert_eq!(r.idle, [12], "the LIS2DW12");
-        assert_eq!(r.cs_mask().count_ones(), 2);
-        assert_eq!(r.cs_mask() & (safe.high | safe.low | r.bus_mask()), 0);
-        o.set(OptionKey::StepMirror, format!("GPIO{}", r.pins[1]));
-        assert!(rp2040_rtd(&b, &o, safe).unwrap_err().contains("also used"));
+        let r = rp2040_spi(&b, &o, safe).unwrap();
+        let idle = &r.rtd.as_ref().unwrap().idle_cs;
+        assert_eq!(idle, &[("LIS2DW".to_string(), "GPIO12".to_string())]);
+        assert_eq!(r.cs_mask, bits(&[12, 17]));
+        assert_eq!(r.bus_mask, bits(&[2, 3, 4]));
+        assert_eq!(r.cs_mask & (safe.high | safe.low | r.bus_mask), 0);
+        o.set(OptionKey::StepMirror, "GPIO4");
+        assert!(rp2040_spi(&b, &o, safe).unwrap_err().contains("also used"));
+    }
+
+    /// The SHT36's accelerometer alone and with the converter: both chip
+    /// selects are high from the boot code on in either image, one owner
+    /// takes each, and a bus nothing reads is refused.
+    #[test]
+    fn rp2040_accelerometer_of_the_sht36_v3() {
+        use kiseki_board::build_options::{BuildOptions, OptionKey};
+        let b = rp_board("mellow-fly-sht36-v3");
+        let safe = default_link_words(&b).unwrap();
+        let mut o = BuildOptions::empty();
+        o.set(OptionKey::SpiBus, "SPI0-BUS");
+        let e = rp2040_spi(&b, &o, safe).unwrap_err();
+        assert!(e.contains("has no SPI bus but one"), "{e}");
+        o.set(OptionKey::Accelerometer, "LIS2DW");
+        let r = rp2040_spi(&b, &o, safe).unwrap();
+        assert_eq!((r.cs_mask, r.bus_mask), (bits(&[12, 17]), bits(&[2, 3, 4])));
+        let a = r.accel.unwrap();
+        assert!(!a.shared && a.periph.is_none());
+        assert_eq!(a.idle, ["GPIO17"], "the MAX31865");
+        let s = accelerometer_render(&a, false);
+        for (pin, level) in [(12, "High"), (17, "High"), (2, "High"), (3, "Low")] {
+            let open = format!("Output::new($p.PIN_{pin}, embassy_rp::gpio::Level::{level})");
+            assert_eq!(s.matches(&open).count(), 1, "{open}: {s}");
+        }
+
+        let mut o = BuildOptions::empty();
+        o.set(OptionKey::Accelerometer, "LIS2DW");
+        let e = rp2040_spi(&b, &o, safe).unwrap_err();
+        assert!(e.contains("does not open"), "{e}");
+        o.set(OptionKey::RtdBus, "SPI0-BUS");
+        o.set(OptionKey::Rtd, "PT100=4w50");
+        o.set(OptionKey::Thermistors, "none");
+        let r = rp2040_spi(&b, &o, safe).unwrap();
+        assert_eq!((r.cs_mask, r.bus_mask), (bits(&[12, 17]), bits(&[2, 3, 4])));
+        let a = r.accel.as_ref().unwrap();
+        assert!(a.shared && a.idle.is_empty());
+        let s = rp2040_rtd_pins_render(r.rtd.as_ref()) + &accelerometer_render(a, false);
+        for pin in [2, 3, 4, 12, 17] {
+            assert_eq!(s.matches(&format!("$p.PIN_{pin},")).count(), 1, "{s}");
+        }
+    }
+
+    /// A converter wired on beside the EBB36's ADXL345: the accelerometer
+    /// leaves its SPI2 for the converters' master, both chip selects are
+    /// early ones, and `spi-bus` stays free.
+    #[test]
+    fn a_converter_on_the_ebb36s_accelerometer_wires() {
+        use kiseki_board::build_options::OptionKey;
+        let id = "btt-ebb36-v1.2";
+        let opts = [
+            (OptionKey::RtdBus, "SPI2-BUS"),
+            (OptionKey::Rtd, "@PB3=2w50"),
+            (OptionKey::Thermistors, "none"),
+            (OptionKey::Accelerometer, "ADXL345"),
+        ];
+        let b = rp_board(id);
+        let d = b.resolve(&DeviceChoices::default()).unwrap();
+        let mut r = with_rtd(id, Family::G0, &[], &opts).unwrap();
+        assert!(accelerometer_on_rtd_bus(&r));
+        let named = spi_bus_accelerometer(&b, &r, None, Some("ADXL345"));
+        assert_eq!(named, Ok(Some("ADXL345".to_string())));
+        let a = accelerometer(&d, "ADXL345", &mut r, Family::G0).unwrap();
+        assert!(a.shared && a.periph.is_none());
+        let s = accelerometer_render(&a, false);
+        assert!(s.contains("macro_rules! accel_cs") && s.contains("$p.PB12"));
+        assert!(!s.contains("AccelParts") && !s.contains("DMA"), "{s}");
+        let s = rtd_pins_render(&r);
+        assert!(s.contains("RTD_CS_EARLY: [(u8, u8); 2]"), "{s}");
+        assert!(!s.contains("$p.PB12"), "one owner: {s}");
+        // The H7 has no accelerometer task, shared wires or not.
+        assert!(accelerometer(&d, "ADXL345", &mut r, Family::H7).is_err());
     }
 
     /// With the CAN link CAN TX rests high, and nothing else changes.
@@ -7136,7 +7361,14 @@ mod tests {
         assert_eq!(a.periph, None);
         let s = accelerometer_render(&a, false);
         assert!(
-            s.contains("AccelParts { sck: $p.PB9, miso: $p.PA10, mosi: $p.PB12, cs: $p.PB8 }"),
+            s.contains(
+                "cs: embassy_stm32::gpio::Output::new($p.PB8, embassy_stm32::gpio::Level::High"
+            ) && s.contains("sck: embassy_stm32::gpio::Output::new($p.PB9,")
+                && s.contains("mosi: embassy_stm32::gpio::Output::new($p.PB12,")
+                && s.contains(
+                    "miso: embassy_stm32::gpio::Input::new($p.PA10, embassy_stm32::gpio::Pull::Up)"
+                )
+                && s.contains("idle: []"),
             "{s}"
         );
         assert!(

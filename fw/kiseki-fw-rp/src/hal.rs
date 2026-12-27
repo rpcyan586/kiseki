@@ -71,7 +71,16 @@ pub struct Hal<const LINK: bool> {
     /// a static). Only in an image with the LED chain.
     #[cfg(neopixel)]
     leds: Option<&'static mut kiseki_fw_core::LedPort<crate::neopixel::Driver>>,
+    /// The accelerometer's stream state (`accel.rs`; the link half's only,
+    /// in a static). Only in an image with the accelerometer.
+    #[cfg(accelerometer)]
+    accel: Option<&'static mut kiseki_fw_core::AccelPort>,
 }
+
+/// The accelerometer stream state's storage ([`LinkHal::set_accel`]).
+#[cfg(accelerometer)]
+static ACCEL_PORT: static_cell::StaticCell<kiseki_fw_core::AccelPort> =
+    static_cell::StaticCell::new();
 
 /// The motion interrupt's half.
 pub type MotionHal = Hal<false>;
@@ -92,6 +101,8 @@ impl<const LINK: bool> Hal<LINK> {
             steps: crate::stepper::Steps::new(),
             #[cfg(neopixel)]
             leds: None,
+            #[cfg(accelerometer)]
+            accel: None,
         }
     }
 }
@@ -308,7 +319,9 @@ impl<const LINK: bool> Thermal for Hal<LINK> {
     /// The RTD converters' channels, after the ADC's.
     #[cfg(rtd)]
     fn adc_paced(&self, channel: u8) -> bool {
-        usize::from(channel) >= crate::board::ADC_COUNT
+        usize::from(channel)
+            .checked_sub(crate::board::ADC_COUNT)
+            .is_some()
     }
     #[cfg(power)]
     fn heat_without_watchdog(&self) -> bool {
@@ -401,7 +414,38 @@ impl LinkHal {
     }
 }
 
-impl<const LINK: bool> kiseki_fw_core::Accelerometers for Hal<LINK> {}
+#[cfg(accelerometer)]
+impl LinkHal {
+    /// Install the accelerometer's stream state (once; without it the
+    /// device reports no accelerometer).
+    pub fn set_accel(&mut self) {
+        self.accel = ACCEL_PORT.try_init_with(kiseki_fw_core::AccelPort::new);
+    }
+}
+
+/// The accelerometer's stream is thread mode's, as the LED chain.
+impl kiseki_fw_core::Accelerometers for MotionHal {}
+#[cfg(accelerometer)]
+impl kiseki_fw_core::Accelerometers for LinkHal {
+    const ACCEL: bool = true;
+    fn accel_count(&self) -> u8 {
+        u8::from(self.accel.is_some())
+    }
+    fn accel_port(&mut self) -> Option<&mut kiseki_fw_core::AccelPort> {
+        self.accel.as_deref_mut()
+    }
+    /// The CAN bit rate the image is built for: fw-core holds the stream to
+    /// its share of it. A USB image shares no bus: 0.
+    fn accel_bus_bit_rate(&self) -> u32 {
+        #[cfg(link_can)]
+        return crate::board::CAN_BITRATE;
+        #[cfg(not(link_can))]
+        0
+    }
+}
+/// No accelerometer in this image: its requests are compiled out.
+#[cfg(not(accelerometer))]
+impl kiseki_fw_core::Accelerometers for LinkHal {}
 /// No load-cell reader in the RP2040 images.
 impl<const LINK: bool> kiseki_fw_core::LoadCells for Hal<LINK> {}
 

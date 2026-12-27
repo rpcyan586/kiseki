@@ -1111,7 +1111,8 @@ fn main() {
     // on this device): without it the image never clocks, configures or
     // takes the pins of any SPI bus, and soldered SPI drivers are left
     // unused. One SPI bus per image: the driver bus, the accelerometer's
-    // (read only with `accelerometer`), or another that is only opened.
+    // (read only with `accelerometer`), or another that is only opened. An
+    // accelerometer on the RTD converters' wires leaves it free.
     let accel_resource = kiseki_fw_support::tables::spi_bus_accelerometer(
         &board,
         &res,
@@ -1119,10 +1120,11 @@ fn main() {
         opt(OptionKey::Accelerometer).as_deref(),
     )
     .unwrap_or_else(|e| fail(format!("`accelerometer`: board {}: {e}", board.id)));
+    let accel_on_rtd_bus = kiseki_fw_support::tables::accelerometer_on_rtd_bus(&res);
     let parked_spi = kiseki_fw_support::tables::select_driver_spi(
         &board,
         &mut res,
-        if accel_resource.is_some() {
+        if accel_resource.is_some() && !accel_on_rtd_bus {
             None
         } else {
             opt(OptionKey::SpiBus)
@@ -1513,7 +1515,7 @@ fn main() {
     // one sensor at a time (K-553, user decision 2026-12-09;
     // `kiseki_fw_support::sensor_dma`, fw-core's
     // `EddyProbes::shares_dma_with_accel`).
-    // A bit-banged accelerometer uses no DMA and shares nothing.
+    // A bit-banged accelerometer uses no DMA and shares no channel.
     let has_accel = accel_resource.is_some();
     let accel = accel_resource.map(|spec| {
         kiseki_fw_support::tables::accelerometer(&device, &spec, &mut res, family)
@@ -1534,6 +1536,7 @@ fn main() {
     // goes before render.
     println!("cargo::rustc-check-cfg=cfg(accelerometer)");
     println!("cargo::rustc-check-cfg=cfg(accel_spi_gpio)");
+    println!("cargo::rustc-check-cfg=cfg(accel_on_rtd_bus)");
     if let Some(a) = accel {
         if let Some(pb) = &eddy_probe {
             let shared = [&a.sck, &a.miso, &a.mosi, &a.cs]
@@ -1547,7 +1550,9 @@ fn main() {
             }
         }
         println!("cargo::rustc-cfg=accelerometer");
-        if a.periph.is_none() {
+        if a.shared {
+            println!("cargo::rustc-cfg=accel_on_rtd_bus");
+        } else if a.periph.is_none() {
             println!("cargo::rustc-cfg=accel_spi_gpio");
         }
         rs.push_str(&kiseki_fw_support::tables::accelerometer_render(
@@ -1911,7 +1916,7 @@ fn main() {
         &board,
         &mut res,
         opt(OptionKey::SpiBus).as_deref(),
-        has_accel,
+        has_accel && !accel_on_rtd_bus,
         family,
     )
     .unwrap_or_else(|e| fail(format!("`spi-bus`: board {}: {e}", board.id)))

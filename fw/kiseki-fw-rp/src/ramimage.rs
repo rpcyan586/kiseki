@@ -33,7 +33,7 @@
 //!    Table 202, printed p. 172; waited for in RESET_DONE, at most a bounded
 //!    number of reads).
 //! 2. The safe levels (`board::SAFE_HIGH`, `board::SAFE_LOW`) and the chip
-//!    selects on an RTD converter's bus, high (`board::RTD_CS`): SIO
+//!    selects on the sensors' SPI wires, high (`board::SPI_CS`): SIO
 //!    `GPIO_OUT_SET`/`GPIO_OUT_CLR`, then `GPIO_OE_SET` for those pins
 //!    (DS 2.3.1.7, Table 17, printed p. 40), then FUNCSEL 5 (SIO) in each
 //!    pin's `GPIOn_CTRL` (DS 2.19.6.1, Table 286, printed pp. 240-241): from
@@ -226,7 +226,7 @@ mod pre_init {
         bank0 = const super::BANK0_BITS,
         spin = const super::RESET_SPIN,
         sio = const super::SIO_BASE,
-        high = const crate::board::SAFE_HIGH | crate::board::RTD_CS,
+        high = const crate::board::SAFE_HIGH | crate::board::SPI_CS,
         low = const crate::board::SAFE_LOW,
         io_ctrl0 = const super::IO_GPIO0_CTRL,
         vtor = const super::SCB_VTOR,

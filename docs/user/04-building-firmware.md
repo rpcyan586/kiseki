@@ -147,9 +147,9 @@ From the device's part of the config, `ks-fw` takes:
   TMC5160, a probe or an accelerometer without its declared bus is
   refused, as `ks-printer check` refuses it;
 * the accelerometer, when the config has an `accelerometer` node for
-  this device. Kiseki reads accelerometers on STM32G0 and STM32F103
-  boards, such as the EBB36's ADXL345 on its `SPI2-BUS`; on an STM32H7 or
-  RP2040 board one is refused;
+  this device. Kiseki reads accelerometers on STM32G0, STM32F103 and
+  RP2040 boards, such as the EBB36's ADXL345 on its `SPI2-BUS`; on an
+  STM32H7 or STM32F4 board one is refused;
 * the driver for addressable LEDs, when a `neopixel` is on this device;
 * the driver modules in the board's sockets (`driver "tmc2209"`,
   `driver "tmc5160"`);

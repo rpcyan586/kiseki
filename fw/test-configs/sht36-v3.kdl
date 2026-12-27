@@ -7,9 +7,12 @@
 // (GPIO15, PIO1 state machine 3), the heater on software PWM, FAN0 and FAN1
 // on PWM slices 6 and 2, the thermistors on the ADC, the endstop and
 // BLTouch header inputs, the RGB chain on GPIO26 (PIO1 state machine 0),
-// the LDC1612 eddy probe on I2C1 (board mode builds it in), logging on.
-// The board's SPI devices (LIS2DW12, MAX31865) are not built on the RP2040.
+// the LDC1612 eddy probe on I2C1 (board mode builds it in), the LIS2DW12
+// accelerometer on its bit-banged SPI bus, the chip select of the MAX31865
+// on the same wires held high, logging on.
 test-build board="mellow-fly-sht36-v3" {
     clippy
 }
 neopixel "led" output="main:RGB" { count 1; }
+spi-bus "accel" from="main:SPI0-BUS"
+accelerometer "toolhead" from="main:LIS2DW" bus="accel"

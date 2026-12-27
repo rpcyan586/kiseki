@@ -724,7 +724,9 @@ inputs, in the board file's order.
 
 **The bus.** It is bit-banged on the wires of the board bus, or on three
 pins (`sck=`, `miso=`, `mosi=`). A device has one bus for its rtds beside
-its other `spi-bus`, and the two share no wire. A bus whose wires also reach
+its other `spi-bus`, and the two share no wire. The board's accelerometer
+may be on the rtds' wires: it names the same `spi-bus` ("With an
+accelerometer on the wires" below). A bus whose wires also reach
 the driver of a motor in use is refused, whatever driver that is: on many
 boards the socket SPI lines are the address pins of a TMC2209 module. On an Octopus
 all sockets share one set of wires, so a module goes on the pins of its SPI
@@ -743,6 +745,22 @@ Cortex-M0+ or M4 the clock is about a third of that.
 Motion interrupts it; it never delays motion. The firmware reads converters
 on every chip family it runs on.
 
+**With an accelerometer on the wires.** One bit-banged master serves both,
+also where the accelerometer alone would have the chip's SPI, so it is read
+at 1600 Hz at most. The two tasks take turns: a transaction, from chip select
+low to high, runs without a pause, and after each one the other tasks run.
+A reading therefore waits for at most one accelerometer transaction (under
+0.2 ms) before each of its own, eight a cycle for each converter, whatever
+the accelerometer does or answers. The cycle stays under 83 ms with one
+converter and under 93 ms with four while the other tasks take no time;
+their time adds to it, far short of the 0.75 s after which a channel is
+stale. An accelerometer that is absent, has no sample, answers garbage or
+holds MISO high or low while selected changes no reading. One that holds
+MISO while its chip select is high takes the bus from the converters: they
+read as silent, the heater goes off with `SensorStale`, and no wrong
+temperature is published. One that does so only now and then is not caught
+(below).
+
 **Sensor types.** `pt100`, `pt1000`, or `points` whose resistance rises. The
 sensor's resistance at `max-temp` + 40 °C (a `temperature-sensor`: at
 `max-temp`) stays below 98 % of the reference.
@@ -754,7 +772,9 @@ the chip's registers: the start of the fault detection before the
 conversion, and a changed pair of fault thresholds after it. Otherwise it
 publishes nothing. It publishes the end of the scale when the chip's fault
 bits stand in two cycles in a row, and a report with such a value in it
-carries that value, not a mean. A cycle is under 83 ms.
+carries that value, not a mean. A cycle is under 83 ms (with four converters
+and an accelerometer on their wires, 93 ms), not counting the time other
+tasks take.
 
 | Converter | Fault | On the simulator | Bound |
 |---|---|---|---|
@@ -787,6 +807,12 @@ These cases get past the checks:
   cycle. The chip's 1-shot bit, read back during the conversion, would show
   it, but only one of the two data sheets says that the bit stays set that
   long, so the driver does not rely on it.
+* **MISO disturbed now and then**, for example by an accelerometer on the
+  same wires that pulls it low while its chip select is high. A bit of a
+  reading changes, the settings and both writes still show, and the wrong
+  value is published; with a line pulled low it is colder than the sensor.
+  The reading's two bytes have no checksum, so any chip or fault on the
+  wires can do this.
 * **A chip that no longer converts** but answers and takes every write. It
   repeats its last reading until `SensorStuck` (a `stuck-time` with the
   heater on) or a runaway rule acts.

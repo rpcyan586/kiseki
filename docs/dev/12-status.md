@@ -58,7 +58,7 @@ and two Z motors level the gantry. Its config is
 | BTT SKR Pico V1.0 | RP2040 | USB | built |
 | Sovol SV08 main board | STM32F103VE | USB | built: all six motors on four STEP ports and their driver lines; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
 | Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater and fan polarity, thermistor pull-up, driver values) are placeholders |
-| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | partly built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only), LDC1612 and MAX31865; not its accelerometer |
+| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only), LDC1612, MAX31865 and LIS2DW12 |
 
 The two SV06 ACE boards have board files and a printer config. The main
 board's image builds from that config: its GD32F425 as part of the
@@ -85,8 +85,8 @@ unmeasured). The whole board's image builds within the F103 frame and
 size budgets ([`fw/README.md`](../../fw/README.md) "Sovol SV08
 boards"). The SHT36
 V3's image builds from its board file for USB and CAN, its extruder's
-driver on a PIO line; it has no SPI
-([`docs/rp2040.md`](../rp2040.md) "What the image drives").
+driver on a PIO line and its SPI sensors on a bit-banged bus
+([`docs/rp2040.md`](../rp2040.md) "Sensors on SPI").
 
 Image sizes and their budgets are in "Size" in
 [`fw/README.md`](../../fw/README.md).
@@ -129,7 +129,7 @@ Image sizes and their budgets are in "Size" in
 | overrun guard, lock-outs, panic handling | built | [chapter 5](05-firmware-architecture.md) |
 | one host process per device, by lock file | built | `docs/protocol.md` |
 | ADXL345 accelerometer (STM32G0) | built | `fw/README.md` "Accelerometer" |
-| LIS2DW12 accelerometer (STM32G0, F103; on the F103 also on a bit-banged SPI bus) | tested on the F103; built on the G0 | `fw/README.md` "Accelerometer" |
+| LIS2DW12 accelerometer (STM32G0, F103, RP2040; on a bit-banged SPI bus on the F103 and the RP2040, and wherever it shares its wires with an RTD converter) | tested on the F103; built on the G0 and the RP2040, and beside a converter | `fw/README.md` "Accelerometer" |
 | ADXL345 or LIS2DW12 on the Linux host's SPI, read by a process the daemon starts | tested | `docs/board-definition.md` "A sensor on the Linux host" |
 | addressable LEDs (STM32G0; RP2040 on a PIO state machine) | built | `docs/thermal.md` "Addressable LEDs" |
 | analyser mirror pins | built | `docs/config.md` "Analyser mirror pins" |

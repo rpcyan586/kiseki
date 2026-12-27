@@ -293,15 +293,6 @@ fn main() {
         }
         println!("cargo::rustc-cfg=step_precise_pio");
     }
-    // No SPI bus on the RP2040 image (no SPI driver, no accelerometer
-    // driver: resonance measurement slice 7, only if decided): an image
-    // must not claim (in its build hash) a bus it does not open.
-    if opt(OptionKey::SpiBus).is_some_and(|v| v.trim() != "off") {
-        fail(
-            "`spi-bus`: the RP2040 image has no SPI bus (no SPI stepper driver; the \
-             accelerometer is read by the STM32G0 and STM32F103 firmware only so far)",
-        );
-    }
     // No USB-to-CAN bridge on the RP2040: an image must not claim it (in
     // the build hash).
     kiseki_fw_support::chip::can_bridge_refusal(&mcu.chip, opts.get(OptionKey::CanBridge))
@@ -358,10 +349,24 @@ fn main() {
     let safe = kiseki_fw_support::tables::rp2040_safe_words(&device)
         .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
 
-    // RTD converters (`rtd-bus`, `rtd`, `thermistors`; the shared rtd.rs).
-    let rtd = kiseki_fw_support::tables::rp2040_rtd(&board, &opts, safe)
-        .unwrap_or_else(|e| fail(format!("`rtd`: board {}: {e}", board.id)));
-    println!("cargo::rustc-check-cfg=cfg(rtd)");
+    // The bit-banged SPI buses: RTD converters (`rtd-bus`, `rtd`,
+    // `thermistors`; the shared rtd.rs) and the accelerometer
+    // (`accelerometer` on `spi-bus`, or on the converters' wires; the shared
+    // accel.rs). A bus nothing reads is refused: an image must not claim (in
+    // its build hash) one it does not open.
+    let spi = kiseki_fw_support::tables::rp2040_spi(&board, &opts, safe)
+        .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
+    let rtd = &spi.rtd;
+    // `shared_sensor_dma` (accel.rs) is the STM32F103's: never set here.
+    for c in [
+        "rtd",
+        "accelerometer",
+        "accel_spi_gpio",
+        "accel_on_rtd_bus",
+        "shared_sensor_dma",
+    ] {
+        println!("cargo::rustc-check-cfg=cfg({c})");
+    }
 
     // memory.x
     let flash_len = mcu
@@ -428,8 +433,8 @@ fn main() {
     );
     let _ = writeln!(
         rs,
-        "/// Chip selects on the RTD converters' bus (bit n = GPIOn): high from the boot code on, not forced by a fault.\npub const RTD_CS: u32 = {:#010x};",
-        rtd.as_ref().map_or(0, |r| r.cs_mask())
+        "/// Chip selects on the SPI wires (bit n = GPIOn): high from the boot code on, not forced by a fault.\npub const SPI_CS: u32 = {:#010x};",
+        spi.cs_mask
     );
     let _ = writeln!(
         rs,
@@ -555,7 +560,8 @@ fn main() {
             | safe.low
             | motor_pins
             | led_pin.map_or(0, |n| 1u32 << n)
-            | rtd.as_ref().map_or(0, |r| r.cs_mask() | r.bus_mask())
+            | spi.cs_mask
+            | spi.bus_mask
             | can.map_or(0, |(rx, tx)| 1u32 << rx | 1u32 << tx);
         input_tables(&device, driven, &mut rs);
     }
@@ -682,7 +688,7 @@ fn main() {
         })
         .filter(|(name, _)| {
             rtd.as_ref()
-                .is_none_or(|r| r.bus.channels.thermistors().contains(name))
+                .is_none_or(|r| r.channels.thermistors().contains(name))
         })
         .map(|(name, pin)| {
             let n = gpio(pin.as_str())
@@ -722,25 +728,26 @@ fn main() {
         );
     }
     rs.push_str(&kiseki_fw_support::tables::rtd_render(
-        rtd.as_ref().map(|r| &r.bus),
+        rtd.as_ref(),
         therms.len(),
     ));
-    if let Some(r) = &rtd {
+    if rtd.is_some() {
         println!("cargo::rustc-cfg=rtd");
-        let high = |n: &u8| {
-            format!("embassy_rp::gpio::Output::new($p.PIN_{n}, embassy_rp::gpio::Level::High)")
-        };
-        let all = |v: &[u8]| v.iter().map(high).collect::<Vec<_>>().join(", ");
-        let [sck, miso, mosi] = r.pins;
-        let _ = writeln!(
-            rs,
-            "/// The RTD converters' pins: SCK, MOSI, MISO, their chip selects, the other chips' chip selects.\nmacro_rules! rtd_pins {{ ($p:ident) => {{ ({}, {}, embassy_rp::gpio::Input::new($p.PIN_{miso}, embassy_rp::gpio::Pull::Up), [{}], {{ let idle: [embassy_rp::gpio::Output<'static>; {}] = [{}]; idle }}) }}; }}\npub(crate) use rtd_pins;",
-            high(&sck),
-            high(&mosi),
-            all(&r.cs),
-            r.idle.len(),
-            all(&r.idle),
+    }
+    rs.push_str(&kiseki_fw_support::tables::rp2040_rtd_pins_render(
+        rtd.as_ref(),
+    ));
+    if let Some(a) = &spi.accel {
+        println!("cargo::rustc-cfg=accelerometer");
+        println!(
+            "cargo::rustc-cfg={}",
+            if a.shared {
+                "accel_on_rtd_bus"
+            } else {
+                "accel_spi_gpio"
+            }
         );
+        rs.push_str(&kiseki_fw_support::tables::accelerometer_render(a, false));
     }
     std::fs::write(out.join("board.rs"), rs).unwrap_or_else(|e| fail(e.to_string()));
 }

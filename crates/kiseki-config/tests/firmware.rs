@@ -563,10 +563,10 @@ fn the_accelerometer_is_built_into_its_device_only() {
 }
 
 /// An accelerometer on a chip family whose firmware cannot read one yet
-/// (STM32H7, RP2040) is refused with the reason, not built into an image
-/// that would claim it.
+/// (STM32H7) is refused with the reason, not built into an image that would
+/// claim it; on an RP2040 it builds, and a bus nothing names is refused.
 #[test]
-fn an_accelerometer_on_an_h723_or_rp2040_device_is_refused() {
+fn an_accelerometer_on_an_h7_device_is_refused_and_builds_on_an_rp2040() {
     let boards = root().join("configs/boards");
     let board = |id: &str, extra: &str| {
         let t = std::fs::read_to_string(boards.join(format!("{id}.board.kdl"))).unwrap();
@@ -605,10 +605,20 @@ fn an_accelerometer_on_an_h723_or_rp2040_device_is_refused() {
             ],
         );
         let v = PrinterConfig::load_firmware(&p, &opts()).unwrap();
+        if chip == "RP2040" {
+            let d = kiseki_config::firmware_options::derive(&v, 0).unwrap();
+            let on = |k| d.options.iter().any(|(o, _, _)| *o == k);
+            assert!(on(kiseki_board::build_options::OptionKey::Accelerometer));
+            let mut v = v;
+            v.accelerometers.clear();
+            let e = kiseki_config::firmware_options::derive(&v, 0).unwrap_err();
+            assert!(e.contains("one an `accelerometer` or `rtd` names"), "{e}");
+            continue;
+        }
         let e = kiseki_config::firmware_options::derive(&v, 0).unwrap_err();
         assert!(
             e.contains(&format!("is on an {chip} device"))
-                && e.contains("STM32G0 and STM32F103 firmware only")
+                && e.contains("STM32G0, STM32F103 and RP2040 firmware only")
                 && e.contains("accelerometer \"a\""),
             "{e}"
         );

@@ -5,10 +5,14 @@
 // Mellow Fly SHT36 V3 (RP2040) on its CAN link, the most complete image: the
 // CAN controller on PIO1, the extruder on precise-pio with its TMC2209's line
 // beside it on PIO0 (words 17 to 31, state machine 3). The LED chain is not
-// driven: its data line stays low.
+// driven: its data line stays low. The LIS2DW12 and the MAX31865 are read on
+// the same wires.
 test-build board="mellow-fly-sht36-v3" {
     clippy
 }
 neopixel "led" output="main:RGB" { count 1; }
+spi-bus "sensors" from="main:SPI0-BUS"
+accelerometer "toolhead" from="main:LIS2DW" bus="sensors"
+rtd "nozzle" from="main:PT100" bus="sensors" { wires 4; }
 firmware { step-output "precise-pio"; }
 link "can"

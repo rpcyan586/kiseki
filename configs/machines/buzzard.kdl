@@ -3,11 +3,11 @@
 // The printer: CoreXY on a fixed 350 mm bed, the gantry hung from four Z
 // belts. The main board (STM32F103VE, on USB to the H616 host of the same
 // PCB) drives X, Y, the four Z motors, the bed, the enclosure fans and the
-// light: all of it is here. Left out, because Kiseki cannot run them yet:
-//   * the toolhead, a Mellow Fly SHT36 V3 Max on CAN: its hotend is a
-//     PT1000 on the MAX31865, and the RP2040 firmware has no SPI (K-1256).
-//     So there is no hotend, extruder or part fan;
-//   * the Z probe, a Cartographer V3 on CAN: there is no STM32F042 firmware
+// light: all of it is here. Left out:
+//   * the toolhead, a Mellow Fly SHT36 V3 Max on CAN (its hotend is a
+//     PT1000 on the MAX31865): Kiseki builds its firmware, but it is not in
+//     this config. So there is no hotend, extruder or part fan;
+//   * the Z probe, a Cartographer V3 on CAN: Kiseki has no STM32F042 firmware
 //     (K-1264). So Z has no endstop: it cannot be homed, and there is no
 //     quad gantry level.
 // This config moves motors, homes X and Y and heats the bed. It cannot

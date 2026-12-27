@@ -231,6 +231,54 @@ fn an_rp2040_reads_its_board_rtd() {
     assert!(o.contains(&(OptionKey::RtdBus, "SPI0-BUS".into())), "{o:?}");
 }
 
+/// The EBB36's ADXL345 wires, for a converter wired on beside it.
+const ACCEL_BUS: &str = "spi-bus \"rtd\" from=\"main:SPI2-BUS\"\naccelerometer \"a\" from=\"main:ADXL345\" bus=\"rtd\"\n";
+const MODULE_RTD: &str = "rtd \"nozzle\" kind=\"max31865\" cs=\"main:@PB3\" bus=\"rtd\" { wires 2; reference-ohm 430; }\n";
+
+/// An accelerometer and a converter that name one `spi-bus` load, in both
+/// views: the wires are the image's rtd bus, no second bus is opened, and
+/// the accelerometer is read at a bit-banged bus's rates. The RP2040's
+/// accelerometer alone has the `spi-bus` option, bit-banged all the same.
+#[test]
+fn an_accelerometer_and_an_rtd_share_one_bus() {
+    let sht = "spi-bus \"rtd\" from=\"main:SPI0-BUS\"\n";
+    let accel = "accelerometer \"a\" from=\"main:LIS2DW\" bus=\"rtd\"\n";
+    let rp = "mellow-fly-sht36-v3";
+    let get = |o: &[(OptionKey, String)], k| o.iter().find(|x| x.0 == k).map(|x| x.1.clone());
+    for (i, (board, text, bus, chip, rtd)) in [
+        (rp, format!("{sht}{accel}{RTD}"), "SPI0-BUS", "LIS2DW", true),
+        (rp, format!("{sht}{accel}"), "SPI0-BUS", "LIS2DW", false),
+        (
+            "btt-ebb36-v1.2",
+            format!("{ACCEL_BUS}{MODULE_RTD}"),
+            "SPI2-BUS",
+            "ADXL345",
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = whole(&format!("share{i}"), board, &text);
+        let c = PrinterConfig::load(&p, &opts()).unwrap();
+        assert!(c.accelerometers[0].bit_banged, "{board}");
+        assert!(
+            c.accelerometers[0]
+                .rate_refusal(kiseki_proto::AccelRate::Hz3200)
+                .is_some()
+        );
+        let o = options(&p).unwrap();
+        assert_eq!(get(&o, OptionKey::Accelerometer).as_deref(), Some(chip));
+        let (on, off) = if rtd {
+            (OptionKey::RtdBus, OptionKey::SpiBus)
+        } else {
+            (OptionKey::SpiBus, OptionKey::RtdBus)
+        };
+        assert_eq!(get(&o, on).as_deref(), Some(bus), "{o:?}");
+        assert_eq!(get(&o, off), None, "{o:?}");
+    }
+}
+
 /// Wiring refused by the config check and by the firmware view alike.
 #[test]
 fn wiring_refusals_agree() {
@@ -246,7 +294,10 @@ fn wiring_refusals_agree() {
         (ebb, format!("{BUS}{}", RTD.replace("wires 2", "wires 5")), "expected one of 2, 3, 4"),
         (ebb, format!("{BUS}{}", RTD.replace("wires 2;", "wires 2; mains-hz 55;")), "expected one of 50, 60"),
         (ebb, format!("{}{RTD}", BUS.replace("SPI1", "SPI2")), "is on board spi-bus `SPI1-BUS`"),
-        (ebb, format!("{}{RTD}{accel}", BUS.replace("SPI1", "SPI2")), "accelerometer `a`'s"),
+        (ebb, format!("{BUS}{RTD}{accel}"), "is not the bus the sensor is on"),
+        (ebb, format!("{BUS}{RTD}spi-bus \"other\" from=\"main:SPI1-BUS\"\n"), "already named by spi-bus `rtd`"),
+        (ebb, format!("{ACCEL_BUS}spi-bus \"m\" sck=\"main:@PB10\" miso=\"main:@PB2\" mosi=\"main:@PB11\"\n{}", MODULE_RTD.replace("\"rtd\"", "\"m\"")), "chips on the same wires name the same `spi-bus`"),
+        (ebb, format!("{ACCEL_BUS}{}", MODULE_RTD.replace("PB3", "PB12")), "used twice"),
         (zero, format!("{zbus}{}", module.replace(" reference-ohm 430;", "")), "needs `reference-ohm`"),
         (OCTOPUS, format!("{MODULE}{}", ["TB", "T0", "T1", "T2"].map(|t| sensor(t, t)).concat()), "5 temperatures on a device with an rtd (TB, T0, T1, T2, @PA15)"),
         (ebb, format!("{BUS}{RTD}temperature-sensor \"c\" sensor=\"main:PT100\" {{ sensor-type \"pt100\"; }}\n"), "needs an `rtd` node"),

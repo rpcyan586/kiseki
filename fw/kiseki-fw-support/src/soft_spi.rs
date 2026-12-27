@@ -35,11 +35,23 @@
 //! sensor on pins no SPI peripheral has. Mode 3 is also the ADXL345's and
 //! the LIS2DW12's, the only mode built. Its half period comes from the
 //! chip's clock ([`half_period_ns`]).
+//!
+//! **Two users of the same wires** ([`Wires`]): an accelerometer and RTD
+//! converters (`max31865`) each have their own chip selects and clock and
+//! borrow one master from a `RefCell` for one transaction at a time. A
+//! transaction runs from chip select low to chip select high without
+//! waiting, and the borrow ends with it, so on one executor the two never
+//! overlap and neither waits for more than one transaction of the other,
+//! whatever the other's chip does. (A `&RefCell` is not `Send`: tasks on
+//! two executors cannot share one.) MOSI changes only while SCK is low, so
+//! a chip that listens for I2C while its chip select is high (both
+//! accelerometers do) never sees a start condition in the other's traffic.
 
 pub use embedded_hal::delay::DelayNs;
 pub use embedded_hal::digital::{InputPin, OutputPin};
 pub use embedded_hal::spi::{ErrorKind, ErrorType, SpiBus};
 
+use core::cell::RefCell;
 use core::task::Poll;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
@@ -53,6 +65,16 @@ pub const fn half_period_ns(hz: u32) -> u32 {
         return u32::MAX;
     }
     500_000_000u32.div_ceil(hz)
+}
+
+/// Core clock cycles of at least `ns` at `sysclk_hz`, at least 1.
+pub const fn cycles(ns: u32, sysclk_hz: u32) -> u32 {
+    let c = (ns as u64 * sysclk_hz as u64).div_ceil(1_000_000_000);
+    match c {
+        0 => 1,
+        1..=0xFFFF_FFFF => c as u32,
+        _ => u32::MAX,
+    }
 }
 
 /// Chip select high time between two datagrams, ns.
@@ -181,6 +203,56 @@ impl<Sck: OutputPin, Mosi: OutputPin, Miso: InputPin, D: DelayNs> SpiBus
     }
 }
 
+/// The master's own busy wait, for the times around chip select.
+impl<Sck, Mosi, Miso, D: DelayNs> DelayNs for SoftSpi<Sck, Mosi, Miso, D> {
+    fn delay_ns(&mut self, ns: u32) {
+        self.delay.delay_ns(ns);
+    }
+}
+
+/// A master's wires, lent for one transaction at a time.
+pub trait Wires {
+    /// The master.
+    type Spi: SpiBus<u8, Error = ErrorKind> + DelayNs;
+    /// Run `f`, one whole transaction (chip select included), with the
+    /// clock's half period at `half_ns`.
+    fn lend<R>(
+        &mut self,
+        half_ns: u32,
+        f: impl FnOnce(&mut Self::Spi) -> Result<R, ErrorKind>,
+    ) -> Result<R, ErrorKind>;
+}
+
+/// Wires of its own.
+impl<Sck: OutputPin, Mosi: OutputPin, Miso: InputPin, D: DelayNs> Wires
+    for SoftSpi<Sck, Mosi, Miso, D>
+{
+    type Spi = Self;
+    fn lend<R>(
+        &mut self,
+        half_ns: u32,
+        f: impl FnOnce(&mut Self) -> Result<R, ErrorKind>,
+    ) -> Result<R, ErrorKind> {
+        self.half_ns = half_ns;
+        f(self)
+    }
+}
+
+/// Wires shared by tasks of one executor. The borrow never fails: `f` does
+/// not wait, so no other borrow is alive when a task runs.
+impl<W: Wires> Wires for &RefCell<W> {
+    type Spi = W::Spi;
+    fn lend<R>(
+        &mut self,
+        half_ns: u32,
+        f: impl FnOnce(&mut W::Spi) -> Result<R, ErrorKind>,
+    ) -> Result<R, ErrorKind> {
+        self.try_borrow_mut()
+            .map_err(|_| ErrorKind::Other)?
+            .lend(half_ns, f)
+    }
+}
+
 /// Why a transaction failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BusFault {
@@ -226,7 +298,7 @@ impl<Cs: OutputPin> Drop for Deselect<'_, Cs> {
     }
 }
 
-/// A [`SoftSpi`] and one chip select as an async `SpiDevice`.
+/// A [`SoftSpi`]'s [`Wires`] and one chip select as an async `SpiDevice`.
 ///
 /// A transaction runs to its end without waiting (the core clocks every
 /// bit, in thread mode, interrupts on), then yields once: the executor's
@@ -240,31 +312,39 @@ impl<Cs: OutputPin> Drop for Deselect<'_, Cs> {
 ///
 /// Only `TransferInPlace` is served (the accelerometer task uses nothing
 /// else); any other operation is `ErrorKind::Other`.
-pub struct SoftSpiDevice<Sck, Mosi, Miso, Cs, D> {
-    spi: SoftSpi<Sck, Mosi, Miso, D>,
+pub struct SoftSpiDevice<W, Cs> {
+    spi: W,
     cs: Cs,
+    half_ns: u32,
 }
 
-impl<Sck, Mosi, Miso, Cs, D> SoftSpiDevice<Sck, Mosi, Miso, Cs, D>
-where
-    Sck: OutputPin,
-    Mosi: OutputPin,
-    Miso: InputPin,
-    Cs: OutputPin,
-    D: DelayNs,
-{
-    /// The device on `spi`; `cs` is driven high at once.
-    pub fn new(spi: SoftSpi<Sck, Mosi, Miso, D>, mut cs: Cs) -> Self {
+impl<W: Wires, Cs: OutputPin> SoftSpiDevice<W, Cs> {
+    /// The device on `spi` with half an SCK period of `half_ns`
+    /// ([`half_period_ns`]); `cs` is driven high at once.
+    pub fn new(spi: W, mut cs: Cs, half_ns: u32) -> Self {
         let _ = cs.set_high();
-        Self { spi, cs }
+        Self { spi, cs, half_ns }
     }
 
     fn run(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), ErrorKind> {
-        let Self { spi, cs } = self;
-        let half = spi.half_ns;
+        let Self { spi, cs, half_ns } = self;
+        spi.lend(*half_ns, |spi| {
+            let r = Self::clock(spi, cs, *half_ns, ops);
+            spi.delay_ns(*half_ns);
+            spi.delay_ns(*half_ns);
+            r
+        })
+    }
+
+    fn clock(
+        spi: &mut W::Spi,
+        cs: &mut Cs,
+        half: u32,
+        ops: &mut [Operation<'_, u8>],
+    ) -> Result<(), ErrorKind> {
         let cs = Deselect(cs);
         cs.0.set_low().map_err(|_| ErrorKind::ChipSelectFault)?;
-        spi.delay.delay_ns(half);
+        spi.delay_ns(half);
         for op in ops.iter_mut() {
             match op {
                 // Ends half a period after the last rising edge.
@@ -276,22 +356,13 @@ where
     }
 }
 
-impl<Sck, Mosi, Miso, Cs, D> ErrorType for SoftSpiDevice<Sck, Mosi, Miso, Cs, D> {
+impl<W, Cs> ErrorType for SoftSpiDevice<W, Cs> {
     type Error = ErrorKind;
 }
 
-impl<Sck, Mosi, Miso, Cs, D> SpiDevice for SoftSpiDevice<Sck, Mosi, Miso, Cs, D>
-where
-    Sck: OutputPin,
-    Mosi: OutputPin,
-    Miso: InputPin,
-    Cs: OutputPin,
-    D: DelayNs,
-{
+impl<W: Wires, Cs: OutputPin> SpiDevice for SoftSpiDevice<W, Cs> {
     async fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), ErrorKind> {
         let r = self.run(ops);
-        self.spi.delay.delay_ns(self.spi.half_ns);
-        self.spi.delay.delay_ns(self.spi.half_ns);
         yield_once().await;
         r
     }

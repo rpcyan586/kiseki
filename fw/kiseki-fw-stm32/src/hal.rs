@@ -1456,7 +1456,7 @@ pub fn force_status_led_off() {
 }
 
 /// Core clock cycles of at least `ns`, for a busy wait.
-#[cfg(any(load_cell, accel_spi_gpio))]
+#[cfg(load_cell)]
 pub const fn cycles(ns: u32) -> u32 {
     let c = (ns as u64 * crate::chip::SYSCLK_HZ as u64).div_ceil(1_000_000_000);
     if c == 0 { 1 } else { c as u32 }
@@ -2159,7 +2159,7 @@ impl Thermal for BoardHal {
     /// The RTD converters' channels, after the ADC's.
     #[cfg(rtd)]
     fn adc_paced(&self, channel: u8) -> bool {
-        usize::from(channel) >= board::ADC_COUNT
+        usize::from(channel).checked_sub(board::ADC_COUNT).is_some()
     }
     fn heater_count(&self) -> u8 {
         board::HEATER_COUNT as u8

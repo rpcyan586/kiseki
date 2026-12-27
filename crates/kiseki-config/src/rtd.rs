@@ -12,7 +12,7 @@
 
 use crate::{Errs, Origin, Ref, SpiBusConfig, parse};
 use kiseki_board::model::ResourceKind;
-use kiseki_board::rtd::{Channels, RtdSpec, bus_pins};
+use kiseki_board::rtd::{Channels, RtdSpec};
 use kiseki_kdl::kdl::KdlNode;
 use kiseki_kdl::*;
 
@@ -347,27 +347,6 @@ pub(crate) fn resolve(
             );
             continue;
         }
-        let shared = accels.iter().find(|a| {
-            let on = match d.board.resource(&a.resource).map(|x| &x.kind) {
-                Some(ResourceKind::Accelerometer(x)) => match &x.bus {
-                    kiseki_board::model::DeviceBus::Spi { bus, .. } => bus_pins(&d.board, bus),
-                    _ => None,
-                },
-                _ => None,
-            };
-            a.device == di && on.is_some_and(|p| p.iter().any(|x| bus.pins.contains(x)))
-        });
-        if let Some(a) = shared {
-            e.at(
-                &at,
-                format!(
-                    "rtd `{}`: spi-bus `{}` is accelerometer `{}`'s; an rtd needs wires of its own",
-                    out[first].name, bus.name, a.name
-                ),
-                None,
-            );
-            continue;
-        }
         let specs: Vec<RtdSpec> = mine.iter().map(|&i| out[i].spec.clone()).collect();
         let motors: Vec<(&str, String)> = motors
             .iter()
@@ -385,6 +364,10 @@ pub(crate) fn resolve(
             &used,
             &motors,
             other.as_deref(),
+            accels
+                .iter()
+                .find(|a| a.device == di)
+                .map(|a| a.resource.as_str()),
         );
         let made = match made {
             Ok(m) => m,

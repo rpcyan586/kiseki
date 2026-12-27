@@ -101,8 +101,8 @@ pub fn resolve_stm32(
             .resolve(&d.choices)
             .map_err(|e| e.to_string())
             .and_then(|dev| tables::rp2040_safe_words(&dev))
-            .and_then(|safe| tables::rp2040_rtd(&d.board, &opts, safe))
-            .map_err(rtd_err)?;
+            .and_then(|safe| tables::rp2040_spi(&d.board, &opts, safe))
+            .map_err(|e| format!("device `{}`: board {}: {e}", d.name, d.board.id))?;
         if let Some(s) = &fw.step_edges
             && fw.both_edges()
         {
@@ -300,13 +300,18 @@ pub fn resolve_stm32(
             .map_err(|e| err(from, e))?,
         None => None,
     };
+    let accel_on_rtd_bus = tables::accelerometer_on_rtd_bus(&res);
     // As the build script: no driver bus without the option or beside the
-    // accelerometer (soldered SPI drivers then parked, socket SPI off).
+    // accelerometer, unless that is on the rtds' wires (soldered SPI drivers then parked, socket SPI off).
     let spi_from = spi.map_or("the board's drivers", |(_, _, from)| from.as_str());
     tables::select_driver_spi(
         &d.board,
         &mut res,
-        if accel.is_none() { spec } else { None },
+        if accel.is_none() || accel_on_rtd_bus {
+            spec
+        } else {
+            None
+        },
     )
     .map_err(|e| err(spi_from, e))?;
     let f1 = fam == kiseki_fw_support::chip::Family::F1;
@@ -331,11 +336,11 @@ pub fn resolve_stm32(
     }
     // The accelerometer's bus and pins (the G0 and the F1; the H7 is
     // refused by the config before this).
-    if let (Some(a), Some((_, _, from))) = (&accel, spi) {
+    if let (Some(a), Some((_, _, from))) = (&accel, spi.or(get(OptionKey::Accelerometer))) {
         tables::accelerometer(&device, a, &mut res, fam).map_err(|e| err(from, e))?;
     }
     if let Some((_, _, from)) = spi
-        && accel.is_none()
+        && (accel.is_none() || accel_on_rtd_bus)
     {
         tables::driver_spi(&mut res, fam).map_err(|e| err(from, e))?;
     }

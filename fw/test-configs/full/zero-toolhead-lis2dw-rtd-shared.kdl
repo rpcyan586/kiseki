@@ -1,0 +1,11 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Sovol Zero toolhead (STM32F103) with a MAX31865 module wired to its
+// LIS2DW12's SPI bus: one bit-banged master reads both, in place of SPI2 and
+// its DMA channels.
+test-build board="sovol-zero-toolhead"
+spi-bus "sensors" from="main:SPI2-BUS"
+accelerometer "a" from="main:LIS2DW" bus="sensors"
+rtd "nozzle" kind="max31865" cs="main:@PB2" bus="sensors" { wires 2; reference-ohm 430; }

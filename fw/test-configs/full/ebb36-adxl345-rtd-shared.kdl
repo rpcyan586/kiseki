@@ -1,0 +1,11 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// EBB36 with a MAX31865 module wired to the on-board ADXL345's SPI bus: one
+// bit-banged master reads both, in place of the ADXL345's hardware SPI.
+test-build board="btt-ebb36-v1.2"
+spi-bus "sensors" from="main:SPI2-BUS"
+accelerometer "a" from="main:ADXL345" bus="sensors"
+rtd "nozzle" kind="max31865" cs="main:@PB3" bus="sensors" { wires 2; reference-ohm 430; }
+temperature-sensor "board" sensor="main:TH0" { sensor-type "ntc-100k-3950"; }

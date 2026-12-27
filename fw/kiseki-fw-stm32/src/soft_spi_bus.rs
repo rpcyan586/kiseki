@@ -4,9 +4,11 @@
 
 //! The accelerometer's SPI bus bit-banged on GPIO pins
 //! (`cfg(accel_spi_gpio)`: a board `spi-bus` written `peripheral="none"`,
-//! for pins no SPI peripheral has), in place of `spi_bus.rs`. The master
-//! and the device are `kiseki_fw_support::soft_spi`'s, host-tested; this
-//! file only opens the pins and waits.
+//! for pins no SPI peripheral has, and any on an RP2040), in place of
+//! `spi_bus.rs`. The master and the device are
+//! `kiseki_fw_support::soft_spi`'s, host-tested; this file only waits.
+//!
+//! Shared source: `kiseki-fw-rp` includes this file by `#[path]`.
 //!
 //! No DMA, no interrupt: the core clocks every bit in thread mode, and
 //! other tasks run between transactions. SCK runs at the chip's `SPI_HZ`
@@ -16,11 +18,15 @@
 //! cycles per cycle asked (`load_cell.rs`). `fw/README.md`
 //! "Accelerometer" has the CPU cost.
 
-use crate::board;
-use crate::hal::cycles;
-use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
+use crate::board::{self, AccelIn, AccelOut};
 use kiseki_fw_support::accel_chip::AccelChip;
+use kiseki_fw_support::accel_task::spi;
 use kiseki_fw_support::soft_spi::{DelayNs, SoftSpi, SoftSpiDevice, half_period_ns};
+
+/// Core clock cycles of at least `ns`.
+const fn cycles(ns: u32) -> u32 {
+    kiseki_fw_support::soft_spi::cycles(ns, crate::chip::SYSCLK_HZ)
+}
 
 /// Half an SCK period, ns.
 const HALF_NS: u32 = half_period_ns(board::AccelChip::SPI_HZ);
@@ -47,17 +53,28 @@ impl DelayNs for Wait {
     }
 }
 
-/// The accelerometer's SPI device.
-pub type Dev =
-    SoftSpiDevice<Output<'static>, Output<'static>, Input<'static>, Output<'static>, Wait>;
+/// The accelerometer's SPI device, and the chip selects of the other chips
+/// on its wires, held high.
+pub struct Dev {
+    spi: SoftSpiDevice<SoftSpi<AccelOut, AccelOut, AccelIn, Wait>, AccelOut>,
+    _idle: [AccelOut; board::ACCEL_IDLE],
+}
 
-/// Open the pins of `board::accel_parts!` (once, at task start): chip
-/// select and SCK high (idle in mode 3), MISO with its pull-up (no chip
-/// reads all ones: `NoChip`).
+impl spi::ErrorType for Dev {
+    type Error = spi::ErrorKind;
+}
+
+impl spi::SpiDevice for Dev {
+    async fn transaction(&mut self, ops: &mut [spi::Operation<'_, u8>]) -> Result<(), Self::Error> {
+        self.spi.transaction(ops).await
+    }
+}
+
+/// The device on the pins `board::accel_parts!` opened.
 pub fn open(p: board::AccelParts) -> Dev {
-    let cs = Output::new(p.cs, Level::High, Speed::Medium);
-    let sck = Output::new(p.sck, Level::High, Speed::Medium);
-    let mosi = Output::new(p.mosi, Level::Low, Speed::Medium);
-    let miso = Input::new(p.miso, Pull::Up);
-    SoftSpiDevice::new(SoftSpi::new(sck, mosi, miso, Wait, HALF_NS), cs)
+    let spi = SoftSpi::new(p.sck, p.mosi, p.miso, Wait, HALF_NS);
+    Dev {
+        spi: SoftSpiDevice::new(spi, p.cs, HALF_NS),
+        _idle: p.idle,
+    }
 }
