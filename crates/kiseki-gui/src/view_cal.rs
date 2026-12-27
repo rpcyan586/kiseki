@@ -686,7 +686,9 @@ impl St {
 
         // The mesh.
         match &self.extra.mesh {
+            Some(m) if self.flow.mesh.as_ref() == Some(m) => {}
             Some(m) => {
+                self.flow.mesh = Some(m.clone());
                 let (cols, rows, cells) = calib::cells(m);
                 let cells: Vec<ui::MeshCell> = cells
                     .into_iter()
@@ -707,6 +709,7 @@ impl St {
                 c.set_mesh_high(calib::height_text(m.stats.max).into());
             }
             None => {
+                self.flow.mesh = None;
                 c.set_cols(0);
                 c.set_rows(0);
                 set_if(&c.get_cells(), Vec::new(), |x| c.set_cells(x));

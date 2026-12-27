@@ -54,6 +54,8 @@ pub(in crate::view) struct Flow {
     pub(super) entered: bool,
     /// The step last shown: a new one waits like a new page.
     pub(super) shown: String,
+    /// The mesh whose cells are shown.
+    pub(super) mesh: Option<kiseki_api::MeshState>,
     pub(super) heat: HeatStep,
     heater: Option<String>,
     pid: bool,

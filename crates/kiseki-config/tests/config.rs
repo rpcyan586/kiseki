@@ -4984,7 +4984,12 @@ fn bed_mesh_loads_and_diagnostics() {
     let e = trident_errors("bm-count", |t| {
         sub(t, count_line.clone(), format!("count 1 {}", count.1))
     });
-    assert!(has(&e, "`count` 1 is outside 2..=20"));
+    assert!(has(&e, "`count` 1 is outside 2..=100"));
+    let e = trident_errors("bm-count-high", |t| {
+        sub(t, count_line.clone(), "count 100 101".into())
+    });
+    assert!(has(&e, "`count` 101 is outside 2..=100"));
+    assert!(!has(&e, "`count` 100 "));
     let fade_end_text = format!("fade-end {fade_end} ");
     let fade_start_text = format!("fade-start {fade_start} ");
     let max_range_text = format!("max-range {max_range} ");

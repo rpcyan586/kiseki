@@ -259,7 +259,7 @@ node "bed-mesh" parent="" {
     doc "config.md#bed-mesh"
     value "min" type="f64" unit="mm" count=2 required=#true help="BED X Y of the first corner, where the probe measures"
     value "max" type="f64" unit="mm" count=2 required=#true help="BED X Y of the opposite corner"
-    value "count" type="u32" count=2 default=5 range="2..20" help="Points along X and Y"
+    value "count" type="u32" count=2 default=5 range="2..100" help="Points along X and Y"
     value "max-range" type="f64" unit="mm" default=1 range="0..10" help="Refuse a mesh with more than this between its high and low points; also the probing depth (not 0)"
     value "fade-start" type="f64" unit="mm" default=1 range="0..100" help="Full compensation at and below this logical Z"
     value "fade-end" type="f64" unit="mm" default=10 range="0..200" help="No compensation at and above this logical Z (not 0)"

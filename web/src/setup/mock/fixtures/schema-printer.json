@@ -4616,7 +4616,7 @@
           "name": "count",
           "range": [
             2.0,
-            20.0
+            100.0
           ],
           "repeat": "single",
           "required": false,

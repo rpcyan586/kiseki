@@ -42,6 +42,11 @@ pub const SCAN_HALF_WINDOW: f64 = 5.0;
 /// have at least at full `scan-speed` for the config to load.
 pub const SCAN_WINDOW_SAMPLES: f64 = 10.0;
 
+/// Most points a side. The whole mesh goes to clients in one message, which
+/// must stay well under what the daemon queues for a connection before it
+/// disconnects it; `ks-tui` draws no more than this either.
+pub const MAX_COUNT: usize = 100;
+
 /// Raw `bed-mesh` as parsed.
 #[derive(Clone, Debug)]
 pub(crate) struct RawMesh {
@@ -69,7 +74,7 @@ pub struct BedMeshConfig {
     pub min: (f64, f64),
     /// Upper corner.
     pub max: (f64, f64),
-    /// Points along X and Y (2..20 each).
+    /// Points along X and Y (2 to [`MAX_COUNT`] each).
     pub count: (usize, usize),
     /// Refuse a mesh whose highest and lowest points differ by more, mm
     /// (default 1). Also the probing depth below the reference.
@@ -192,8 +197,11 @@ pub(crate) fn bed_mesh(ctx: &mut Ctx<'_>, node: &KdlNode) -> Option<RawMesh> {
                     let get = |ctx: &mut Ctx<'_>, i: usize| -> Option<u32> {
                         let v =
                             arg(ctx, c, i, "a point count").and_then(|e| v_int::<i128>(ctx, e))?;
-                        if !(2..=20).contains(&v) {
-                            ctx.err(c.span().offset(), format!("`count` {v} is outside 2..=20"));
+                        if !(2..=MAX_COUNT as i128).contains(&v) {
+                            ctx.err(
+                                c.span().offset(),
+                                format!("`count` {v} is outside 2..={MAX_COUNT}"),
+                            );
                             return None;
                         }
                         u32::try_from(v).ok()

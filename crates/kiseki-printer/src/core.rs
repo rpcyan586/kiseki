@@ -144,6 +144,10 @@ pub const CONSOLE_LOG_BYTES: usize = 256 * 1024;
 pub const CONSOLE_LIVE_BYTES: usize = 64 * 1024;
 /// Output lines of a finished job kept in `last_job`.
 pub const JOB_OUTPUT_KEPT: usize = 200;
+/// Serialised bytes of them, the newest first: `last_job` goes to every
+/// client that follows the objects, in one message with the largest mesh,
+/// which must stay under [`crate::server::MAX_BACKLOG`].
+pub const JOB_OUTPUT_BYTES: usize = 128 * 1024;
 /// How often [`Daemon::shutdown`] repeats its cancel or abort while a
 /// command is still running.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(20);
@@ -5177,6 +5181,31 @@ fn bounded_str(s: &str, max: usize) -> (String, bool) {
     (s[..end].to_string(), true)
 }
 
+/// The end of a job's output that `last_job` keeps: at most
+/// [`JOB_OUTPUT_KEPT`] entries and [`JOB_OUTPUT_BYTES`] bytes as sent. An
+/// entry too long for that by itself is cut.
+fn job_output_kept(output: &[String]) -> Vec<String> {
+    let size = |s: &str| serde_json::to_string(s).map_or(usize::MAX, |t| t.len() + 1);
+    let mut left = JOB_OUTPUT_BYTES;
+    let mut kept = Vec::new();
+    for o in output.iter().rev().take(JOB_OUTPUT_KEPT) {
+        // A byte is at most 6 as sent (an escaped control character).
+        let o = if size(o) > JOB_OUTPUT_BYTES {
+            bounded_str(o, JOB_OUTPUT_BYTES / 8).0 + " (truncated)"
+        } else {
+            o.clone()
+        };
+        let n = size(&o);
+        if n > left {
+            break;
+        }
+        left -= n;
+        kept.push(o);
+    }
+    kept.reverse();
+    kept
+}
+
 /// One live `console` notification's entry: cut so it serialises within
 /// [`CONSOLE_LIVE_BYTES`] bytes ([`ServerMessage::to_line`], escaped
 /// characters counted). The largest field (the line, an output line, the
@@ -7733,12 +7762,11 @@ impl CommandThread {
         if let Some(t) = &self.tap {
             t.set_job(None);
         }
-        let from = report.output.len().saturating_sub(JOB_OUTPUT_KEPT);
         let final_status =
             convert::job_status_objects(&report.status, &report.objects, Some(jid.clone()));
         let last_job = JobReport {
             status: final_status,
-            output: report.output[from..].to_vec(),
+            output: job_output_kept(&report.output),
             heaters: convert::holds(&m.heater_window()),
         };
         write_journal(last_job.status.clone(), last_job.output.clone());
@@ -7866,6 +7894,25 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     const KEY: &[&str] = &[" origins: {"];
+
+    #[test]
+    fn a_jobs_kept_output_is_bounded_in_entries_and_bytes() {
+        let sent = |v: &Vec<String>| serde_json::to_string(v).unwrap().len();
+        let short: Vec<String> = (0..300).map(|i| format!("line {i}")).collect();
+        assert_eq!(super::job_output_kept(&short), short[100..]);
+        // Many long ones: the newest stay whole.
+        let long: Vec<String> = (0..50)
+            .map(|i| format!("{i} {}", "x".repeat(9000)))
+            .collect();
+        let k = super::job_output_kept(&long);
+        assert!(k.len() > 10 && k[..] == long[50 - k.len()..]);
+        assert!(sent(&k) <= super::JOB_OUTPUT_BYTES + 2, "{}", sent(&k));
+        // One too long by itself, every byte escaped.
+        let k = super::job_output_kept(&["a".into(), "\u{1}".repeat(1 << 20), "end".into()]);
+        assert_eq!((k.len(), k[2].as_str()), (3, "end"));
+        assert!(k[1].ends_with(" (truncated)"));
+        assert!(sent(&k) <= super::JOB_OUTPUT_BYTES + 2, "{}", sent(&k));
+    }
 
     #[test]
     fn maps_after_the_key_are_left_out() {

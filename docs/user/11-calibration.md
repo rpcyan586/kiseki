@@ -370,6 +370,9 @@ applies the result to every later move. `BED_MESH_CLEAR` drops it.
 | see the mesh | the map in the **Bed mesh** panel or tool | `ks mesh` |
 | drop it | **Clear mesh** | `BED_MESH_CLEAR` or `ks mesh clear` |
 
+A mesh of more than 400 points prints only its statistics when it is
+done; `ks mesh` shows its heights.
+
 The correction fades out between the heights `fade-start` and `fade-end`.
 
 `BED_MESH_CALIBRATE MESH_MIN=120,80 MESH_MAX=180,120` measures only the

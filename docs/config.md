@@ -1299,7 +1299,7 @@ A grid of bed heights applied as Z compensation
 bed-mesh {
     min 30 30          // BED X/Y of the first corner (required): where the probe measures
     max 270 270        // the opposite corner (required)
-    count 5 5          // points along X and Y, 2..20 each (default 5 5)
+    count 5 5          // points along X and Y, 2..100 each (default 5 5)
     max-range 1        // refuse a mesh with more than this between its high and low points, mm (default 1)
     fade-start 1       // full compensation at and below this logical Z (default 1)
     fade-end 10        // none at and above (default 10)

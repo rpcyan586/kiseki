@@ -701,6 +701,23 @@ pub fn format_probe(p: &kiseki_machine::PointProbe) -> String {
     )
 }
 
+/// Most points of a mesh whose measuring prints a line for each and the
+/// heights. This text is kept with a job's report and sent whole, so it
+/// must not grow with the grid; the points of a larger mesh are progress
+/// lines only, its heights in `mesh.get`.
+pub const MESH_POINTS_PRINTED: usize = 400;
+
+/// What measuring `mesh` prints of it: the heights with their statistics,
+/// or above [`MESH_POINTS_PRINTED`] points the statistics alone.
+pub fn format_mesh_result(mesh: &kiseki_machine::BedMesh) -> String {
+    let dump = mesh.dump();
+    if mesh.z.len() <= MESH_POINTS_PRINTED {
+        return dump.trim_end().to_string();
+    }
+    let stats = dump.lines().next().unwrap_or_default();
+    format!("{stats}\nbed-mesh: `ks mesh` shows the heights")
+}
+
 /// One line of bed mesh progress.
 pub fn format_mesh_event(ev: &kiseki_machine::MeshEvent) -> String {
     match ev {
@@ -2847,9 +2864,13 @@ impl Interpreter {
                     if let Some(p) = &sink {
                         (p.0)("bed-mesh", &l);
                     }
+                    if matches!(ev, kiseki_machine::MeshEvent::Point { total, .. } if *total > MESH_POINTS_PRINTED)
+                    {
+                        return;
+                    }
                     out.push(l);
                 })?;
-                out.push(mesh.dump().trim_end().to_string());
+                out.push(format_mesh_result(&mesh));
                 out.push("bed-mesh: applied".into());
                 return Ok(Some(out.join("\n")));
             }

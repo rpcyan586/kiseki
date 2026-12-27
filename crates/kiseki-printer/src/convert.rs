@@ -1003,6 +1003,26 @@ mod tests {
     use kiseki_machine::State;
     use std::collections::BTreeSet;
 
+    /// The largest mesh a config allows, every value at full digits, fits
+    /// several times in what a connection may have queued.
+    #[test]
+    fn the_largest_mesh_fits_a_connection() {
+        let n = kiseki_config::mesh::MAX_COUNT;
+        let z = (0..n * n).map(|k| (k as f64).sin() / 3.0).collect();
+        let m = kiseki_machine::BedMesh::new(
+            (0.0, 0.0),
+            (350.0, 350.0),
+            (n, n),
+            z,
+            (175.0, 175.0),
+            (1.0, 10.0),
+            0.005,
+        )
+        .unwrap();
+        let len = serde_json::to_vec(&super::mesh(&m, true)).unwrap().len();
+        assert!(len * 2 < crate::server::MAX_BACKLOG, "{len}");
+    }
+
     /// A sweep of a 48 Hz head whose sensor flattens the peak a little: its
     /// frequency is clear, its shape not ideal. `glided`: after a trusted
     /// glide; else the same data are not clear.

@@ -1171,6 +1171,8 @@ fn the_cursor_stays_inside_the_map() {
 /// first 100, each at its own coordinates.
 #[test]
 fn a_large_mesh_is_cropped_at_its_own_coordinates() {
+    // No mesh a config allows is cropped.
+    assert_eq!(calib::GRID_MAX, kiseki_config::mesh::MAX_COUNT);
     let z: Vec<Vec<f64>> = (0..150)
         .map(|_| (0..301).map(|i| i as f64 * 0.001).collect())
         .collect();

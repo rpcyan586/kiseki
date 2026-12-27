@@ -490,7 +490,7 @@ pub(crate) fn draw_op(buf: &mut Buffer, area: Rect, cx: &Cx, panel: PanelId, vie
 
 /// Rows and columns drawn at most: a larger mesh is cropped to its first
 /// `GRID_MAX` points a side, each at its own coordinates (the daemon
-/// measures at most 20 a side).
+/// measures no more).
 pub const GRID_MAX: usize = 100;
 
 /// A mesh value beyond this (mm) is not a bed's shape: shown as invalid.

@@ -776,6 +776,38 @@ fn adaptive_scan_in_a_job() {
     down(m, sim);
 }
 
+/// A mesh of more points than are printed: its points are progress lines
+/// only, and the output keeps the statistics.
+#[test]
+fn a_large_mesh_prints_its_statistics_only() {
+    let mut cfg = load("trident-eddy.kdl");
+    cfg.bed_mesh.as_mut().unwrap().count = (21, 20);
+    let so = SimOptions {
+        clock: Some(kiseki_time::World::new(13)),
+        start: Some([150.0, 150.0, 30.0]),
+        ..SimOptions::default()
+    };
+    let (sim, links) = SimPrinter::spawn(&cfg, &so).unwrap();
+    let m = Machine::start(cfg.clone(), links, MachineOptions::default()).unwrap();
+    m.enable().unwrap();
+    let r = job("G28\nBED_MESH_CALIBRATE METHOD=scan\n").run(&m, |_| {});
+    assert_eq!(r.status.state, JobState::Done, "{:?}", r.status.state);
+    let out = r.output.join("\n");
+    assert!(probed(&r.output).is_empty(), "{out}");
+    assert!(out.contains("bed mesh 21 x 20 over"), "{out}");
+    assert!(
+        out.contains("bed-mesh: `ks mesh` shows the heights"),
+        "{out}"
+    );
+    assert!(
+        out.contains("bed-mesh: applied") && out.len() < 2000,
+        "{out}"
+    );
+    let (mesh, on) = m.bed_mesh().unwrap();
+    assert!(on && mesh.count == (21, 20));
+    down(m, sim);
+}
+
 #[test]
 fn probe_parses() {
     use kiseki_machine::{ProbeMethod, ProbeRequest};

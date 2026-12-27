@@ -213,6 +213,18 @@ describe("the height map", () => {
     );
   });
 
+  it("draws a mesh of many points without gaps between the cells", async () => {
+    const p = await rig(idle);
+    expect(p.q("mesh-grid")!.classList.contains("dense")).toBe(false);
+    const z = Array.from({ length: 2 }, () => Array<number>(100).fill(0.01));
+    const big = await rig({
+      ...idle,
+      mesh: { mesh: { ...MESH, count: [100, 2], z }, age_s: 0 } as never,
+    });
+    expect(big.q("mesh-grid")!.classList.contains("dense")).toBe(true);
+    expect(big.target.querySelectorAll('[role="gridcell"]').length).toBe(200);
+  });
+
   it("shows the value under the pointer and under the keyboard focus", async () => {
     const p = await rig(idle);
     const cells = [

@@ -238,6 +238,7 @@
         <div class="ylab m" aria-hidden="true"><span>Y {posMm(mesh.max[1])}</span><span>Y {posMm(mesh.min[1])}</span></div>
         <div
           class="grid"
+          class:dense={fig.nx > 25 || fig.ny > 25}
           role="grid"
           tabindex="-1"
           aria-label={`Bed mesh, ${fig.nx} by ${fig.ny} points, seen from above: X from ${posMm(mesh.min[0])} to ${posMm(mesh.max[0])} mm left to right, Y from ${posMm(mesh.min[1])} mm at the bottom to ${posMm(mesh.max[1])} mm at the top`}
@@ -475,6 +476,10 @@
     border-radius: 6px;
     overflow: hidden;
     outline: none;
+  }
+  /* Many points: gaps would take the room of the cells. */
+  .grid.dense {
+    gap: 0;
   }
   .row-r {
     display: contents;
