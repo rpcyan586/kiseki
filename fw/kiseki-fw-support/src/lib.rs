@@ -84,7 +84,10 @@
 //!   line probe states and the last transaction's capture.
 //! * [`spsc`] (no_std): single-producer single-consumer rings between
 //!   execution contexts (load/store atomics only, O(1) consumer discard);
-//!   one of the two `unsafe` modules (with [`irq_cell`]).
+//!   one of the three `unsafe` modules (with [`irq_cell`] and
+//!   [`small_mem`]).
+//! * [`small_mem`] (no_std): small memory and division routines for the
+//!   STM32F042's image.
 //! * `tx_room` (feature `tx-room`, no_std): waiting for a free transmit
 //!   slot, ended by the host session's end (wakers, no polling).
 //! * [`uart_link`] (no_std): the UART host link's USART and DMA per chip,
@@ -105,7 +108,7 @@
 //! `cargo test -p kiseki-fw-support --features build --target x86_64-unknown-linux-gnu`
 //! (from `fw/`; the workspace default target is the MCU).
 #![cfg_attr(not(feature = "build"), no_std)]
-// `unsafe` only where allowed on the item (the SPSC ring's slots, `spsc`; the interrupt-owned cell, `irq_cell`).
+// `unsafe` only where allowed on the item (the SPSC ring's slots, `spsc`; the interrupt-owned cell, `irq_cell`; the memory routines, `small_mem`).
 #![deny(unsafe_code)]
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
@@ -177,6 +180,7 @@ pub mod polled_tx;
 pub mod pwm;
 pub mod rcc_reset;
 pub mod sensor_dma;
+pub mod small_mem;
 #[cfg(any(feature = "ldc1612-task", test))]
 pub mod soft_spi;
 pub mod spsc;

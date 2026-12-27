@@ -149,7 +149,7 @@ fn a_touch_stores_katapults_request() {
     let slot = [const { AtomicU32::new(0) }; 2];
     let mut c = dev();
     configure(&mut c);
-    let mut pass = |e: Events| {
+    let pass = |e: Events| {
         if e.bootloader {
             crate::boot::store_katapult_request(&slot);
         }

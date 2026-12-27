@@ -30,7 +30,7 @@ esac
 if [ "${1:-fw-support}" = fw-support ]; then
     cd "$ROOT/fw"
     step env CARGO_TARGET_DIR="$HOME/.cache/kiseki-miri" cargo +nightly miri test \
-        -p kiseki-fw-support --features build --target x86_64-unknown-linux-gnu -- log_ring spsc irq_cell dual_core mailbox step_event_ring::tests::ring_ uart_rx
+        -p kiseki-fw-support --features build --target x86_64-unknown-linux-gnu -- log_ring spsc irq_cell dual_core mailbox step_event_ring::tests::ring_ uart_rx small_mem
 fi
 if [ "${1:-host}" = host ]; then
     cd "$ROOT"
