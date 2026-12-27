@@ -36,7 +36,7 @@ proptest.workspace = true
 kiseki-sim = { workspace = true, features = ["serial"] }
 # Its thermal report rate and chore rotation (the report-tick jitter bound
 # in tests/integration/accel_share.rs).
-kiseki-fw-core.workspace = true
+kiseki-fw-core = { workspace = true, features = ["sensor-only"] }
 kiseki-fw-support = { path = "../../fw/kiseki-fw-support" }
 # How clients recognise "the nozzle may rest on the bed" (no message of the
 # load cell homing may say it: tests/integration/load_cell_homing.rs).

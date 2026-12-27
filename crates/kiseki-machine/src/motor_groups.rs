@@ -32,7 +32,8 @@ use kiseki_host::trigger::Device;
 use kiseki_host::{HostError, relay::HubLink};
 use kiseki_motion_eval::{FRAC_BITS, ONE, RawPosition, whole_steps};
 use kiseki_proto::{
-    MotorGroupError, MotorGroupGetEp, MotorGroupSet, MotorGroupSetEp, MotorGroupState,
+    MAX_MOTOR_GROUPS, MotorGroupError, MotorGroupGetEp, MotorGroupSet, MotorGroupSetEp,
+    MotorGroupState,
 };
 
 /// A follower: a joined member other than its leader.
@@ -128,8 +129,20 @@ pub(crate) fn get(dev: &mut Device<HubLink>) -> Result<MotorGroupState, HostErro
 /// Bring-up: split every group the device reports (idempotent), after
 /// its latched fault was cleared and before positions are read; returns
 /// the device's state afterwards. A refusal fails bring-up (a device still
-/// stopping after a host loss answers `Busy`).
+/// stopping after a host loss answers `Busy`). A device without motors has
+/// no groups and is not asked: a sensor-only image does not know the
+/// request.
 pub(crate) fn split_all(dev: &mut Device<HubLink>) -> Result<MotorGroupState, String> {
+    let caps = dev.info.caps;
+    if caps.motors == 0 {
+        return Ok(MotorGroupState {
+            groups: [0; MAX_MOTOR_GROUPS],
+            joined: 0,
+            invert: 0,
+            limit: caps.max_steps_per_tick,
+            limit_joined: caps.max_steps_per_tick,
+        });
+    }
     let mut st = get(dev).map_err(|e| format!("motor groups: {e}"))?;
     let groups = st.groups;
     for (g, &mask) in groups.iter().enumerate() {

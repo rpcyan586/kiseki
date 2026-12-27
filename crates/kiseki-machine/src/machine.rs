@@ -4816,6 +4816,8 @@ impl Started {
                         }
                     }
                 }
+                // An image that does not know the request has no heater.
+                Err(HostError::Wire(WireError::UnknownKey)) => {}
                 Err(e) => errs.push(format!("device `{name}`: thermal info: {e}")),
             }
             for m in 0..caps.motors {

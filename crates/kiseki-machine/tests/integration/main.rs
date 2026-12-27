@@ -73,6 +73,7 @@ mod review2;
 mod rotor_error;
 mod rt_default;
 mod sensor_dma;
+mod sensor_only;
 mod sensorless;
 mod session_end;
 mod shaping;
