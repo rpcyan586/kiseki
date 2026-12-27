@@ -41,12 +41,15 @@ device "main" board="sovol-sv08-main" {
     link "usb" id="buzzard-main"
 }
 // The bus runs at 1 Mbit/s, which is built into both images. The toolhead's
-// image goes on over its USB port, through the RP2040's ROM bootloader, and
-// replaces the board's Katapult. Its jumper block must be set to CAN. The bus has
+// image goes on over the bus, through the Katapult that Mellow delivers the board
+// with; the first time name the board by its UUID (ks-fw flash --device toolhead
+// --katapult-uuid UUID). Its jumper block must be set to CAN. The bus has
 // two termination resistors in all: the Cartographer has one as delivered, the
 // toolhead's is SW4.
 device "toolhead" board="mellow-fly-sht36-v3" {
     link "can" interface="can0" id="buzzard-toolhead" bitrate=1000000
+    // Katapult at 16 KiB. A .uf2 image copied over USB would replace it.
+    bootloader "katapult" offset=0x4000
 }
 device "carto" board="cartographer-v3" {
     link "can" interface="can0" id="buzzard-carto" bitrate=1000000
