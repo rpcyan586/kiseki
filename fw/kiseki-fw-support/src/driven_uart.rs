@@ -33,10 +33,13 @@ pub const BITS_PER_BYTE: u32 = 10;
 
 /// `bits` bit times at `baud` in microseconds, rounded down.
 pub const fn bits_us_down(bits: u32, baud: u32) -> u64 {
-    if baud == 0 {
-        return 0;
+    match (bits as u64)
+        .saturating_mul(1_000_000)
+        .checked_div(baud as u64)
+    {
+        Some(us) => us,
+        None => 0,
     }
-    (bits as u64 * 1_000_000) / baud as u64
 }
 
 /// `bits` bit times at `baud` in microseconds, rounded up.

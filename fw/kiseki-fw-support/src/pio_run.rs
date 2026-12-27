@@ -724,7 +724,7 @@ impl Queue {
 
     fn pop(&mut self) {
         if self.len != 0 {
-            self.head = (self.head.wrapping_add(1)) % QUEUE as u8;
+            self.head = (usize::from(self.head.wrapping_add(1)) % QUEUE) as u8;
             self.len = self.len.wrapping_sub(1);
         }
     }

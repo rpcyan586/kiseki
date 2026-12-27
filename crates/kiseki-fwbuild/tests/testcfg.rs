@@ -302,6 +302,18 @@ fn flags_the_file_names_itself_are_refused() {
     // clippy and out are the caller's
     let p = plan_file(&f, "clippy").unwrap();
     assert_eq!(p.cargo_args[0], "clippy");
+    assert!(!p.cargo_args.contains(&"-D".to_string()));
+    // Strict on the STM32F042's crate, on both links.
+    for link in ["can", "usb"] {
+        let f = repo().join(format!("fw/test-configs/cartographer-v3-{link}.kdl"));
+        let p = plan_file(&f, "clippy").unwrap();
+        assert!(
+            p.cargo_args
+                .ends_with(&["--", "-D", "warnings"].map(String::from))
+        );
+        let p = plan_file(&f, "").unwrap();
+        assert!(!p.cargo_args.contains(&"-D".to_string()));
+    }
     let p = plan_file(&f, "--out /tmp/x").unwrap();
     assert_eq!(p.cargo_args[0], "build");
 }

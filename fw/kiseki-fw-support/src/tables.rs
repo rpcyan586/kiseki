@@ -1576,7 +1576,7 @@ pub fn rtd_render(rtd: Option<&RtdBus>, adc: usize) -> String {
     let chips: &[kiseki_board::rtd::RtdChip] = rtd.map_or(&[], |b| &b.chips);
     let mut s = format!(
         "/// Channels of the thermal report: the ADC's, then the RTD converters'.\npub const CHANNEL_COUNT: usize = {};\n",
-        adc + chips.len()
+        adc.saturating_add(chips.len())
     );
     if chips.is_empty() {
         return s;
@@ -3618,7 +3618,7 @@ pub fn comm_pin_idle(
             .iter()
             .filter(|x| x.available && x.pin == pin)
             .count()
-            + opened.iter().filter(|w| **w == pin).count();
+            .saturating_add(opened.iter().filter(|w| **w == pin).count());
         if others > 0 || used_pins(res, &[]).iter().filter(|u| **u == pin).count() > 1 {
             return Err(format!(
                 "{what}: pin {pin} is also used by another part of this build"

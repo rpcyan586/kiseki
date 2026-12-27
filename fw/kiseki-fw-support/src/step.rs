@@ -638,7 +638,7 @@ impl PioCost {
     /// [`BurstCost::advertised_budget`]'s rule: the typical tick within
     /// 3/4 of the period.
     pub const fn advertised_budget(&self) -> u32 {
-        self.period - self.period / 4
+        self.period.saturating_sub(self.period / 4)
     }
 
     /// [`BurstCost::catch_up_budget`]'s rule: 3/2 of the period.

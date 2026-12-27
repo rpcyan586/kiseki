@@ -764,8 +764,9 @@ it rather than `#[allow]` it (the allows on test modules are the exception).
 No toolchain is pinned, so a lint added in a new stable clippy can fail the
 strict check on unchanged code; fix it (or allow it workspace-wide on the
 user's word) when that happens. The firmware clippy (`cargo fw clippy`
-in `scripts/check-fw.sh`) is not yet strict: `kiseki-fw-support` still
-warns. Device crates (`kiseki-motion-eval`, `kiseki-fw-core`,
+in `scripts/check-fw.sh`) is strict for `kiseki-fw-f042` and the crates it
+is built from, `kiseki-fw-support` among them; the other two firmware
+crates may still warn. Device crates (`kiseki-motion-eval`, `kiseki-fw-core`,
 `kiseki-link::can`) additionally warn on `indexing_slicing` and
 `arithmetic_side_effects`: no panics on any input; errors are typed replies
 or faults. Device crates are no_std, no alloc. Firmware profiles: `docs/dev/11-build-system.md` "Profiles and

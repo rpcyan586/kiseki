@@ -2094,8 +2094,8 @@ const fn family_valid(f: &RingFamily) -> bool {
 /// catch-up tick's second window, each at the budget plus one DIR event
 /// per motor (a reversal of every motor in the tick).
 pub const fn ring_holds(ring_events: usize, event_budget: u32, motors: u32) -> bool {
-    (crate::step_interval::LEAD_TICKS as usize + 2) * (event_budget + motors) as usize
-        <= ring_events
+    let ticks = crate::step_interval::LEAD_TICKS.saturating_add(2) as usize;
+    ticks.saturating_mul(event_budget.saturating_add(motors) as usize) <= ring_events
 }
 
 /// A family whose compare and in-run reads see only the low bits of the
@@ -2115,8 +2115,12 @@ const fn short_counter_valid(f: &RingFamily) -> bool {
     let t = f.timing(8_000_000);
     m >= 0xFFFF
         && m.wrapping_add(1).is_power_of_two()
-        && (crate::step_interval::LEAD_TICKS + 2) * f.period + 320 < m / 2
-        && t.near + t.lead + t.high < m / 2
+        && crate::step_interval::LEAD_TICKS
+            .saturating_add(2)
+            .saturating_mul(f.period)
+            .saturating_add(320)
+            < m / 2
+        && t.near.saturating_add(t.lead).saturating_add(t.high) < m / 2
 }
 
 const _: () = {

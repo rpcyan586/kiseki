@@ -196,7 +196,7 @@ impl Control {
     fn send(&mut self, source: Source, want: u16) -> Reply {
         let have = match source {
             Source::Bytes(b) => b.len() as u16,
-            Source::Text(i) => 2 + 2 * self.text(i).len() as u16,
+            Source::Text(i) => (self.text(i).len() as u16).wrapping_mul(2).wrapping_add(2),
             Source::Coding => 7,
             Source::Value(_) => 2,
         };
@@ -230,10 +230,12 @@ impl Control {
             Source::Text(t) => {
                 let s = self.text(t).as_bytes();
                 return match i {
-                    0 => 2 + 2 * s.len() as u8,
+                    0 => (s.len() as u8).wrapping_mul(2).wrapping_add(2),
                     1 => 3,
                     // ASCII as UTF-16LE.
-                    _ if i.is_multiple_of(2) => s.get(i / 2 - 1).copied().unwrap_or(0),
+                    _ if i.is_multiple_of(2) => {
+                        s.get((i / 2).wrapping_sub(1)).copied().unwrap_or(0)
+                    }
                     _ => 0,
                 };
             }

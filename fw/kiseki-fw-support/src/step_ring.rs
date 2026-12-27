@@ -97,6 +97,14 @@ pub const fn min_period(edges: StepEdges) -> u32 {
     }
 }
 
+/// How many steps [`min_period`] apart fit in `slots`.
+const fn per_period(slots: u32, edges: StepEdges) -> u32 {
+    match slots.checked_div(min_period(edges)) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
 /// How a [`Renderer`] knows which STEP edges step: at compile time
 /// ([`FixedEdges`], the firmware: the other mode's code is not in the
 /// image) or at run time (a [`StepEdges`], the simulator).
@@ -230,13 +238,14 @@ const fn motor_bit(m: usize) -> u8 {
 /// otherwise, and the next step after the re-arm has no rising edge.
 pub const fn step_off_words<const M: usize, const P: usize>(pins: &[MotorPins; M]) -> [u32; P] {
     let mut out = [0u32; P];
-    let mut i = 0;
-    while i < M {
-        let r = pins[i].step_ring as usize;
-        if r < P {
-            out[r] |= pins[i].step_off;
+    let mut rest = pins.as_slice();
+    while let Some((p, tail)) = rest.split_first() {
+        if let Some((_, from)) = out.split_at_mut_checked(p.step_ring as usize)
+            && let Some((word, _)) = from.split_first_mut()
+        {
+            *word |= p.step_off;
         }
-        i += 1;
+        rest = tail;
     }
     out
 }
@@ -306,7 +315,7 @@ impl<const P: usize> GroupPins<P> {
                     g.skew = SKEW;
                 }
             }
-            m += 1;
+            m = m.wrapping_add(1);
         }
         let mut r = 0;
         while r < P {
@@ -314,7 +323,7 @@ impl<const P: usize> GroupPins<P> {
             {
                 return None;
             }
-            r += 1;
+            r = r.wrapping_add(1);
         }
         Some(g)
     }
@@ -327,12 +336,12 @@ impl<const P: usize> GroupPins<P> {
 pub fn zero_rings<const P: usize>(rings: &[Ring; P]) {
     let mut i = 0usize;
     // The bound through `black_box`: a plain loop, not 512 unrolled stores.
-    let n = core::hint::black_box(P * RING);
+    let n = core::hint::black_box(P.wrapping_mul(RING));
     while i < n {
         if let Some(w) = rings.get(i / RING).and_then(|r| r.get(i % RING)) {
             w.store(0, Ordering::Relaxed);
         }
-        i += 1;
+        i = i.wrapping_add(1);
     }
 }
 
@@ -1179,7 +1188,7 @@ impl<const M: usize, const P: usize, const ST: u32, E: Edges> Renderer<M, P, ST,
         let dir: i8 = if e.steps > 0 { 1 } else { -1 };
         let want = |m: usize| {
             if g.invert & (1u8 << (m & 7)) != 0 {
-                -dir
+                dir.wrapping_neg()
             } else {
                 dir
             }
@@ -1782,10 +1791,10 @@ pub const fn reversal_gap(cross_port: bool, edges: StepEdges) -> u32 {
 pub const fn reversal_limit(tick_slots: u32, cross_port: bool, edges: StepEdges) -> u32 {
     let period = min_period(edges);
     let extra = reversal_gap(cross_port, edges).saturating_sub(period);
-    tick_slots
+    let left = tick_slots
         .saturating_sub(slots_in_hand(edges))
-        .saturating_sub(extra)
-        / period
+        .saturating_sub(extra);
+    per_period(left, edges)
 }
 
 /// The slots of a tick [`reversal_limit`] leaves free, so that the backlog
@@ -1825,7 +1834,7 @@ pub const fn h7_dma(motors: u32, cross_port: bool, edges: StepEdges) -> RingLimi
 /// [`h7_dma`] without the reversal rule: what the cost model and the
 /// pulse rule alone allow.
 pub const fn h7_dma_model(motors: u32, edges: StepEdges) -> RingLimit {
-    let pulse = H7_TICK_SLOTS / min_period(edges);
+    let pulse = per_period(H7_TICK_SLOTS, edges);
     RingLimit::derive(H7_DMA_COST, motors, pulse, H7_TICK_CYCLES, 3)
 }
 
@@ -1864,12 +1873,12 @@ pub const fn h7_dma_grouped(
         .other
         .saturating_add(schedules.saturating_mul(c.motor.saturating_add(c.sample)))
         .saturating_add(joined.saturating_mul(H7_DMA_GROUP_SAMPLE));
-    let pulse = H7_TICK_SLOTS / min_period(edges);
+    let pulse = per_period(H7_TICK_SLOTS, edges);
     let rev = reversal_limit(H7_TICK_SLOTS, cross_port, edges);
     let mut l = if pulse < rev { pulse } else { rev };
     while l > 0 && base.saturating_add(placements.saturating_mul(l).saturating_mul(c.step)) > budget
     {
-        l -= 1;
+        l = l.saturating_sub(1);
     }
     l
 }

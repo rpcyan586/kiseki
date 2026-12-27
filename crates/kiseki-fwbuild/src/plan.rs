@@ -692,6 +692,12 @@ pub fn assemble(
         cargo_args.push("--config".into());
         cargo_args.push(format!("profile.{profile}.opt-level={toml}"));
     }
+    // Strict for the crates that are clean; the others still warn
+    // (docs/development.md "Lints policy"). Last: what follows `--` is
+    // clippy's.
+    if args.clippy && target.family == kiseki_board::build_target::ChipFamily::F0 {
+        cargo_args.extend(["--", "-D", "warnings"].map(String::from));
+    }
     // defmt reads DEFMT_LOG in every crate at macro expansion; the build
     // scripts check it against the `log` option (fw/README.md, "Logging").
     let log = options

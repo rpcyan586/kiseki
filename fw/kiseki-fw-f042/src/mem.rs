@@ -9,6 +9,7 @@
 //! and the C library.
 #![allow(unsafe_code)]
 
+use core::ffi::{c_int, c_void};
 use kiseki_fw_support::small_mem::{copy, copy_any, divide, fill};
 
 /// Functions `$name` with one body.
@@ -27,44 +28,44 @@ macro_rules! export {
 // Copy; returns `dest`, which the ABI's versions may.
 export! {
     [memcpy __aeabi_memcpy __aeabi_memcpy4 __aeabi_memcpy8]
-    (dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    (dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
         // SAFETY: the caller's contract is `copy`'s, without overlap.
-        unsafe { copy(dest, src, n) };
+        unsafe { copy(dest.cast(), src.cast(), n) };
         dest
     }
 }
 // Copy between ranges that may overlap.
 export! {
     [memmove __aeabi_memmove __aeabi_memmove4 __aeabi_memmove8]
-    (dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    (dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
         // SAFETY: the caller's contract is `copy_any`'s.
-        unsafe { copy_any(dest, src, n) };
+        unsafe { copy_any(dest.cast(), src.cast(), n) };
         dest
     }
 }
 // Fill, the C order of arguments.
 export! {
     [memset]
-    (dest: *mut u8, value: i32, n: usize) -> *mut u8 {
+    (dest: *mut c_void, value: c_int, n: usize) -> *mut c_void {
         // SAFETY: the caller's contract is `fill`'s.
-        unsafe { fill(dest, value as u8, n) };
+        unsafe { fill(dest.cast(), value as u8, n) };
         dest
     }
 }
 // Fill, the ABI's order.
 export! {
     [__aeabi_memset __aeabi_memset4 __aeabi_memset8]
-    (dest: *mut u8, n: usize, value: i32) -> () {
+    (dest: *mut c_void, n: usize, value: c_int) -> () {
         // SAFETY: the caller's contract is `fill`'s.
-        unsafe { fill(dest, value as u8, n) };
+        unsafe { fill(dest.cast(), value as u8, n) };
     }
 }
 // Fill with zeros.
 export! {
     [__aeabi_memclr __aeabi_memclr4 __aeabi_memclr8]
-    (dest: *mut u8, n: usize) -> () {
+    (dest: *mut c_void, n: usize) -> () {
         // SAFETY: the caller's contract is `fill`'s.
-        unsafe { fill(dest, 0, n) };
+        unsafe { fill(dest.cast(), 0, n) };
     }
 }
 // The quotient in r0 and the remainder in r1.
