@@ -28,6 +28,18 @@ node "load-cell" parent="" repeat="keyed" {
         """#
 }
 
+node "emergency-stop" parent="" repeat="keyed" {
+    help "An emergency stop button on a board input. The board watches it by itself; a press stops the whole printer and stays latched until a recover. No children."
+    doc "config.md#emergency-stop-button"
+    arg "name" type="name" required=#true help="Name of the button, as messages show it"
+    prop "input" type="pin" required=#true help="The input, `<device>:<input or header pin>` (`main:EXP1.3`)"
+    prop "trigger" type="enum" enum="low high" required=#true help="The level when pressed"
+    prop "pull" type="enum" enum="up down none" help="Overrides the board's MCU pull for the pin"
+    example #"""
+        emergency-stop "knob" input="main:EXP1.3" trigger="high" pull="up"
+        """#
+}
+
 node "accelerometer" parent="" repeat="keyed" {
     help "A board's accelerometer (ADXL345 or LIS2DW12, on SPI) for the resonance test. At most one per device."
     doc "config.md#accelerometer-and-resonance-test"

@@ -1,9 +1,46 @@
 # 3i. Other settings
 
 This page describes the top-level nodes that the other pages of the
-chapter do not: `gcode-offset`, `exclude-object`, `gcode-macro`,
-`accelerometer` with `resonance-test`, `stepper-mirror` and `plugin`.
+chapter do not: `emergency-stop`, `gcode-offset`, `exclude-object`,
+`gcode-macro`, `accelerometer` with `resonance-test`, `stepper-mirror` and `plugin`.
 Every one of them is optional, and most printers start without any.
+
+## An emergency stop button
+
+```kdl
+emergency-stop "knob" input="main:EXP1.3" trigger="high" pull="up"
+```
+
+This makes a push button wired to a board an
+[emergency stop](06-running-kiseki.md#faults-and-the-emergency-stop). The stop
+button of a display panel is one, if you know which pin of the EXP
+header it uses. You can write several, each with its own name.
+
+`input` is the board and the pin, written as for an
+[endstop](13c-endstops-and-switch-probes.md). `trigger` is the level of
+the pin while the button is pressed:
+
+| button, wired between the pin and GND | write |
+|---|---|
+| opens when pressed (normally closed) | `trigger="high" pull="up"` |
+| closes when pressed (normally open) | `trigger="low" pull="up"` |
+
+If you choose the button, choose a normally closed one. A broken wire or
+a loose plug then stops the printer, and you find out. With a normally
+open button, a broken wire leaves a button that does nothing.
+
+The board watches the button itself, so its own motors and heaters stop
+even when the computer that runs Kiseki has crashed. The other boards are
+stopped by the computer. If it is not running, they stop when their
+[host-loss timeout](03e-devices-and-links.md) ends, unless you have
+turned it off.
+
+To print again, release the button and choose **Recover**, or run
+`ks recover`. While the button is pressed the printer refuses to recover.
+
+The button works from the moment the printer has connected. A board that
+lost power or was reset watches it again after a **Recover**. It does not
+switch off the power: keep the mains switch within reach.
 
 ## Live G-code offset
 

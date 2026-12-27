@@ -565,7 +565,8 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
 
     /// Take M's and H's fault records into L's queue (raise order per
     /// producer; M first). The first `StopMotion` or worse is latched; a
-    /// tick overrun replaces it (the root cause).
+    /// tick overrun replaces it (the root cause), and an emergency stop
+    /// button a `HostLost`.
     pub(crate) fn collect_faults(&mut self, p: &mut LinkPort<'_, M, Q>) {
         loop {
             let (f, from_m) = match p.mfault().pop() {
@@ -582,7 +583,12 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             }
             let at = p.mw().lockout_at();
             let lock = from_m && at != 0 && self.m_popped == at;
-            if lock || (f.severity >= Severity::StopMotion && self.latched.is_none()) {
+            // A button pressed after the host was lost: the host that comes
+            // back takes `HostLost` for harmless, and must hear of the press.
+            let free = self
+                .latched
+                .is_none_or(|l| l.code == FaultCode::HostLost && f.code == FaultCode::StopInput);
+            if lock || (f.severity >= Severity::StopMotion && free) {
                 self.latched = Some(f);
             }
             if self.latched.is_some() {
@@ -923,6 +929,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             let ack = ClearFaultAck {
                 tick: hal.now(),
                 cleared,
+                watched: p.lw().stop_inputs().0,
             };
             self.reply(out, &hdr, ClearFaultEp::RESP_ID, &ack);
         } else if *k == GroupStopTopic::TOPIC_ID {
@@ -1001,6 +1008,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
                     count,
                     levels,
                     configured,
+                    watched: p.lw().stop_inputs().0,
                 },
             );
         } else if *k == InputConfigEp::REQ_ID {
@@ -1530,6 +1538,14 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
             return Err(InputConfigError::Unavailable);
         }
         let bit = 1u32 << r.input;
+        let (mut stop, mut levels) = p.lw().stop_inputs();
+        stop &= !bit;
+        levels &= !bit;
+        if let (Some(_), Some(high)) = (r.pull, r.stop) {
+            stop |= bit;
+            levels |= u32::from(high) << r.input;
+        }
+        p.lw().set_stop_inputs(p.tok(), stop, levels);
         match r.pull {
             Some(_) => self.inputs_configured |= bit,
             None => self.inputs_configured &= !bit,

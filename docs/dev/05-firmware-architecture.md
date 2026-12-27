@@ -149,6 +149,7 @@ bound only for some rows.
 | a thermal fault (H) stops the motors | on the next tick, before any sample | M reads H's stop word at the start of its fast path; H turns the heaters off itself, at once |
 | a motion fault (M) turns the heaters off | at once | M writes the heater pins itself (`heaters_safe`); H disarms the heaters when it next runs |
 | the host is lost (H) | at most 8 ticks after the timeout, the motors one tick later | the `HostWatch` chore, then H's stop word |
+| an emergency stop button is pressed (M) | its filter time (20 ms) plus at most 8 ticks | the `HostWatch` chore calls `MotionCore::watch_stop_inputs`, which raises as any motion fault does |
 | the link is lost (L) | heaters at once, motors on the next tick | L writes the heater pins itself and sets its stop word |
 | a local trigger stops its motors | in the tick that sees it | groups and motors are both M's |
 | a probe sample triggers | on the next tick, one more after a collision | the sequence-locked sample cell |
@@ -211,7 +212,7 @@ faults.
 |---|---|---|---|
 | 0, 4 | `Thermal` | heater deadlines, heater and PWM output switching, reading the ADC task's latest values 64 times a second; every 16th reading, the thermal checks and the report ([chapter 7](07-thermal.md)) | 4 ticks |
 | 1, 5 | `Credits` | `Credit` messages | 4 ticks |
-| 2 | `HostWatch` | the host-loss watchdog | 8 ticks |
+| 2 | `HostWatch` | the host-loss watchdog; before it, M looks at the emergency stop buttons (`watch_stop_inputs`) | 8 ticks |
 | 3 | `Sensors` | sensor sampling and batches | 8 ticks |
 | 6 | `EddyProbeFlush` | eddy probe and accelerometer sample batches | 8 ticks |
 | 7 | `Board` | the board's own item: the supervisor-beat check | 8 ticks |

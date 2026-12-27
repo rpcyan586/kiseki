@@ -6,6 +6,7 @@
 //! motion in toolhead space.
 
 use crate::MachineError;
+use crate::emergency_stop::{Notice, StopBy, StopNotice};
 use crate::kinematics::{Kinematics, KinematicsModel, LinearMap, Unreachable};
 use crate::lookahead::{Cornering, MoveSpec};
 use crate::planner::{self, Phases, Profile};
@@ -898,12 +899,14 @@ pub struct Position {
     pub motors: Vec<MotorPosition>,
 }
 
-/// Configure the input of endstop `e` with its effective pull and verify
+/// Configure the input `e` of an endstop, or of an emergency stop button to
+/// be watched (`stop`: its pressed level), with its effective pull and verify
 /// the device reports it configured (bring-up).
-fn configure_input(
+pub(crate) fn configure_input(
     dev: &mut Device<HubLink>,
     dname: &str,
     e: &kiseki_config::EndstopConfig,
+    stop: Option<bool>,
 ) -> Result<(), MachineError> {
     let pull = Some(match e.pull {
         kiseki_config::Pull::None => kiseki_proto::InputPull::None,
@@ -914,14 +917,22 @@ fn configure_input(
         device: dname.to_string(),
         source,
     };
-    let got = dev.client.configure_input(e.index, pull).map_err(dev_err)?;
+    let got = dev
+        .client
+        .input_config(&kiseki_proto::InputConfig {
+            input: e.index,
+            pull,
+            stop,
+        })
+        .map_err(dev_err)?;
     let levels = dev.client.read_inputs().map_err(dev_err)?;
     let bit = 1u32.checked_shl(u32::from(e.index)).unwrap_or(0);
-    if got != pull || levels.configured & bit == 0 {
+    if got != pull || levels.configured & bit == 0 || (levels.watched & bit != 0) != stop.is_some()
+    {
         return Err(MachineError::MissingResource {
             device: dname.to_string(),
             what: format!(
-                "endstop {} (input {}): the device did not take pull {} (reports {got:?}, configured mask {:#x})",
+                "{} (input {}): the device did not take pull {} (reports {got:?}, configured mask {:#x})",
                 e.name,
                 e.index,
                 e.pull.as_str(),
@@ -1036,6 +1047,7 @@ pub(crate) struct Inner {
     pub abort: Arc<AtomicBool>,
     /// Halts requested and not yet run ([`Machine::halt`]): see [`HaltGate`].
     pub(crate) halt_gate: Arc<HaltGate>,
+    pub(crate) stop_notice: Arc<Notice>,
     /// Measured host time per segment request, for the start lead.
     pub req_cost: Duration,
     /// Per device: last liveness message sent while Faulted.
@@ -1250,7 +1262,7 @@ pub struct Machine {
     cleared_faults: Vec<ClearedFault>,
     warnings: Vec<String>,
     recover_gate: std::sync::Mutex<Option<RecoverGate>>,
-    stop_notice: std::sync::Mutex<Option<StopNotice>>,
+    stop_notice: Arc<Notice>,
 }
 
 /// A halt requested and not yet run (the halt-pending marker), kept apart
@@ -1341,10 +1353,6 @@ impl Drop for HaltPendingHold {
 /// Asked by [`Machine::recover`] under the machine lock before it clears a
 /// fault ([`Machine::set_recover_gate`]). Must not block.
 pub type RecoverGate = Arc<dyn Fn() -> bool + Send + Sync>;
-
-/// Told of an emergency stop that a command of the machine's own user asks
-/// for ([`Machine::set_stop_notice`]). Must not block.
-pub type StopNotice = Arc<dyn Fn() + Send + Sync>;
 
 /// A fault a device still held from an earlier session, cleared by
 /// [`Machine::connect`].
@@ -1650,14 +1658,18 @@ impl Machine {
                 // A fault latched before this session (e.g. `HostLost` after the
                 // previous host went away) would refuse every enable: report
                 // it and clear it.
-                let cleared = dev.client.clear_fault().map_err(|e| MachineError::Device {
-                    device: d.name.clone(),
-                    source: e,
-                })?;
+                let ack = dev
+                    .client
+                    .clear_fault_ack()
+                    .map_err(|e| MachineError::Device {
+                        device: d.name.clone(),
+                        source: e,
+                    })?;
+                let mut cleared = ack.cleared;
                 // A locked-out device answers `None` and sends the fault it
                 // holds again, last (after any raised earlier at boot): name
                 // that one, as the device does.
-                let drained = dev.client.drain_events();
+                let mut drained = dev.client.drain_events();
                 let held = drained.iter().rev().find_map(|e| match e {
                     Event::Fault(f) => lock_out_cause(f).map(|why| (*f, why)),
                     _ => None,
@@ -1668,6 +1680,15 @@ impl Machine {
                         fault,
                         why,
                     });
+                }
+                if ack.watched != 0 {
+                    let again = crate::emergency_stop::unwatch(dev, &d.name, ack.watched)?;
+                    drained.extend(dev.client.drain_events());
+                    // The same press again adds nothing; after a harmless
+                    // `HostLost` or none it is the fault to report.
+                    if cleared.is_none_or(|f| f.code == kiseki_proto::FaultCode::HostLost) {
+                        cleared = again.or(cleared);
+                    }
                 }
                 let before = cleared_faults.len();
                 if let Some(f) = cleared {
@@ -1713,13 +1734,15 @@ impl Machine {
                     })?;
                 group_states.push(st);
             }
-            for e in cfg.axes.iter().filter_map(|a| a.endstop.as_ref()) {
+            let used = cfg.axes.iter().filter_map(|a| a.endstop.as_ref());
+            let buttons = cfg.emergency_stops.iter().map(|b| &b.input);
+            for e in used.chain(buttons) {
                 let ecaps = devs[e.device].info.caps;
                 if e.index >= INPUT_LEVEL_BITS {
                     return Err(MachineError::MissingResource {
                         device: cfg.devices[e.device].name.clone(),
                         what: format!(
-                            "endstop {} is input {}: endstops must be inputs 0..{} (`kiseki/input/levels` reports {} inputs)",
+                            "{} is input {}: endstops and buttons must be inputs 0..{} (`kiseki/input/levels` reports {} inputs)",
                             e.name,
                             e.index,
                             INPUT_LEVEL_BITS - 1,
@@ -1731,15 +1754,15 @@ impl Machine {
                     return Err(MachineError::MissingResource {
                         device: cfg.devices[e.device].name.clone(),
                         what: format!(
-                            "endstop {} is input {}, the device has {} inputs",
+                            "{} is input {}, the device has {} inputs",
                             e.name, e.index, ecaps.inputs
                         ),
                     });
                 }
-                configure_input(&mut devs[e.device], &cfg.devices[e.device].name, e)?;
+                configure_input(&mut devs[e.device], &cfg.devices[e.device].name, e, None)?;
                 if e.floating() {
                     warnings.push(format!(
-                    "endstop {}:{} has no pull anywhere (no resistor on the board, `pull=\"none\"`): an open switch or open-collector probe floats; homing refuses while it reads triggered",
+                    "input {}:{} has no pull anywhere (no resistor on the board, `pull=\"none\"`): an open switch or open-collector probe floats; homing refuses while it reads triggered",
                     cfg.devices[e.device].name, e.name
                 ));
                 }
@@ -1912,6 +1935,9 @@ impl Machine {
                 for (dev, d) in devs.iter_mut().zip(&cfg.devices) {
                     apply_host_timeout(dev, d)?;
                 }
+                for (i, dev) in devs.iter_mut().enumerate() {
+                    crate::emergency_stop::watch_buttons(dev, &cfg, i)?;
+                }
             }
             Ok((motors, peripherals, eddy_probe, load_cells, groups))
         })();
@@ -1925,6 +1951,7 @@ impl Machine {
         let devs = std::mem::take(&mut started.devs);
         let abort = Arc::new(AtomicBool::new(false));
         let halt_gate = Arc::new(HaltGate::default());
+        let stop_notice = Arc::new(Notice::default());
         let activity = Arc::new(crate::idle::Activity::default());
         let n = devs.len();
         let n_motors = motors.len();
@@ -1986,6 +2013,7 @@ impl Machine {
                 clock_samples: 0,
                 abort: abort.clone(),
                 halt_gate: halt_gate.clone(),
+                stop_notice: stop_notice.clone(),
                 req_cost: Duration::from_millis(2),
                 last_alive: vec![clock.now(); n],
                 link_stats: vec![None; n],
@@ -2079,7 +2107,7 @@ impl Machine {
             cleared_faults,
             warnings,
             recover_gate: std::sync::Mutex::new(None),
-            stop_notice: std::sync::Mutex::new(None),
+            stop_notice,
         })
     }
 
@@ -2098,14 +2126,13 @@ impl Machine {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = gate;
     }
 
-    /// Install what [`Machine::emergency_stop`] tells before it halts: an
-    /// owner that latches its emergency stop (the daemon) latches this one
-    /// too.
+    /// Install what an emergency stop from inside the machine tells
+    /// ([`Machine::emergency_stop`] before it halts, a button's press as the
+    /// machine faults on it, possibly under the machine lock): an owner
+    /// that latches its emergency stop (the daemon) latches this one too. A
+    /// press from before is told at once.
     pub fn set_stop_notice(&self, notice: Option<StopNotice>) {
-        *self
-            .stop_notice
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = notice;
+        self.stop_notice.set(notice);
     }
 
     /// [`Machine::connect`] then [`Machine::configure`], then the host-loss
@@ -2144,12 +2171,18 @@ impl Machine {
         }
     }
 
-    /// Set every device's host-loss timeout from the config.
+    /// Set every device's host-loss timeout from the config, and have it
+    /// watch its emergency stop buttons.
     fn apply_host_timeouts(&self) -> Result<(), MachineError> {
         let mut g = lock(&self.inner);
         let cfg = g.cfg.clone();
         for (dev, d) in g.devs.iter_mut().zip(&cfg.devices) {
             apply_host_timeout(dev, d)?;
+        }
+        // Last: a button held now faults the machine as a press does, and
+        // no step of the bring-up meets the latched device.
+        for (i, dev) in g.devs.iter_mut().enumerate() {
+            crate::emergency_stop::watch_buttons(dev, &cfg, i)?;
         }
         Ok(())
     }
@@ -4364,6 +4397,12 @@ impl Machine {
         let mut g = lock(&self.inner);
         // A halt requested and not yet run comes first: no recover now.
         g.recover_halt_point()?;
+        if matches!(
+            g.state,
+            State::Faulted(_) | State::Connected | State::Configured | State::Ready
+        ) {
+            g.stop_buttons_released()?;
+        }
         match g.state {
             State::Faulted(_) => {}
             State::Connected | State::Configured | State::Ready => {
@@ -4381,11 +4420,22 @@ impl Machine {
                             source: e,
                         })?;
                     if let Some(f) = f {
+                        // Pressed since the check: this recover does not undo
+                        // it, whether or not its fault record arrived.
+                        if f.code == kiseki_proto::FaultCode::StopInput {
+                            let _ = g.devs[i].client.take_stop_pressed();
+                            let l = g.button_pressed(i, f.detail);
+                            return Err(g.fault_lost(l));
+                        }
                         found.get_or_insert(format!(
                             "device `{dn}` fault {:?} ({:?}, {:?})",
                             f.code, f.source, f.severity
                         ));
                     }
+                }
+                // Pressed behind another fault.
+                if let Some(l) = g.stop_pressed() {
+                    return Err(g.fault_lost(l));
                 }
                 match found {
                     Some(reason) => g.fault(reason),
@@ -4596,14 +4646,7 @@ impl Machine {
     /// a batch): the owner is told ([`Machine::set_stop_notice`]), then
     /// [`Machine::halt`], with its precondition.
     pub fn emergency_stop(&self, reason: &str) {
-        let notice = self
-            .stop_notice
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(tell) = notice {
-            tell();
-        }
+        self.stop_notice.tell(StopBy::Gcode);
         self.halt(reason);
     }
 
@@ -5912,6 +5955,8 @@ impl Inner {
     pub(crate) fn service(&mut self, skip_events: &[usize]) -> Result<(), Lost> {
         if matches!(self.state, State::Faulted(_)) {
             let replies = self.liveness();
+            // Told to the owner; the machine keeps its first fault.
+            let _ = self.stop_pressed();
             self.faulted_release_check(&replies);
             // Readings and monitoring go on; heaters stay off (no control,
             // duty 0 only: liveness traffic never re-enables one).
@@ -5919,6 +5964,10 @@ impl Inner {
             return Ok(());
         }
         self.reset_faulted_release();
+        // A press whose fault event another reader took.
+        if let Some(l) = self.stop_pressed() {
+            return Err(l);
+        }
         self.thermal_pass()?;
         if !matches!(
             self.state,
@@ -6263,6 +6312,8 @@ impl Inner {
     /// first and only their replies are awaited. Returns the error to hand
     /// back.
     pub(crate) fn fault_lost(&mut self, l: Lost) -> MachineError {
+        // Whatever ended because a button was pressed says so.
+        let l = self.stop_pressed().unwrap_or(l);
         if !matches!(self.state, State::Shutdown) {
             // Heaters off on ANY machine fault, before the halts.
             self.heaters_off();
@@ -6486,6 +6537,10 @@ impl Inner {
                     source: e,
                 })?;
             self.devs[i].client.drain_events();
+        }
+        // Pressed since the check: latched again on its device.
+        if let Some(l) = self.stop_pressed() {
+            return Err(l.into());
         }
         let mut enabled = 0;
         let mut configured = true;

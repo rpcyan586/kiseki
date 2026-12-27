@@ -65,6 +65,28 @@ pub(crate) enum MotionCmd {
     MotorGroupGet(Header),
 }
 
+/// The emergency stop buttons (`docs/protocol.md` "Inputs"; which inputs
+/// they are, L publishes).
+#[derive(Debug)]
+struct StopWatch {
+    /// Up on a look that finds a button pressed, down on any other, within
+    /// `0..=looks`: interference delays a press, and cannot restart it.
+    count: u16,
+    /// The count of [`STOP_INPUT_MS`].
+    looks: u16,
+    /// `count` reached `looks`, and not 0 since.
+    held: bool,
+    /// The fault is raised; the release or a `ClearFault` re-arms it.
+    raised: bool,
+}
+
+/// Looks ([`crate::Chore::HostWatch`]) in [`STOP_INPUT_MS`], at least 2.
+fn stop_looks(motion_tick_ticks: u32, tick_rate_hz: u32) -> u16 {
+    let look = crate::chore_spacing(crate::Chore::HostWatch).saturating_mul(motion_tick_ticks);
+    let hold = (tick_rate_hz / 1000).saturating_mul(STOP_INPUT_MS);
+    hold.checked_div(look).unwrap_or(0).clamp(2, 60_000) as u16
+}
+
 /// The motor groups as M holds them (`docs/protocol.md`
 /// "Motor groups"): which are joined, and per joined member other than
 /// its leader (a **follower**) its leader and its offset `K` in whole
@@ -212,6 +234,8 @@ pub struct MotionCore<const M: usize, const Q: usize, const P: usize> {
     stage_rr: u8,
     /// Motor groups (all split at boot).
     mg: MotorGroups<M>,
+    /// Emergency stop buttons (none at boot).
+    stop_watch: StopWatch,
     /// [`crate::Config::max_steps_per_tick`]: the limit reported for an
     /// image without motor groups, and where the board gives none.
     max_steps: u8,
@@ -252,6 +276,12 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
             catch_up_capped: 0,
             stage_rr: 0,
             mg: MotorGroups::SPLIT,
+            stop_watch: StopWatch {
+                count: 0,
+                looks: stop_looks(motion_tick_ticks, tick_rate_hz),
+                held: false,
+                raised: false,
+            },
             max_steps,
         }
     }
@@ -724,6 +754,8 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                 if !self.locked_out {
                     self.fault = None;
                     p.mw().set_latched(p.tok(), false);
+                    // Still held: the next look raises it again.
+                    self.stop_watch.raised = false;
                 }
             }
             MotionCmd::LockOut(f) => self.lock_out(hal, p, f),
@@ -1092,6 +1124,47 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
         }
         p.push_fault(f);
         self.publish_summary(p);
+    }
+
+    /// Look at the emergency stop buttons (with [`crate::Chore::HostWatch`],
+    /// so nothing on the fast path). Depends on nothing the host or the
+    /// link does.
+    #[inline(never)]
+    pub(crate) fn watch_stop_inputs<H: MotionHal>(
+        &mut self,
+        hal: &mut H,
+        p: &mut MotionPort<'_, M, Q>,
+        now: Tick,
+    ) {
+        let (mut left, high) = p.lw().stop_inputs();
+        let mut pressed = 0u32;
+        while left != 0 {
+            let bit = left & left.wrapping_neg();
+            left ^= bit;
+            if hal.read_input(bit.trailing_zeros() as u8) == (high & bit != 0) {
+                pressed |= bit;
+            }
+        }
+        let w = &mut self.stop_watch;
+        if pressed != 0 {
+            w.count = w.count.saturating_add(1).min(w.looks);
+            w.held |= w.count == w.looks;
+        } else {
+            w.count = w.count.saturating_sub(1);
+            w.held &= w.count != 0;
+            w.raised &= w.held;
+        }
+        if w.held && !w.raised && pressed != 0 {
+            w.raised = true;
+            let f = Fault {
+                source: FaultSource::System,
+                code: FaultCode::StopInput,
+                severity: Severity::StopMotion,
+                tick: now,
+                detail: pressed,
+            };
+            self.raise(hal, p, f);
+        }
     }
 
     /// Board code: the motion interrupt overran its budget.

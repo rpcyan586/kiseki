@@ -33,6 +33,7 @@ mod determinism;
 mod driver_reg;
 mod eddy_guard;
 mod eddy_probe;
+mod emergency_stop;
 mod extruder;
 mod failed_bringup;
 mod faulted_release;

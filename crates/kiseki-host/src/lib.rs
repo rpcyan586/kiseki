@@ -339,6 +339,10 @@ pub struct Client<L> {
     /// taken ([`Client::take_keepalive_lost`]): kept apart from the events,
     /// which the operation that ends on the fault does not read to the end.
     keepalive_lost: Option<GroupStopped>,
+    /// The inputs of the newest `StopInput` fault, until taken
+    /// ([`Client::take_stop_pressed`]): kept apart from the events, which
+    /// many loops drain and discard.
+    stop_pressed: Option<u32>,
     /// The newest `kiseki/link/stats` reply nobody waited for (a
     /// fire-and-forget read), until taken ([`Client::take_link_stats`]):
     /// kept apart from the events, which many loops drain and discard.
@@ -369,6 +373,7 @@ where
             step_both_edges: None,
             session: false,
             keepalive_lost: None,
+            stop_pressed: None,
             link_stats: None,
             thermal: VecDeque::new(),
             eddy_probe: VecDeque::new(),
@@ -387,6 +392,12 @@ where
     /// took, the last one's tick, the deadline).
     pub fn take_keepalive_lost(&mut self) -> Option<GroupStopped> {
         self.keepalive_lost.take()
+    }
+
+    /// The pressed inputs (bit `i` = input `i`) of the newest
+    /// [`FaultCode::StopInput`] fault received since the last call.
+    pub fn take_stop_pressed(&mut self) -> Option<u32> {
+        self.stop_pressed.take()
     }
 
     /// The newest `kiseki/link/stats` reply received for a request sent
@@ -506,7 +517,10 @@ where
         };
         let (hdr, body) = split(&buf[..n]).map_err(HostError::Encode)?;
         if hdr.key == FaultTopic::TOPIC_ID {
-            let f = decode(body).map_err(|_| HostError::Decode("Fault"))?;
+            let f: Fault = decode(body).map_err(|_| HostError::Decode("Fault"))?;
+            if f.code == FaultCode::StopInput {
+                self.stop_pressed = Some(f.detail);
+            }
             self.push_event(Event::Fault(f));
         } else if hdr.key == CreditTopic::TOPIC_ID {
             let c = decode(body).map_err(|_| HostError::Decode("Credit"))?;
@@ -926,7 +940,12 @@ where
     /// Clear the latched fault and re-arm the device; returns what was
     /// cleared.
     pub fn clear_fault(&mut self) -> Result<Option<Fault>, HostError> {
-        Ok(self.request::<ClearFaultEp>(&ClearFault)?.cleared)
+        Ok(self.clear_fault_ack()?.cleared)
+    }
+
+    /// [`Client::clear_fault`] with the device's whole answer.
+    pub fn clear_fault_ack(&mut self) -> Result<ClearFaultAck, HostError> {
+        self.request::<ClearFaultEp>(&ClearFault)
     }
 
     /// Energise (`true`) or release a motor's driver. Before the first step
@@ -958,12 +977,22 @@ where
         input: u8,
         pull: Option<InputPull>,
     ) -> Result<Option<InputPull>, HostError> {
-        self.request::<InputConfigEp>(&InputConfig { input, pull })?
-            .map_err(|e| {
-                HostError::Invalid(format!(
-                    "input {input}: configuration {pull:?} rejected ({e:?})"
-                ))
-            })
+        self.input_config(&InputConfig {
+            input,
+            pull,
+            stop: None,
+        })
+    }
+
+    /// Configure digital input `c.input`, possibly as an emergency stop
+    /// button. Returns the pull in force.
+    pub fn input_config(&mut self, c: &InputConfig) -> Result<Option<InputPull>, HostError> {
+        let InputConfig { input, pull, .. } = *c;
+        self.request::<InputConfigEp>(c)?.map_err(|e| {
+            HostError::Invalid(format!(
+                "input {input}: configuration {pull:?} rejected ({e:?})"
+            ))
+        })
     }
 
     /// Take the thermal reports received so far (oldest first; at most

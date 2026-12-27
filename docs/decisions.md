@@ -689,6 +689,9 @@ How-to and flags: `docs/user/04-building-firmware.md`,
   thread halts the machine and exits, except in the monitor feed (shares
   no lock with the machine): logged, feed off, printing continues (user,
   2026-11-30, 2026-12-01, 2026-12-11).
+- An emergency stop button is watched by the device it is wired to, which
+  stops itself without the host; the press latches as `M112` does (user,
+  2026-12-26).
 - Remote access assumes a trusted intranet: no TLS; the Unix socket by
   file mode, never a token; a non-loopback bind always with a token
   (named tokens in a file) or the password, loopback may.

@@ -468,6 +468,9 @@ pub struct ClearFaultAck {
     pub tick: Tick,
     /// The fault that was latched, if any.
     pub cleared: Option<Fault>,
+    /// Bit `i` = input `i` is watched as an emergency stop button
+    /// ([`InputConfig::stop`]): one still held raises its fault again.
+    pub watched: u32,
 }
 
 // ---------------------------------------------------------------- motor enable
@@ -1296,7 +1299,19 @@ pub struct InputConfig {
     pub input: u8,
     /// Pull to apply, or `None` to release.
     pub pull: Option<InputPull>,
+    /// `Some(level)`: the input is an emergency stop button, pressed at that
+    /// level (`true`: high). The device then watches it by itself, whatever
+    /// the host and the link do; pressed for [`STOP_INPUT_MS`] it raises
+    /// [`FaultCode::StopInput`]. The watch outlives a halt, a cleared fault
+    /// and a lost host, and ends when the input is configured again without
+    /// it or released.
+    pub stop: Option<bool>,
 }
+
+/// How long an emergency stop button must read pressed, in ms: longer than
+/// a contact bounces and than an interference pulse lasts, far below what a
+/// person notices.
+pub const STOP_INPUT_MS: u32 = 20;
 
 /// Why an [`InputConfigEp`] request was rejected.
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1744,6 +1759,9 @@ pub struct InputLevels {
     pub levels: u32,
     /// Bit `i` = input `i` is configured ([`InputConfigEp`]).
     pub configured: u32,
+    /// Bit `i` = input `i` is watched as an emergency stop button
+    /// ([`InputConfig::stop`]).
+    pub watched: u32,
 }
 
 /// Reply to [`GroupDisarmEp`]: what happened to that arming on this device.
@@ -3257,6 +3275,10 @@ pub enum FaultCode {
     /// reached its `limit` (either direction): the group stopped,
     /// `StopMotion`. `detail` = `|filtered - tare|` in counts.
     LoadCellForceLimit,
+    /// An emergency stop button is pressed ([`InputConfig::stop`]): `System`,
+    /// `StopMotion`, `detail` = the pressed inputs (bit `i` = input `i`).
+    /// Raised again after a `ClearFault` while the button is still held.
+    StopInput,
 }
 
 /// [`FaultCode::InternalError`] cause (bits 31..16 of `detail`): a motion
@@ -4017,6 +4039,7 @@ mod tests {
         let cleared = ClearFaultAck {
             tick: u32::MAX,
             cleared: Some(fault),
+            watched: u32::MAX,
         };
         assert!(encode(&mut buf, ClearFaultEp::RESP_ID, 0, &cleared).is_ok());
         let pos: PositionResult = Ok(PositionReport {

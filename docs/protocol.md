@@ -222,12 +222,12 @@ in "Host liveness" below.
 | 07 | `kiseki/motion/end` | `EnqueueSegment` | same |
 | 08 | `kiseki/motion/pos` | `GetPosition { motor }` | `Result<PositionReport, MotorError>` |
 | 09 | `kiseki/halt` | `Halt` | `HaltAck { tick }` |
-| 0a | `kiseki/fault/clear` | `ClearFault` | `ClearFaultAck { tick, cleared: Option<Fault> }` |
+| 0a | `kiseki/fault/clear` | `ClearFault` | `ClearFaultAck { tick, cleared: Option<Fault>, watched }` |
 | 0b | `kiseki/group/join` | `GroupJoin { group, motors, keepalive_ticks }` | `Result<(), GroupError>` |
 | 0c | `kiseki/trigger/arm` | `TriggerArm { group, condition, alive_ticks }` | `Result<ArmAck { tick }, GroupError>` |
 | 0d | `kiseki/group/disarm` | `GroupRef` | `DisarmAck { triggered, stopped, max_lag }` |
 | 0e | `kiseki/group/list` | `()` | `GroupList` |
-| 0f | `kiseki/input/levels` | `()` | `InputLevels { count, levels, configured }` |
+| 0f | `kiseki/input/levels` | `()` | `InputLevels { count, levels, configured, watched }` |
 | 10 | `kiseki/motor/enable` | `MotorEnable { motor, enable }` | `Result<EnableAck { since, enabled }, EnableError>` |
 | 11 | `kiseki/driver/info` | `u8` | `Result<DriverInfo, DriverError>` |
 | 12 | `kiseki/driver/reg` | `DriverReg { motor, reg, write: Option<u32> }` | `Result<u32, DriverError>` |
@@ -236,7 +236,7 @@ in "Host liveness" below.
 | 1d | `kiseki/chip-id` (frozen) | `()` | `ChipId { uid_hash }` |
 | 1e | `kiseki/bootloader/enter` (frozen) | `BootloaderEnter { magic }` | `Result<BootloaderAck, BootloaderError>` |
 | 1f | `kiseki/system/info` | `()` | `SystemInfo { bootloader, reset_cause, watchdog, bench }` |
-| 20 | `kiseki/input/cfg` | `InputConfig { input, pull }` | `Result<Option<InputPull>, InputConfigError>` |
+| 20 | `kiseki/input/cfg` | `InputConfig { input, pull, stop }` | `Result<Option<InputPull>, InputConfigError>` |
 | 21 | `kiseki/system/timing` | `TimingReq { page, reset }` | `Result<TimingPage, TimingError>` |
 | 22 | `kiseki/link/stats` | `()` | `LinkStats { line_overrun, line_framing, line_noise, line_parity, rx_overruns, frames_dropped, rx_bad, alive_unmatched, rx_gap_max }` |
 | 24 | `kiseki/motor-group/set` | `MotorGroupSet { group, joined, invert }` | `Result<MotorGroupState, MotorGroupError>` |
@@ -368,9 +368,18 @@ The stop-group relay uses topics so it is fire-and-forget; semantics,
   unconfigured input is `GroupError::InputNotConfigured`. The index is the
   device's input table ([board-definition.md](board-definition.md) "Pulls
   and the input table"), guarded by the build hash.
+- `stop: Some(level)` in `kiseki/input/cfg` makes the input an emergency
+  stop button, pressed at that level (`true`: high). The device looks at
+  its buttons every 8 motion ticks (the `HostWatch` housekeeping item): a
+  count goes up on a look that finds one pressed and down on any other. At
+  20 ms of looks (`STOP_INPUT_MS`) it raises `StopInput` (`System`,
+  `StopMotion`, detail = the pressed inputs), once per press, and again
+  after a `ClearFault` while the button is still held. The watch needs no
+  message from the host and outlives a halt, a clear and host loss; it
+  ends when the input is configured without `stop` or released.
 - `kiseki/input/levels`: bit i of `levels` = input i reads high (0 when
-  not configured), bit i of `configured` = configured. For endstop
-  polarity checks.
+  not configured), bit i of `configured` = configured, bit i of
+  `watched` = an emergency stop button. For endstop polarity checks.
 
 ### Load cell
 
@@ -769,6 +778,9 @@ Design and safety argument: [thermal.md](thermal.md).
   start the motor's position is not the one the segment was validated
   against ([motion.md](motion.md) "Validation at enqueue"). Defensive; no
   known path leads here.
+- `StopInput` (`System`, `StopMotion`, detail = pressed inputs): an
+  emergency stop button ("Inputs"). It replaces a latched `HostLost`,
+  which a returning host takes for harmless.
 - `SupervisorLost` / `MotionStalled` (`System`, `StopMotion`): board code
   saw the executor or the motion tick stall; heaters disarmed.
 - **Lock-outs** (`System`, `Shutdown`): latched until reset, `ClearFault`
@@ -812,7 +824,8 @@ Design and safety argument: [thermal.md](thermal.md).
 - `group/disarm` of an arming whose motors still move stops them. A
   trigger stop is not a fault: the group's motors stop, their queues are
   discarded, and they take no new stream until disarmed.
-- `kiseki/fault/clear` re-arms and returns the cleared fault.
+- `kiseki/fault/clear` re-arms and returns the cleared fault and the
+  inputs watched as emergency stop buttons.
 - After a halt the host re-anchors: it reads the position and starts a new
   stream from it.
 - Halts go through the host; there is no CAN stop broadcast (`0x000` is

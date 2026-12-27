@@ -1597,6 +1597,10 @@ impl SimPrinter {
             };
             handles[es.device].set_input(usize::from(es.index), source);
         }
+        // Buttons at rest; a test presses one.
+        for b in cfg.emergency_stops.iter().map(|b| &b.input) {
+            handles[b.device].set_input(usize::from(b.index), InputSource::Level(!b.active_high));
+        }
         let mut eddy_probe = None;
         let min_nozzle = Arc::new(Mutex::new(f64::INFINITY));
         if let Some(p) = &cfg.eddy_probe {

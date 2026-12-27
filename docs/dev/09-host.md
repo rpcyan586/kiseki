@@ -897,7 +897,10 @@ has succeeded. While it is set, nothing but `machine.recover` is queued,
 the machine refuses every other recover (an `M999` in a job file, say),
 and a machine that appears at bring-up is halted at once. The latch is
 kept on disk (`estop-latched` in the printer's state directory), so it
-spans restarts. SIGUSR1 is an emergency stop too.
+spans restarts. SIGUSR1 is an emergency stop too, and so is a press of a
+button (`emergency-stop`): its device stops itself, the machine faults and
+halts the others (`emergency_stop.rs`), and the stop notice brings the
+latch to the intake.
 
 So is the G-code `M112`, in one of two ways. A `gcode.run` with that line
 (`Call::is_estop`) is taken by the intake as an `estop`, before any check

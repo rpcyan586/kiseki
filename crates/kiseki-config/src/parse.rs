@@ -52,6 +52,7 @@ pub(crate) enum Top {
     /// `rtd`.
     Rtd(crate::rtd::RawRtd),
     LoadCell(crate::load_cell::RawLoadCell),
+    EmergencyStop(crate::RawEmergencyStop),
     ResonanceTest(crate::accelerometer::RawResonanceTest),
     StepperMirror(crate::stepper_mirror::RawStepperMirror),
     /// A named node a firmware build does not read: kept by name only, so the
@@ -107,12 +108,13 @@ pub(crate) const NAMED_TYPES: &[&str] = &[
     "accelerometer",
     "rtd",
     "load-cell",
+    "emergency-stop",
     "toolhead",
     crate::macros::NODE,
     crate::plugin::NODE,
 ];
 
-pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, quad-gantry-level, bed-mesh, gcode-offset, exclude-object, accelerometer, rtd, load-cell, resonance-test, stepper-mirror, gcode-macro, plugin";
+pub(crate) const TOP_TYPES: &str = "format-version, include, remove, machine, device, stepper, kinematics, axis, bed-bounds, heater, temperature-sensor, fan, led, neopixel, toolhead, i2c-bus, spi-bus, eddy-probe, probing, z-tilt, quad-gantry-level, bed-mesh, gcode-offset, exclude-object, accelerometer, rtd, load-cell, emergency-stop, resonance-test, stepper-mirror, gcode-macro, plugin";
 
 /// Top-level node types of the planned vocabulary that this format version
 /// does not have yet (reported as such rather than as typos).
@@ -613,6 +615,23 @@ fn parse_top(ctx: &mut Ctx<'_>, node: &KdlNode, mode: Mode) -> Option<Item> {
             let name = name_arg(ctx, node)?;
             let l = crate::load_cell::load_cell(ctx, node, name.clone())?;
             ("load-cell", Some(name), Top::LoadCell(l))
+        }
+        "emergency-stop" => {
+            shape(ctx, node, 1, &["input", "trigger", "pull"], false);
+            let name = name_arg(ctx, node)?;
+            let input = req(ctx, node, "input").and_then(|e| reference(ctx, e));
+            let trigger = trigger_level(ctx, node);
+            let pull = pull(ctx, node);
+            let s = crate::RawEmergencyStop {
+                name: name.clone(),
+                input: RawEndstop {
+                    input: input?,
+                    active_high: trigger?,
+                    pull: pull?,
+                    min_duration_us: 0.0,
+                },
+            };
+            ("emergency-stop", Some(name), Top::EmergencyStop(s))
         }
         "resonance-test" => {
             shape(ctx, node, 0, &[], true);
@@ -2317,16 +2336,15 @@ fn axis(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<RawAxis> {
     ok.then_some(a)
 }
 
-/// `endstop "<device>:<input>" trigger="low"|"high" pull=... min-duration-us=...`
-/// on an `axis`.
-fn endstop(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<RawEndstop> {
-    shape(ctx, c, 1, &["trigger", "pull", "min-duration-us"], false);
-    let input = arg(ctx, c, 0, "the input reference").and_then(|e| reference(ctx, e));
-    let trig = match req(ctx, c, "trigger") {
-        Some(e) => v_enum(ctx, e, &[("high", true), ("low", false)]),
-        None => None,
-    };
-    let pull = match prop(c, "pull") {
+/// `trigger="low"|"high"` (required): the level is high.
+fn trigger_level(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<bool> {
+    let e = req(ctx, c, "trigger")?;
+    v_enum(ctx, e, &[("high", true), ("low", false)])
+}
+
+/// `pull="none"|"up"|"down"`: `Some(None)` when not written.
+fn pull(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<Option<Pull>> {
+    match prop(c, "pull") {
         None => Some(None),
         Some(e) => v_enum(
             ctx,
@@ -2334,7 +2352,16 @@ fn endstop(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<RawEndstop> {
             &[("none", Pull::None), ("up", Pull::Up), ("down", Pull::Down)],
         )
         .map(Some),
-    };
+    }
+}
+
+/// `endstop "<device>:<input>" trigger="low"|"high" pull=... min-duration-us=...`
+/// on an `axis`.
+fn endstop(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<RawEndstop> {
+    shape(ctx, c, 1, &["trigger", "pull", "min-duration-us"], false);
+    let input = arg(ctx, c, 0, "the input reference").and_then(|e| reference(ctx, e));
+    let trig = trigger_level(ctx, c);
+    let pull = pull(ctx, c);
     let dur = match prop(c, "min-duration-us") {
         None => Some(0.0),
         Some(e) => match v_finite(ctx, e) {

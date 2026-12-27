@@ -701,6 +701,10 @@ pub(crate) struct LinkWords<const M: usize> {
     /// Segments pushed (wrapping): M scans for stream starts when it moves.
     pushes: AtomicU32,
     inputs_configured: AtomicU32,
+    /// Inputs that are emergency stop buttons, and the level of each when
+    /// pressed (bit per input).
+    stop_inputs: AtomicU32,
+    stop_levels: AtomicU32,
     /// Per motor bit (< 8): a register bus and not configured.
     gated: AtomicU8,
     eddy_probes: [SeqCell<6>; MAX_EDDY_PROBES],
@@ -728,6 +732,8 @@ impl<const M: usize> LinkWords<M> {
             covered_kick: [const { AtomicU32::new(0) }; M],
             pushes: AtomicU32::new(0),
             inputs_configured: AtomicU32::new(0),
+            stop_inputs: AtomicU32::new(0),
+            stop_levels: AtomicU32::new(0),
             gated: AtomicU8::new(0),
             eddy_probes: [const { SeqCell::new() }; MAX_EDDY_PROBES],
             load_cells: [const { SeqCell::new() }; MAX_LOAD_CELLS],
@@ -839,6 +845,16 @@ impl<const M: usize> LinkWords<M> {
         let c = self.pushes.load(Ordering::Relaxed);
         self.pushes.store(c.wrapping_add(1), Ordering::Release);
         bump_news(&self.news_m);
+    }
+    /// The emergency stop buttons and the level of each when pressed.
+    pub(crate) fn stop_inputs(&self) -> (u32, u32) {
+        let inputs = self.stop_inputs.load(Ordering::Acquire);
+        (inputs, self.stop_levels.load(Ordering::Relaxed))
+    }
+    /// The levels first: M never sees a new button with an old level.
+    pub(crate) fn set_stop_inputs(&self, _: LW<'_>, inputs: u32, levels: u32) {
+        self.stop_levels.store(levels, Ordering::Relaxed);
+        self.stop_inputs.store(inputs, Ordering::Release);
     }
     pub(crate) fn set_inputs_configured(&self, _: LW<'_>, v: u32) {
         self.inputs_configured.store(v, Ordering::Release);

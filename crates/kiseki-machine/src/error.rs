@@ -41,6 +41,17 @@ pub enum MachineError {
         "recover refused: an emergency stop is latched; it needs a recover requested after the stop"
     )]
     RecoverRefused,
+    /// A recover while an emergency stop button is held: the machine stays
+    /// as it is.
+    #[error(
+        "recover refused: the emergency stop button `{button}` ({input}) is pressed; release it first (a cut wire can read as pressed too)"
+    )]
+    StopButtonHeld {
+        /// The button's name.
+        button: String,
+        /// Its input, `<device>:<input>`.
+        input: String,
+    },
     /// A device request failed.
     #[error("device `{device}`: {source}")]
     Device {

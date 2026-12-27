@@ -995,6 +995,7 @@ fn trigger_setup(h: &mut Host<'_>, alive: u32, g2: bool) {
         &InputConfig {
             input: 0,
             pull: Some(InputPull::Up),
+            stop: None,
         },
     );
     let groups: &[(GroupRef, u8)] = if g2 {

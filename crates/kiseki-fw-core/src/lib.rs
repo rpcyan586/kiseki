@@ -1304,9 +1304,12 @@ impl<H: Hal, const M: usize, const Q: usize, const P: usize> Device<H, M, Q, P> 
             Chore::Board => return false,
             Chore::Thermal => self.h.run_thermal(&mut self.hal, &mut self.sh.house(), now),
             Chore::Credits => self.h.flush_credits(&mut self.sh.house()),
-            Chore::HostWatch => self
-                .h
-                .run_host_watch(&mut self.hal, &mut self.sh.house(), now),
+            Chore::HostWatch => {
+                self.m
+                    .watch_stop_inputs(&mut self.hal, &mut self.sh.motion(), now);
+                self.h
+                    .run_host_watch(&mut self.hal, &mut self.sh.house(), now);
+            }
             Chore::Sensors => self.h.run_sensors(&mut self.hal, &mut self.sh.house(), now),
         }
         // Only H ran: settle what it handed over. (`true`: see

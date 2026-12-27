@@ -995,6 +995,48 @@ fn stepper_role_mapping() {
 }
 
 #[test]
+fn emergency_stop_buttons() {
+    let with = |line: &str| format!("{MIN}\n{line}\n");
+    let src = with("emergency-stop \"knob\" input=\"main:EXP1.3\" trigger=\"high\" pull=\"up\"");
+    let c = load("stop", &[("p.kdl", &src)]).unwrap();
+    let [b] = &c.emergency_stops[..] else {
+        panic!("{:?}", c.emergency_stops);
+    };
+    assert_eq!((b.name.as_str(), b.input.name.as_str()), ("knob", "EXP1.3"));
+    assert_eq!((b.input.pull, b.input.active_high), (Pull::Up, true));
+    assert!(
+        c.summary().contains("emergency stop `knob`: main:EXP1.3"),
+        "{}",
+        c.summary()
+    );
+    // Nothing pulls the line: a warning.
+    let src = with("emergency-stop \"knob\" input=\"main:EXP1.3\" trigger=\"high\"");
+    let c = load("stop-float", &[("p.kdl", &src)]).unwrap();
+    assert!(
+        c.warnings
+            .iter()
+            .any(|w| w.message.contains("emergency-stop `EXP1.3` has no pull")),
+        "{:?}",
+        c.warnings
+    );
+    // An endstop's pin, no level, no such input.
+    for (line, want) in [
+        (
+            "emergency-stop \"knob\" input=\"main:Z-STOP\" trigger=\"high\"",
+            "is used twice: by the emergency stop button `knob` and by the endstop of axis Z",
+        ),
+        ("emergency-stop \"knob\" input=\"main:EXP1.3\"", "trigger"),
+        (
+            "emergency-stop \"knob\" input=\"main:NOPE\" trigger=\"low\"",
+            "emergency-stop `main:NOPE`",
+        ),
+    ] {
+        let e = errors("stop-bad", &[("p.kdl", &with(line))]);
+        assert!(has(&e, want), "{line}: {e:?}");
+    }
+}
+
+#[test]
 fn endstop_inputs_and_pulls() {
     // Header pin, raw pin alias, pull override and board default.
     let src = MIN

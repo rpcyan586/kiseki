@@ -33,6 +33,7 @@ pub mod bridge;
 pub mod contain;
 pub mod devices;
 mod driver_reg;
+pub mod emergency_stop;
 mod error;
 mod gantry_level;
 mod guard;
@@ -106,6 +107,7 @@ pub use eddy_probe::{
     EddyProbeCalibrationReport, EddyProbeMeasurement, EddyProbeSessionInfo, EddyProbeStatus,
     SweepEvent,
 };
+pub use emergency_stop::{StopBy, StopNotice};
 pub use error::MachineError;
 pub use guard::{
     GUARD_HEIGHT_MAX, GUARD_LIFT_MARGIN, GuardReading, GuardStop, GuardedTravel, KEEP_HOMED_SPEED,

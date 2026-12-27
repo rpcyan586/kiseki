@@ -147,6 +147,7 @@ fn dev() -> Dev {
         d.configure_input(InputConfig {
             input,
             pull: Some(InputPull::Up),
+            stop: None,
         })
         .unwrap();
     }
@@ -806,7 +807,8 @@ fn inputs_must_be_configured_before_read_or_arm() {
     assert_eq!(
         d.configure_input(InputConfig {
             input: 1,
-            pull: None
+            pull: None,
+            stop: None
         }),
         Ok(None)
     );
@@ -819,7 +821,8 @@ fn inputs_must_be_configured_before_read_or_arm() {
     assert_eq!(
         d.configure_input(InputConfig {
             input: 2,
-            pull: Some(InputPull::Down)
+            pull: Some(InputPull::Down),
+            stop: None
         }),
         Err(InputConfigError::NoSuchInput)
     );
@@ -831,6 +834,7 @@ fn inputs_must_be_configured_before_read_or_arm() {
         &InputConfig {
             input: 1,
             pull: Some(InputPull::Down),
+            stop: None,
         },
     );
     assert_eq!(r, Ok(Some(InputPull::Down)));
@@ -839,7 +843,8 @@ fn inputs_must_be_configured_before_read_or_arm() {
     assert_eq!(
         d.configure_input(InputConfig {
             input: 1,
-            pull: None
+            pull: None,
+            stop: None
         }),
         Err(InputConfigError::Armed)
     );
@@ -1218,4 +1223,157 @@ fn lag_while_armed_is_reported_in_the_disarm() {
     let a = disarm(&mut d, G);
     assert_eq!(a.max_lag, 1160 - 1120);
     assert!(a.triggered.is_none());
+}
+
+/// Runs `n` motion ticks and takes the faults published.
+fn ticks(d: &mut Dev, n: u32) -> Vec<Fault> {
+    let mut out = Out::default();
+    for _ in 0..n {
+        d.hal_mut().now = d.hal_mut().now.wrapping_add(MT);
+        d.tick(&mut out);
+    }
+    out.take(FaultTopic::TOPIC_ID)
+}
+
+/// Input `input` as a stop button pressed when high.
+fn stop_button(d: &mut Dev, input: u8) {
+    let r = d.configure_input(InputConfig {
+        input,
+        pull: Some(InputPull::Up),
+        stop: Some(true),
+    });
+    assert_eq!(r, Ok(Some(InputPull::Up)));
+}
+
+fn clear(d: &mut Dev) -> ClearFaultAck {
+    reply(d, ClearFaultEp::REQ_ID, ClearFaultEp::RESP_ID, &ClearFault)
+}
+
+#[test]
+fn a_stop_button_latches_a_fault_after_its_filter_time() {
+    let mut d = dev();
+    // Pressed high; input 0 is not watched.
+    stop_button(&mut d, 1);
+    d.hal_mut().inputs = [true, false];
+    assert_eq!(ticks(&mut d, 100), []);
+    // A bounce shorter than the filter (20 ms, 20 motion ticks: 2 looks).
+    d.hal_mut().inputs[1] = true;
+    assert_eq!(ticks(&mut d, 8), []);
+    d.hal_mut().inputs[1] = false;
+    assert_eq!(ticks(&mut d, 16), []);
+    // A halt does not end the watch.
+    let _: HaltAck = reply(&mut d, HaltEp::REQ_ID, HaltEp::RESP_ID, &Halt);
+    d.hal_mut().inputs[1] = true;
+    let f = ticks(&mut d, 40);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(
+        (f[0].code, f[0].severity, f[0].detail),
+        (FaultCode::StopInput, Severity::StopMotion, 0b10)
+    );
+    assert_eq!(d.fault().map(|f| f.code), Some(FaultCode::StopInput));
+    // Once per press, however long it is held (past the tick's wrap).
+    d.hal_mut().now = d.hal_mut().now.wrapping_add(1 << 31);
+    assert_eq!(ticks(&mut d, 100), []);
+    // Released and pressed again, not cleared between: a new press.
+    d.hal_mut().inputs[1] = false;
+    assert_eq!(ticks(&mut d, 40), []);
+    d.hal_mut().inputs[1] = true;
+    assert_eq!(ticks(&mut d, 40).len(), 1);
+    // Cleared while held: raised again at the next look.
+    let a = clear(&mut d);
+    assert_eq!(a.cleared.map(|f| f.code), Some(FaultCode::StopInput));
+    assert_eq!(a.watched, 0b10);
+    assert_eq!(ticks(&mut d, 8).len(), 1);
+    // Released and cleared: quiet, and still watched.
+    d.hal_mut().inputs[1] = false;
+    ticks(&mut d, 8);
+    assert!(clear(&mut d).cleared.is_some());
+    assert_eq!(ticks(&mut d, 100), []);
+    assert_eq!(d.fault(), None);
+    d.hal_mut().inputs[1] = true;
+    assert_eq!(ticks(&mut d, 40).len(), 1);
+}
+
+#[test]
+fn a_stop_button_is_reported_behind_another_fault() {
+    let mut d = dev();
+    stop_button(&mut d, 1);
+    let other = Fault {
+        source: FaultSource::System,
+        code: FaultCode::Late,
+        severity: Severity::StopMotion,
+        tick: 0,
+        detail: 0,
+    };
+    d.raise_fault(other);
+    ticks(&mut d, 1);
+    d.hal_mut().inputs[1] = true;
+    let f = ticks(&mut d, 40);
+    assert!(f.iter().any(|f| f.code == FaultCode::StopInput), "{f:?}");
+    assert_eq!(d.fault().map(|f| f.code), Some(FaultCode::Late));
+}
+
+/// A host that comes back takes `HostLost` for harmless: a press after it
+/// must be what it is told.
+#[test]
+fn a_stop_button_replaces_a_latched_host_lost() {
+    let mut d = dev();
+    stop_button(&mut d, 1);
+    d.raise_fault(Fault {
+        source: FaultSource::System,
+        code: FaultCode::HostLost,
+        severity: Severity::Shutdown,
+        tick: 0,
+        detail: 5000,
+    });
+    ticks(&mut d, 1);
+    d.hal_mut().inputs[1] = true;
+    ticks(&mut d, 40);
+    assert_eq!(
+        clear(&mut d).cleared.map(|f| f.code),
+        Some(FaultCode::StopInput)
+    );
+}
+
+/// The device stops its own motion: nothing from the host after the start.
+#[test]
+fn a_stop_button_stops_the_motors() {
+    let mut d = dev();
+    stop_button(&mut d, 1);
+    let now = d.hal_mut().now;
+    stream(&mut d, 0, now + 20);
+    ticks(&mut d, 8);
+    let before = d.hal_mut().steps[0];
+    ticks(&mut d, 8);
+    assert_ne!(d.hal_mut().steps[0], before, "not moving");
+    d.hal_mut().inputs[1] = true;
+    let f = ticks(&mut d, 24);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let stopped = d.hal_mut().steps[0];
+    ticks(&mut d, 20);
+    assert_eq!(d.hal_mut().steps[0], stopped);
+}
+
+#[test]
+fn a_stop_button_is_watched_until_configured_otherwise() {
+    let mut d = dev();
+    let watched = |d: &mut Dev| {
+        let l: InputLevels = reply(d, InputReadEp::REQ_ID, InputReadEp::RESP_ID, &());
+        (l.configured, l.watched)
+    };
+    stop_button(&mut d, 1);
+    assert_eq!(watched(&mut d), (0b11, 0b10));
+    // Another input's configuration leaves it alone.
+    let release = |input| InputConfig {
+        input,
+        pull: None,
+        stop: Some(true),
+    };
+    assert_eq!(d.configure_input(release(0)), Ok(None));
+    assert_eq!(watched(&mut d), (0b10, 0b10));
+    // Released: not watched, whatever the request says of a button.
+    assert_eq!(d.configure_input(release(1)), Ok(None));
+    assert_eq!(watched(&mut d), (0, 0));
+    d.hal_mut().inputs = [true, true];
+    assert_eq!(ticks(&mut d, 100), []);
 }

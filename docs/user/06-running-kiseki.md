@@ -150,6 +150,8 @@ send it from every client:
 * `ks estop`, on the computer that runs the daemon;
 * the G-code `M112`, on any console, in a print file or in a macro
   ([Emergency stop](14b-supported-gcode.md#emergency-stop));
+* a button wired to a board
+  ([An emergency stop button](03i-other-settings.md#an-emergency-stop-button));
 * Ctrl-\ pressed twice in `ks-tui`
   ([The terminal interface](08-terminal-interface.md));
 * the signal SIGUSR1 to `ks-printer`, which works even when no client

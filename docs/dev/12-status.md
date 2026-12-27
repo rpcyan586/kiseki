@@ -157,6 +157,7 @@ Image sizes and their budgets are in "Size" in
 | feature | state | read |
 |---|---|---|
 | homing on endstop switches | tested | [chapter 8](08-triggered-stops.md) |
+| emergency stop button on a device input (`emergency-stop`) | built | `docs/config.md` "Emergency stop button" |
 | sensorless homing, `STALLGUARD_TUNE` | tested | `docs/triggered-stops.md` |
 | homing `hop` and the Z `xy-speed` | tested | `docs/config.md` "Axes, endstops and homing" |
 | eddy probe on a board of its own (Eddy USB), stop relayed by the host | tested | `docs/eddy-probe.md`, `docs/rp2040.md` |

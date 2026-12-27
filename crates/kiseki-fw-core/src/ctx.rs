@@ -306,8 +306,12 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCtx<'_, M, Q, P> {
     }
 
     /// H alone: its intake, then chore `c` (nothing for
-    /// [`Chore::EddyProbeFlush`], L's, and [`Chore::Board`]).
-    pub fn chore<H: HouseHal>(&mut self, hal: &mut H, c: Chore, now: Tick) {
+    /// [`Chore::EddyProbeFlush`], L's, and [`Chore::Board`]). M's emergency
+    /// stop buttons are looked at with [`Chore::HostWatch`].
+    pub fn chore<H: MotionHal + HouseHal>(&mut self, hal: &mut H, c: Chore, now: Tick) {
+        if c == Chore::HostWatch {
+            self.m.watch_stop_inputs(hal, &mut self.mp, now);
+        }
         self.h.absorb(hal, &mut self.hp, &mut self.out, usize::MAX);
         self.h.housekeeping(c, now, hal, &mut self.hp);
     }

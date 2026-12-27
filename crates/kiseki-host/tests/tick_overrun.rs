@@ -126,6 +126,7 @@ fn injected_overrun_latches_refuses_and_stays_reachable() {
         c.request::<InputConfigEp>(&InputConfig {
             input: 0,
             pull: Some(InputPull::Up),
+            stop: None
         })
         .unwrap(),
         Err(InputConfigError::Faulted)

@@ -226,6 +226,7 @@ pub(crate) fn dev() -> Dev {
     d.configure_input(InputConfig {
         input: 0,
         pull: Some(InputPull::Up),
+        stop: None,
     })
     .unwrap();
     d

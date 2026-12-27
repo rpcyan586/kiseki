@@ -830,9 +830,9 @@ types (`name `x` is used twice: stepper "x" at p.kdl:15:1 and axis "x"
 here`). The firmware view checks the same. Named types
 (`parse.rs` `NAMED_TYPES`): `device`, `stepper`, `axis`, `heater`, `fan`,
 `temperature-sensor`, `led`, `neopixel`, `i2c-bus`, `spi-bus`,
-`eddy-probe`, `accelerometer`, `load-cell`, `toolhead`, `gcode-macro`,
-`plugin`. Singletons (`machine`, `kinematics`, `probing`, `z-tilt`,
-`quad-gantry-level`, `bed-mesh`, `bed-bounds`, ...) and
+`eddy-probe`, `accelerometer`, `load-cell`, `emergency-stop`, `toolhead`,
+`gcode-macro`, `plugin`. Singletons (`machine`, `kinematics`, `probing`,
+`z-tilt`, `quad-gantry-level`, `bed-mesh`, `bed-bounds`, ...) and
 children are not in it. Board objects live in the board's namespace
 ([board-definition.md](board-definition.md) "One namespace per board"),
 referenced as `<device>:<name>`. A reference that finds the name on
@@ -1433,6 +1433,40 @@ axis "z" {
   cell is renamed or removed); the next start loads it, and the speed
   check above uses it, naming the `sample-delay` and where it was written
   when it refuses.
+
+### Emergency stop button
+
+A button on any input of a device, such as the stop button of a display
+panel wired to the board's EXP header:
+
+```kdl
+emergency-stop "knob" input="main:EXP1.3" trigger="high" pull="up"
+```
+
+* `input` names the pin as an endstop does ("Axes, endstops and homing":
+  trigger inputs, pull and the warnings on them). A pin has one user.
+* `trigger` is the level when pressed. A button that opens when pressed
+  (normally closed) between the pin and GND, with a pull-up, is
+  `trigger="high"`: a cut wire then stops the printer instead of silently
+  disabling the button. A normally open button to GND is `trigger="low"`.
+* Several buttons, on one device or on several, are several nodes.
+
+The device samples the input itself, with no message from the host, and
+acts once the level has held for 20 ms (`STOP_INPUT_MS`): it
+stops its motion, turns its heaters off and latches `StopInput`
+([protocol.md](protocol.md) "Inputs"). The host then halts every other
+device and the daemon latches the stop as it does for `M112`. With the
+host or the link down, only the button's own device stops at the press;
+the others stop at their host-loss timeout, unless it is `off`. The motors stay enabled, as
+after any emergency stop.
+
+The watch starts at the end of the bring-up and lasts until the device
+resets. A button held then faults the machine at once. A recover is
+refused while a button reads pressed, and watches the buttons of a device
+that has reset again.
+
+A process device (`kiseki-linux`) has no inputs, so a button cannot be on
+the host's own GPIO.
 
 ### Accelerometer and resonance test
 

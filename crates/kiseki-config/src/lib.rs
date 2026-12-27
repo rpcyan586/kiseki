@@ -171,6 +171,13 @@ pub(crate) struct RawEndstop {
     pub min_duration_us: f64,
 }
 
+/// `emergency-stop "<name>" input="<device>:<input>" trigger=... pull=...`.
+#[derive(Clone, Debug)]
+pub(crate) struct RawEmergencyStop {
+    pub name: String,
+    pub input: RawEndstop,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct RawStepper {
     pub name: String,
@@ -943,6 +950,15 @@ impl EndstopConfig {
     }
 }
 
+/// An emergency stop button (`emergency-stop`) on a device's input.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmergencyStopConfig {
+    /// Its name.
+    pub name: String,
+    /// The input, pressed at its trigger level.
+    pub input: EndstopConfig,
+}
+
 /// A stepper motor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepperConfig {
@@ -1441,6 +1457,8 @@ pub struct PrinterConfig {
     pub channels: Vec<kiseki_board::rtd::Channels>,
     /// Load cells (`load-cell`; at most one per device).
     pub load_cells: Vec<load_cell::LoadCellConfig>,
+    /// Emergency stop buttons (`emergency-stop`), watched by their devices.
+    pub emergency_stops: Vec<EmergencyStopConfig>,
     /// Declared SPI buses (`spi-bus`; at most one per device: the board's
     /// driver SPI bus or its accelerometer's).
     pub spi_buses: Vec<SpiBusConfig>,
@@ -2032,6 +2050,24 @@ impl PrinterConfig {
                     d.kind.chip(),
                     d.run_current
                 )),
+            );
+        }
+        for b in &self.emergency_stops {
+            let i = &b.input;
+            let _ = writeln!(
+                s,
+                "  emergency stop `{}`: {}:{} (input {}) pressed {} pull {}{}",
+                b.name,
+                self.devices[i.device].name,
+                i.name,
+                i.index,
+                if i.active_high { "high" } else { "low" },
+                i.pull.as_str(),
+                if i.pull_from_config {
+                    ""
+                } else {
+                    " (board default)"
+                }
             );
         }
         for a in &self.axes {
@@ -4383,6 +4419,114 @@ fn check_toolheads(
     }
 }
 
+/// The input of an endstop or an emergency stop button (`what`): its slot
+/// in the device's input table, the pin claimed for `user`, the pull
+/// checked against the board's.
+fn resolve_input(
+    e: &mut Errs,
+    warnings: &mut Vec<Diagnostic>,
+    claim: &mut dyn FnMut(&mut Errs, &Origin, usize, &str, String),
+    (ei, dev): (usize, &DeviceConfig),
+    es: &RawEndstop,
+    what: &str,
+    user: String,
+) -> Option<EndstopConfig> {
+    let b = &dev.board;
+    let resolved = b.resolve(&dev.choices);
+    let slot = resolved
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|d| d.input_slot(&es.input.resource));
+    match slot {
+        Ok((index, slot)) => {
+            let pin = slot.pin.clone();
+            claim(e, &es.input.origin, ei, pin.as_str(), user);
+            // A driver DIAG output joined to this input by a jumper.
+            for (sr, st) in b.steppers() {
+                if let Some(dg) = st.driver.as_ref().and_then(|d| d.diag.as_ref())
+                    && dg.pin == pin
+                {
+                    let Some(j) = dg.jumper.clone() else {
+                        // Wired on the board, no jumper to take off:
+                        // a switch here works against the driver's
+                        // DIAG output.
+                        warnings.push(es.input.origin.diag(
+                                    format!("{what} `{}` shares {} with the DIAG output of stepper {}, wired together on the board", es.input.resource, pin.as_str(), sr.name),
+                                    Some(format!("a switch on this input works against the driver's output; for sensorless homing on stepper {} write `endstop stall=\"<stepper>\" threshold=<n>`", sr.name)),
+                                ));
+                        continue;
+                    };
+                    match dev.choices.jumpers.get(&j) {
+                                Some(true) => e.at(
+                                    &es.input.origin,
+                                    format!("{what} `{}` shares {} with the DIAG output of stepper {} through jumper {j}, which is fitted", es.input.resource, pin.as_str(), sr.name),
+                                    Some(format!("remove the jumper and set `jumper \"{j}\" off` in device `{}`", dev.name)),
+                                ),
+                                Some(false) => {}
+                                None => warnings.push(es.input.origin.diag(
+                                    format!("{what} `{}` shares {} with the DIAG output of stepper {} when jumper {j} is fitted", es.input.resource, pin.as_str(), sr.name),
+                                    Some(format!("state the jumper position: `jumper \"{j}\" off` in device `{}`", dev.name)),
+                                )),
+                            }
+                }
+            }
+            let pull = es.pull.unwrap_or(slot.pull);
+            if pull.fights(slot.external_pull) {
+                // Allowed (user: the printer config can override the
+                // pull), but it only forms a divider: with the
+                // STM32's ~40 kOhm internal pull against e.g. a 10K
+                // board pull-up the open line rests at about
+                // 3.3 V x 40 / (10 + 40) = 2.6 V, still high.
+                warnings.push(es.input.origin.diag(
+                            format!(
+                                "{what} `{}`: MCU pull `{}` works against the board's pull-{} resistor: they form a divider (internal pull about 40 kOhm on STM32), so the open line only shifts toward {} and normally still reads as the board's resistor pulls it",
+                                es.input.resource,
+                                pull.as_str(),
+                                slot.external_pull.as_str(),
+                                if pull == Pull::Down { "GND" } else { "3.3 V" }
+                            ),
+                            Some(format!("usually `pull=\"none\"` or `pull=\"{}\"` is meant", slot.external_pull.as_str())),
+                        ));
+            }
+            if pull == Pull::None && slot.external_pull == Pull::None {
+                warnings.push(es.input.origin.diag(
+                            format!(
+                                "{what} `{}` has no pull resistor (none on the board, `pull=\"none\"`): an open switch floats",
+                                es.input.resource
+                            ),
+                            Some("fine for a sensor that drives the line both ways; for a switch or an open-collector (NPN) probe set `pull=\"up\"`".into()),
+                        ));
+            }
+            Some(EndstopConfig {
+                device: ei,
+                name: es.input.resource.clone(),
+                index,
+                pull,
+                pull_from_config: es.pull.is_some(),
+                external_pull: slot.external_pull,
+                active_high: es.active_high,
+                min_duration_us: es.min_duration_us,
+            })
+        }
+        Err(msg) => {
+            let names: Vec<String> = resolved
+                .map(|d| d.input_table().into_iter().map(|s| s.name).collect())
+                .unwrap_or_default();
+            e.at(
+                &es.input.origin,
+                format!("{what} `{}:{}`: {msg}", es.input.device, es.input.resource),
+                Some(format!(
+                    "{}usable inputs on board `{}`: {}",
+                    kiseki_kdl::did_you_mean(&es.input.resource, names.iter().map(String::as_str)),
+                    b.id,
+                    names.join(", ")
+                )),
+            );
+            None
+        }
+    }
+}
+
 fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterConfig, Error> {
     if items.is_empty() {
         return Err(empty_config(path));
@@ -4417,6 +4561,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
     let mut raw_exclude_object = None;
     let mut raw_accels = Vec::new();
     let mut raw_load_cells = Vec::new();
+    let mut raw_emergency_stops: Vec<RawEmergencyStop> = Vec::new();
     let mut raw_resonance_test = None;
     let mut raw_bed_bounds = None;
     let mut has_bed_bounds = false;
@@ -4460,6 +4605,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
             Top::Rtd(r) => raw_rtds.push(r),
             Top::Accelerometer(a) => raw_accels.push(a),
             Top::LoadCell(l) => raw_load_cells.push(l),
+            Top::EmergencyStop(s) => raw_emergency_stops.push(s),
             Top::ResonanceTest(r) => raw_resonance_test = Some(r),
             Top::BedBounds(b) => {
                 has_bed_bounds = true;
@@ -5104,109 +5250,15 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         if let Some(es) = &a.endstop
             && let Some(ei) = find_dev(&mut e, &es.input)
         {
-            let dev = &devices[ei];
-            let b = &dev.board;
-            let resolved = b.resolve(&dev.choices);
-            let slot = resolved
-                .as_ref()
-                .map_err(Clone::clone)
-                .and_then(|d| d.input_slot(&es.input.resource));
-            match slot {
-                Ok((index, slot)) => {
-                    let pin = slot.pin.clone();
-                    claim(
-                        &mut e,
-                        &es.input.origin,
-                        ei,
-                        pin.as_str(),
-                        format!("the endstop of axis {ax}"),
-                    );
-                    // A driver DIAG output joined to this input by a jumper.
-                    for (sr, st) in b.steppers() {
-                        if let Some(dg) = st.driver.as_ref().and_then(|d| d.diag.as_ref())
-                            && dg.pin == pin
-                        {
-                            let Some(j) = dg.jumper.clone() else {
-                                // Wired on the board, no jumper to take off:
-                                // a switch here works against the driver's
-                                // DIAG output.
-                                warnings.push(es.input.origin.diag(
-                                    format!("endstop `{}` shares {} with the DIAG output of stepper {}, wired together on the board", es.input.resource, pin.as_str(), sr.name),
-                                    Some(format!("a switch on this input works against the driver's output; for sensorless homing on stepper {} write `endstop stall=\"<stepper>\" threshold=<n>`", sr.name)),
-                                ));
-                                continue;
-                            };
-                            match dev.choices.jumpers.get(&j) {
-                                Some(true) => e.at(
-                                    &es.input.origin,
-                                    format!("endstop `{}` shares {} with the DIAG output of stepper {} through jumper {j}, which is fitted", es.input.resource, pin.as_str(), sr.name),
-                                    Some(format!("remove the jumper and set `jumper \"{j}\" off` in device `{}`", dev.name)),
-                                ),
-                                Some(false) => {}
-                                None => warnings.push(es.input.origin.diag(
-                                    format!("endstop `{}` shares {} with the DIAG output of stepper {} when jumper {j} is fitted", es.input.resource, pin.as_str(), sr.name),
-                                    Some(format!("state the jumper position: `jumper \"{j}\" off` in device `{}`", dev.name)),
-                                )),
-                            }
-                        }
-                    }
-                    let pull = es.pull.unwrap_or(slot.pull);
-                    if pull.fights(slot.external_pull) {
-                        // Allowed (user: the printer config can override the
-                        // pull), but it only forms a divider: with the
-                        // STM32's ~40 kOhm internal pull against e.g. a 10K
-                        // board pull-up the open line rests at about
-                        // 3.3 V x 40 / (10 + 40) = 2.6 V, still high.
-                        warnings.push(es.input.origin.diag(
-                            format!(
-                                "endstop `{}`: MCU pull `{}` works against the board's pull-{} resistor: they form a divider (internal pull about 40 kOhm on STM32), so the open line only shifts toward {} and normally still reads as the board's resistor pulls it",
-                                es.input.resource,
-                                pull.as_str(),
-                                slot.external_pull.as_str(),
-                                if pull == Pull::Down { "GND" } else { "3.3 V" }
-                            ),
-                            Some(format!("usually `pull=\"none\"` or `pull=\"{}\"` is meant", slot.external_pull.as_str())),
-                        ));
-                    }
-                    if pull == Pull::None && slot.external_pull == Pull::None {
-                        warnings.push(es.input.origin.diag(
-                            format!(
-                                "endstop `{}` has no pull resistor (none on the board, `pull=\"none\"`): an open switch floats",
-                                es.input.resource
-                            ),
-                            Some("fine for a sensor that drives the line both ways; for a switch or an open-collector (NPN) probe set `pull=\"up\"`".into()),
-                        ));
-                    }
-                    endstop = Some(EndstopConfig {
-                        device: ei,
-                        name: es.input.resource.clone(),
-                        index,
-                        pull,
-                        pull_from_config: es.pull.is_some(),
-                        external_pull: slot.external_pull,
-                        active_high: es.active_high,
-                        min_duration_us: es.min_duration_us,
-                    });
-                }
-                Err(msg) => {
-                    let names: Vec<String> = resolved
-                        .map(|d| d.input_table().into_iter().map(|s| s.name).collect())
-                        .unwrap_or_default();
-                    e.at(
-                        &es.input.origin,
-                        format!("endstop `{}:{}`: {msg}", es.input.device, es.input.resource),
-                        Some(format!(
-                            "{}usable inputs on board `{}`: {}",
-                            kiseki_kdl::did_you_mean(
-                                &es.input.resource,
-                                names.iter().map(String::as_str)
-                            ),
-                            b.id,
-                            names.join(", ")
-                        )),
-                    );
-                }
-            }
+            endstop = resolve_input(
+                &mut e,
+                &mut warnings,
+                &mut claim,
+                (ei, &devices[ei]),
+                es,
+                "endstop",
+                format!("the endstop of axis {ax}"),
+            );
         }
         let mut stall = None;
         if let Some(rs) = &a.stall {
@@ -5601,6 +5653,26 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
                 }
             }
             None => {}
+        }
+    }
+    let mut emergency_stops = Vec::new();
+    for s in &raw_emergency_stops {
+        let Some(di) = find_dev(&mut e, &s.input.input) else {
+            continue;
+        };
+        if let Some(input) = resolve_input(
+            &mut e,
+            &mut warnings,
+            &mut claim,
+            (di, &devices[di]),
+            &s.input,
+            "emergency-stop",
+            format!("the emergency stop button `{}`", s.name),
+        ) {
+            emergency_stops.push(EmergencyStopConfig {
+                name: s.name.clone(),
+                input,
+            });
         }
     }
     let mut find = find_dev;
@@ -6084,6 +6156,7 @@ fn build(path: &Path, items: Vec<Item>, opts: &LoadOptions) -> Result<PrinterCon
         rtds,
         channels,
         load_cells,
+        emergency_stops,
         spi_buses,
         i2c_buses,
         resonance_test,

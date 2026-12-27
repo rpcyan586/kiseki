@@ -169,6 +169,9 @@ impl Inner {
         }
         let r = match setup_err {
             None => run(self),
+            Some((msg, false)) if matches!(self.state, crate::State::Faulted(_)) => {
+                Err(MachineError::Faulted(msg))
+            }
             Some((msg, false)) => Err(MachineError::Refused(msg)),
             Some((msg, true)) => {
                 // The driver's registers may be partly rewritten: the
@@ -478,7 +481,8 @@ impl Inner {
         ) else {
             return Err(early("no TMC2209 register bus".into()));
         };
-        self.service(&[]).map_err(|_| early("device lost".into()))?;
+        self.service(&[])
+            .map_err(|l| early(self.fault_lost(l).to_string()))?;
         let c = &mut self.devs[d].client;
         let r = kiseki_host::tmc2209::retune_motor(c, m, &fs, &ts).map_err(|e| SwitchErr {
             touched: e.written,
@@ -490,7 +494,8 @@ impl Inner {
             let t0 = clk.now();
             while clk.elapsed(t0) < settle {
                 clk.sleep(std::time::Duration::from_millis(20));
-                self.service(&[]).map_err(|_| late("device lost".into()))?;
+                self.service(&[])
+                    .map_err(|l| late(self.fault_lost(l).to_string()))?;
             }
         }
         Ok(())

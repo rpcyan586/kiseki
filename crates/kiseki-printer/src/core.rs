@@ -57,7 +57,7 @@ use kiseki_gcode::{
 use kiseki_machine::telemetry::{BoundTap, Tap};
 use kiseki_machine::{
     EddyProbeSessionInfo, FanStatus, Machine, MachineError, MachineLink, MachineOptions, State,
-    Status,
+    Status, StopBy,
 };
 use kiseki_time::{Clock, Joiner, Monitor};
 use serde_json::Value;
@@ -375,10 +375,11 @@ enum Incoming {
     /// An emergency stop from outside the API (SIGUSR1:
     /// [`DaemonHandle::estop_from_signal`]); nobody to answer.
     SignalEstop,
-    /// `M112` in a file, a macro, a batch or a session was reached: the
-    /// interpreter halts the machine itself and answers for its line; the
-    /// rest of the stop (the latch, the queue) is the intake's.
-    GcodeEstop,
+    /// `M112` in a file, a macro, a batch or a session was reached, or an
+    /// emergency stop button was pressed: the machine halts itself (and the
+    /// interpreter answers for its line); the rest of the stop (the latch,
+    /// the queue) is the intake's.
+    MachineEstop(StopBy),
     /// A `config.reload` from outside the API (SIGHUP:
     /// [`DaemonHandle::reload_from_signal`]); nobody to answer.
     SignalReload,
@@ -2643,7 +2644,7 @@ impl DaemonHandle {
         let (c, estop) = match &i {
             Incoming::SignalEstop => return self.estop_from_signal(),
             Incoming::SignalReload => return self.reload_from_signal(),
-            Incoming::GcodeEstop
+            Incoming::MachineEstop(..)
             | Incoming::Note(..)
             | Incoming::ExtReturned(..)
             | Incoming::Left(..)
@@ -2676,7 +2677,7 @@ impl DaemonHandle {
                 Incoming::Call(_, id, _) => Some(id),
                 Incoming::ExtRefused(_, id, _) => id,
                 Incoming::SignalEstop
-                | Incoming::GcodeEstop
+                | Incoming::MachineEstop(..)
                 | Incoming::SignalReload
                 | Incoming::Note(..)
                 | Incoming::ExtReturned(..)
@@ -3196,8 +3197,12 @@ fn intake_loop(s: &Arc<Shared>) {
                     s.signal_estop.store(false, Ordering::SeqCst);
                     estop(s, "signal SIGUSR1", ESTOP_SIGNAL_REASON, None);
                 }
-                Incoming::GcodeEstop => {
+                Incoming::MachineEstop(StopBy::Gcode) => {
                     estop(s, "M112 in G-code", ESTOP_GCODE_REASON, None);
+                }
+                Incoming::MachineEstop(StopBy::Button(name)) => {
+                    let why = kiseki_machine::emergency_stop::button_reason(&name);
+                    estop(s, &format!("the button `{name}`"), &why, None);
                 }
                 Incoming::SignalReload => {
                     s.signal_reload.store(false, Ordering::SeqCst);
@@ -5542,13 +5547,13 @@ impl CommandThread {
         m.set_recover_gate(Some(Arc::new(move || {
             gate.upgrade().is_none_or(|s| s.recover_allowed())
         })));
-        // `M112` reached in a file, a macro, a batch or a session: latched
-        // as every emergency stop. A later recover is behind it in the
-        // inbox.
+        // `M112` reached in a file, a macro, a batch or a session, or an
+        // emergency stop button: latched as every emergency stop. A later
+        // recover is behind it in the inbox.
         let stopped = Arc::downgrade(&s);
-        m.set_stop_notice(Some(Arc::new(move || {
+        m.set_stop_notice(Some(Arc::new(move |by| {
             if let Some(s) = stopped.upgrade() {
-                s.inbox.lock().items.push_back(Incoming::GcodeEstop);
+                s.inbox.lock().items.push_back(Incoming::MachineEstop(by));
                 if s.clock.can_block() {
                     s.inbox.notify_all();
                 }

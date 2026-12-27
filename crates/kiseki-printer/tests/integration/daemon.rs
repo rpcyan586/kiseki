@@ -744,6 +744,61 @@ fn m112_on_the_console_is_an_estop() {
     assert_stopped_by_m112(&c);
 }
 
+/// An emergency stop button pressed during a print latches as `M112` does:
+/// only a `machine.recover` clears it, and not while the button is held.
+#[test]
+fn a_stop_button_is_an_estop() {
+    let dir = std::env::temp_dir().join(format!("kiseki-stop-button-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("printer.kdl");
+    let base = root().join("configs/printers/ender3-skr-mini-test-fixture.kdl");
+    let text = std::fs::read_to_string(base).unwrap();
+    std::fs::write(
+        &file,
+        format!("{text}\nemergency-stop \"knob\" input=\"main:E0-STOP\" trigger=\"high\"\n"),
+    )
+    .unwrap();
+    let opts = LoadOptions {
+        board_dirs: vec![root().join("configs/boards")],
+        ..Default::default()
+    };
+    let cfg =
+        kiseki_machine::sim::with_model_calibration(PrinterConfig::load(&file, &opts).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    let input = usize::from(cfg.emergency_stops[0].input.index);
+
+    let r = Rig::new_with(72, &[("ring.gcode", &program(1))], "stop-button", cfg);
+    let c = r.client();
+    wait(&c, 30, |d| d.summary == Summary::Idle);
+    let press = |down| {
+        let g = r.sim.lock().unwrap();
+        g.as_ref()
+            .unwrap()
+            .device(0)
+            .set_input(input, kiseki_sim::InputSource::Level(down));
+    };
+    home(&c);
+    start(&c, "ring.gcode").unwrap();
+    wait(&c, 600, |d| job_line(d) > 30);
+    press(true);
+    let d = wait(&c, 5, |d| d.summary == Summary::Faulted && d.job.is_none());
+    assert_eq!(d.last_job.as_ref().unwrap().status.state, "failed");
+    assert_eq!(
+        machine(&d).reason.as_deref(),
+        Some("emergency stop (button `knob`)")
+    );
+    assert!(d.heaters.iter().all(|h| h.target == 0.0), "{:?}", d.heaters);
+    let e = c.call(Call::MachineRecover).unwrap_err();
+    assert!(e.message.contains("button `knob`"), "{e:?}");
+    press(false);
+    r.sleep(100);
+    // Released is not recovered; `M999` clears a fault, not the latch.
+    gcode(&c, "M999").unwrap_err();
+    assert_eq!(c.state().unwrap().summary, Summary::Faulted);
+    c.call(Call::MachineRecover).unwrap();
+    assert_eq!(c.state().unwrap().summary, Summary::Idle);
+}
+
 /// `M112` in a print file stops when the line is read, with moves before it
 /// still queued, and latches; in a batch the same.
 #[test]

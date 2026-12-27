@@ -293,6 +293,7 @@ impl<const A: bool, const S: bool> Rig<A, S> {
             &InputConfig {
                 input: 0,
                 pull: Some(InputPull::Up),
+                stop: None,
             },
         );
         c.unwrap();
