@@ -616,9 +616,18 @@ How-to and flags: `docs/user/04-building-firmware.md`,
   is `eddy-probe` / `eddy_probe`; the chip driver is `ldc1612` (user,
   2026-12-01).
 - Eddy probe scope: Z homing by threshold, calibration, static-reading bed
-  mesh. No temperature compensation: not wanted (user, 2026-12-01). The bed
-  mesh may also be scanned, one guarded move per row; static readings stay
-  the default until the scan's hardware tests pass (user, 2026-12-22).
+  mesh. No static curve of drift against temperature that readings are
+  corrected by: not wanted (user, 2026-12-01). Correcting the readings
+  against a height just measured by touching the bed is wanted (user,
+  2026-12-26). The bed mesh may also be scanned, one guarded move per row;
+  static readings stay the default until the scan's hardware tests pass
+  (user, 2026-12-22).
+- Eddy tap (user, 2026-12-26): the nozzle touches the bed and the coil's
+  signal gives the contact. `METHOD=tap|scan` on the command chooses, `G28`
+  always scans, and `HOME_AXIS Z METHOD=tap` homes by tap, at the Z homing
+  spot moved by a configurable random distance. Refused above a
+  configurable nozzle temperature, 150 °C by default.
+  `docs/proposals/eddy-tap-proposal.md`.
 - Probe Z homing works from any height and may run the whole Z travel; a
   probe that never sees the bed, or a wrong Z direction, is not stopped by
   distance (trade-off accepted). Z homing never moves X/Y unless

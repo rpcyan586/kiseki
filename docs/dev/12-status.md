@@ -256,6 +256,7 @@ Image sizes and their budgets are in "Size" in
 | the simulator's model of the `precise-pio` output's timing (it runs that output as `burst`) | issue K-1078 |
 | lighter USB traffic on a shared hub | `docs/proposals/usb-traffic-proposal.md` |
 | flashing an RP2040 over CAN, through the Katapult on the board | `docs/proposals/rp2040-can-flash-proposal.md` |
+| eddy probe: homing and probing by touching the bed with the nozzle (tap) | `docs/proposals/eddy-tap-proposal.md` |
 | the CAN link on the RP2350 | issue K-1347 |
 | a firmware backup of an RP2040 through its ROM bootloader | issue K-1165 |
 | config overlays and conditionals | `docs/config.md` |
