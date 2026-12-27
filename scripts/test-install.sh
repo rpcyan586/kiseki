@@ -343,13 +343,39 @@ ptyrun() { # ANSWER VERSION
 import os, pty, sys
 sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", sys.argv[1]])))' "$root/scripts/install.sh" >"$work/out" 2>&1
 }
+
+# Unpacking: said without a terminal, with a percentage on one. The package
+# is over 2 MiB and does not compress, so it goes to tar in 3 pieces.
+mkpkg big
+head -c 2500000 /dev/urandom >"$work/stage-big/kiseki/bin/blob"
+tar -C "$work/stage-big" -czf "$work/rel/big/kiseki-big-$target.tar.gz" kiseki
+sums big
+KISEKI_DIR=$work/big1 KISEKI_VERSION=big run && ok=1 || ok=
+check "unpacking, no tty: said, no percentage, every byte there" \
+    '[ -n "$ok" ] && grep -q "==> Unpacking" "$work/out" && grep -qx "    Unpacked" "$work/out" && ! grep -q "[0-9]%" "$work/out" && cmp -s "$work/stage-big/kiseki/bin/blob" "$work/big1/bin/blob"'
+KISEKI_DIR=$work/big2 ptyrun n big && ok=1 || ok=
+check "unpacking, tty: the percentage, every byte there" \
+    '[ -n "$ok" ] && grep -q "    0%.*    4[0-9]%.*    8[0-9]%" "$work/out" && cmp -s "$work/stage-big/kiseki/bin/blob" "$work/big2/bin/blob"'
+printf '#!/bin/sh\ncase $1 in -x*) cat >/dev/null; echo "tar: No space left on device" >&2; exit 2 ;; esac\nexec %s "$@"\n' "$(command -v tar)" >"$work/rustbin/tar"
+chmod +x "$work/rustbin/tar"
+KISEKI_DIR=$work/big3 KISEKI_VERSION=big run && ok=1 || ok=
+rm "$work/rustbin/tar"
+check "unpacking fails: said, nothing installed, no temp dir left" \
+    '[ -z "$ok" ] && [ ! -e "$work/big3" ] && grep -q "error: unpacking failed" "$work/out" && [ -z "$(ls -d "$work"/.kiseki-install.* 2>/dev/null)" ]'
+printf '#!/bin/sh\ncase "$*" in *skip=1\ *) echo "dd: Input/output error" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(command -v dd)" >"$work/rustbin/dd"
+chmod +x "$work/rustbin/dd"
+KISEKI_DIR=$work/big4 KISEKI_VERSION=big run && ok=1 || ok=
+rm "$work/rustbin/dd"
+check "unpacking, the package cannot be read: the reason, nothing installed" \
+    '[ -z "$ok" ] && [ ! -e "$work/big4" ] && grep -qx "dd: Input/output error" "$work/out" && grep -q "error: unpacking failed" "$work/out"'
+
 touch "$work/active"
 : >"$work/sd.log"
 ptyrun n v2 && ok=1 || ok=
 check "tty, answer n: refused" '[ -z "$ok" ] && [ "$("$HOME/kiseki/bin/ks-printer")" = v3 ] && ! grep -q "stop kiseki" "$work/sd.log"'
 ptyrun y v2 && ok=1 || ok=
 check "tty, answer y: stopped, upgraded, started again" \
-    '[ -n "$ok" ] && [ "$("$HOME/kiseki/bin/ks-printer")" = v2 ] && grep -q "stop kiseki" "$work/sd.log" && grep -q "start kiseki" "$work/sd.log"'
+    '[ -n "$ok" ] && grep -q "Removing the install before this one" "$work/out" && [ "$("$HOME/kiseki/bin/ks-printer")" = v2 ] && grep -q "stop kiseki" "$work/sd.log" && grep -q "start kiseki" "$work/sd.log"'
 rm -f "$work/active"
 
 # The two service questions, on a terminal: install, then enable.

@@ -157,6 +157,32 @@ download() {
     good "SHA-256 verified"
 }
 
+# feed FILE: FILE on stdout in 1 MiB pieces, on a terminal with the
+# percentage on stderr. A failed read ends it, with dd's message: tar then
+# finds the archive cut short. Always 0, so only tar's own status counts.
+feed() {
+    local mib=1048576 size i err
+    size=$(wc -c <"$1")
+    for ((i = 0; i * mib < size; i++)); do
+        [ ! -t 2 ] || printf '\r    %d%%' $((i * mib * 100 / size)) >&2
+        # dd's stderr is its statistics too: shown only when it fails.
+        err=$(dd if="$1" bs=$mib skip=$i count=1 2>&1 >&3) || {
+            [ -z "$err" ] || printf '\n%s\n' "$err" >&2
+            break
+        }
+    done 3>&1
+    return 0
+}
+
+# unpack FILE DIR: tar's status.
+unpack() {
+    local rc=0
+    # -o: as root too, the files belong to who runs this.
+    feed "$1" | tar -xzof - -C "$2" || rc=$?
+    [ ! -t 2 ] || printf '\r        \r' >&2
+    return "$rc"
+}
+
 # The tag the latest release redirects to.
 latest_tag() {
     local url=https://github.com/vvuk/kiseki/releases/latest loc
@@ -572,6 +598,8 @@ main() {
     step "Downloading"
     download "${KISEKI_BASE:-https://github.com/vvuk/kiseki/releases/download}/$tag" "$asset" "$tmp"
 
+    step "Unpacking"
+    say "This can take a few minutes on a slow SD or eMMC card"
     # Only kiseki/..., nothing absolute, no "..".
     local list m
     list=$(tar -tzf "$tmp/pkg.tar.gz") || die "not a tar.gz archive"
@@ -582,14 +610,14 @@ main() {
         esac
         case /$m/ in */../*) die "bad package: member with '..': $m" ;; esac
     done <<<"$list"
-    # -o: as root too, the files belong to who runs this.
-    tar -xzof "$tmp/pkg.tar.gz" -C "$tmp" || die "unpacking failed"
+    unpack "$tmp/pkg.tar.gz" "$tmp" || die "unpacking failed; nothing was changed" "check the free space in $parent"
     local new=$tmp/kiseki
     [ -f "$new/RELEASE" ] && [ -x "$new/bin/ks-printer" ] && [ ! -L "$new/RELEASE" ] ||
         die "bad package: no kiseki/RELEASE or bin/ks-printer"
     [ "$(release_field "$new/RELEASE" id)" = "$tag" ] &&
         [ "$(release_field "$new/RELEASE" target)" = "$target" ] ||
         die "bad package: RELEASE does not say $tag, $target"
+    good "Unpacked"
 
     # A running service: stopping it cancels a print.
     step "Installing"
@@ -627,7 +655,10 @@ main() {
             carry_configs "$dir" "$new" "$tmp/edited"
         fi
         # $prev was checked above to be one of ours (or absent).
-        rm -rf "$prev"
+        if [ -e "$prev" ]; then
+            say "Removing the install before this one, $prev"
+            rm -rf "$prev"
+        fi
         G_SWAP=1
         mv "$dir" "$prev" || die "cannot move $dir to $prev"
         mv "$new" "$dir" || { mv "$prev" "$dir"; die "cannot move the new tree in; old one restored"; }
