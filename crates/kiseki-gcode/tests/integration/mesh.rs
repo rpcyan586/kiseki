@@ -775,3 +775,31 @@ fn adaptive_scan_in_a_job() {
     assert!(e <= 0.01, "{e}");
     down(m, sim);
 }
+
+#[test]
+fn probe_parses() {
+    use kiseki_machine::{ProbeMethod, ProbeRequest};
+    let p = |l: &str| parse_line(l);
+    let req = |x, y, method| Some(Command::Probe(ProbeRequest { x, y, method }));
+    assert_eq!(p("PROBE").unwrap(), req(None, None, None));
+    assert_eq!(
+        p("probe x=10 Y=-2.5 method=SCAN").unwrap(),
+        req(Some(10.0), Some(-2.5), Some(ProbeMethod::Scan))
+    );
+    assert_eq!(
+        p("PROBE METHOD=tap").unwrap(),
+        req(None, None, Some(ProbeMethod::Tap))
+    );
+    for bad in [
+        "PROBE X=a",
+        "PROBE X=nan",
+        "PROBE X=1 X=2",
+        "PROBE Z=1",
+        "PROBE METHOD=static",
+        "PROBE METHOD=",
+        "PROBE METHOD=scan METHOD=scan",
+        "PROBE X10",
+    ] {
+        assert!(p(bad).is_err(), "{bad}");
+    }
+}

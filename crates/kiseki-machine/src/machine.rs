@@ -745,6 +745,9 @@ pub struct Status {
     pub neopixels: Vec<crate::NeopixelStatus>,
     /// The bed mesh held and whether it is in force ([`Machine::bed_mesh`]).
     pub mesh: Option<(crate::BedMesh, bool)>,
+    /// The last result of [`Machine::probe`], while Z's reference is the one
+    /// it was measured in. `None` after one that failed.
+    pub last_probe: Option<crate::PointProbe>,
     /// Motors (as [`Machine::position`]: predicted from the streams while a
     /// run streams, else where they stand).
     pub motors: Vec<MotorPosition>,
@@ -1124,6 +1127,10 @@ pub(crate) struct Inner {
     /// The bed mesh in force (`crate::mesh`): applied while X, Y and Z are
     /// homed; discarded when Z is homed again.
     pub mesh: Option<crate::mesh::BedMesh>,
+    /// The last [`Machine::probe`]: `None` from its start until it has
+    /// succeeded, and dropped by [`Inner::reference_lost`] with Z's
+    /// reference.
+    pub last_probe: Option<crate::PointProbe>,
     /// A resonance measurement is running (`Machine::resonance_measure`,
     /// from its pre-flight to its end): every motion command is refused
     /// ([`Inner::require_ready`]).
@@ -1997,6 +2004,7 @@ impl Machine {
                 guard_stop: None,
                 guard_blind_lift: false,
                 mesh: None,
+                last_probe: None,
                 measuring: false,
                 recording: false,
                 streaming: None,
@@ -2605,6 +2613,7 @@ impl Machine {
             leds: g.peripherals.led_status(),
             neopixels: g.peripherals.pixels.iter().map(|p| p.status()).collect(),
             mesh: g.mesh.clone().map(|m| (m, g.comp().is_some())),
+            last_probe: g.last_probe.clone(),
             motors: Self::motors_of(g, &raws),
             // One snapshot of the live motor positions for both: the mesh
             // readout is for the position shown, also mid-move.
@@ -4073,11 +4082,29 @@ impl Machine {
     /// calibration session open). The toolhead ends at the travel height
     /// (`lift` or `scan-height`).
     pub fn probe_point(&self, x: f64, y: f64) -> Result<crate::PointProbe, MachineError> {
+        self.probe(&crate::ProbeRequest {
+            x: Some(x),
+            y: Some(y),
+            method: None,
+        })
+    }
+
+    /// [`Machine::probe_point`] with what may be left out (G-code `PROBE`):
+    /// an axis without a value is measured where the nozzle stands, so the
+    /// nozzle goes there minus the probe's offset, and a point the probe
+    /// cannot reach is refused before anything moves. Such an axis goes back
+    /// to where it stood after the measurement, at the travel height; a given
+    /// one stays where it was sent. The result is kept in
+    /// [`Status::last_probe`]; a failure of any kind, also of the way back,
+    /// leaves none.
+    pub fn probe(&self, req: &crate::ProbeRequest) -> Result<crate::PointProbe, MachineError> {
         // Busy by itself (the idle timeout): it may run with the machine
         // lock free, and a caller need not hold the machine busy.
         let _busy = self.hold_busy();
-        self.refuse_if_moving("probe")?;
+        let still = self.refuse_if_moving("probe");
         let mut g = lock(&self.inner);
+        g.last_probe = None;
+        still?;
         self.refuse_if_moving("probe")?;
         g.require_ready("probe")?;
         g.eddy_probe_refuse_xy("probe", true)?;
@@ -4085,20 +4112,9 @@ impl Machine {
         self.forget_tail();
         g.last_dir = None;
         g.seg_budget.reset();
-        let (xc, yc) = (g.cfg.axis(Axis::X).clone(), g.cfg.axis(Axis::Y).clone());
-        for (v, c, a) in [(x, &xc, Axis::X), (y, &yc, Axis::Y)] {
-            if !(v.is_finite() && v >= c.min && v <= c.max) {
-                return Err(MachineError::OutOfLimits {
-                    axis: a,
-                    value: v,
-                    min: c.min,
-                    max: c.max,
-                });
-            }
-        }
-        let depth = g.default_probe_depth();
-        let bp = g.bed_probe(Some((depth, &format!("{depth} mm (the probe-at depth)"))))?;
-        g.measure_bed(&bp, "probe", (x, y), depth)
+        let r = g.probe_run(req)?;
+        g.last_probe = Some(r.clone());
+        Ok(r)
     }
 
     /// Measure the bed mesh (`bed-mesh` in the config, G-code

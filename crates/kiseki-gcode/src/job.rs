@@ -1991,6 +1991,7 @@ pub(crate) fn flushes(c: &Command) -> bool {
             | Command::LoadCellRead { .. }
             | Command::LoadCellCalibrateDelay { .. }
             | Command::BedMeshCalibrate { .. }
+            | Command::Probe(_)
             | Command::BedMeshClear
     )
 }
@@ -2022,6 +2023,7 @@ fn command_name(c: &Command) -> String {
         Command::LoadCellRead { .. } => "LOAD_CELL_READ".into(),
         Command::LoadCellCalibrateDelay { .. } => "LOAD_CELL_CALIBRATE_DELAY".into(),
         Command::BedMeshCalibrate { .. } => "BED_MESH_CALIBRATE".into(),
+        Command::Probe(_) => "PROBE".into(),
         Command::BedMeshClear => "BED_MESH_CLEAR".into(),
         Command::PressureAdvance { .. } => "SET_PRESSURE_ADVANCE/M900".into(),
         Command::InputShaper { .. } => "SET_INPUT_SHAPER".into(),

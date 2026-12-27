@@ -573,6 +573,14 @@
     },
     "probe": {
       "kind": "eddy",
+      "last": {
+        "method": "scan",
+        "samples": 5,
+        "spread": 0.003,
+        "x": 110.0,
+        "y": 135.5,
+        "z": -0.042
+      },
       "offset": {
         "x": 0.0,
         "y": 25.0
@@ -2513,6 +2521,14 @@
         },
         "probes.eddy": {
           "kind": "eddy",
+          "last": {
+            "method": "scan",
+            "samples": 5,
+            "spread": 0.003,
+            "x": 110.0,
+            "y": 135.5,
+            "z": -0.042
+          },
           "offset": {
             "x": 0.0,
             "y": 25.0
@@ -5211,6 +5227,79 @@
               "unit": "none"
             },
             {
+              "class": "live",
+              "doc": "The last result of `PROBE` or `probe.at`. `null` before the first, after one that failed, and once Z's reference is lost or replaced. One that never ran changes nothing: a `PROBE` line that cannot be read, a `probe.at` refused during a print.",
+              "enum": null,
+              "items": null,
+              "nullable": true,
+              "path": "last",
+              "type": "object",
+              "unit": "mixed"
+            },
+            {
+              "class": "live",
+              "doc": "`scan` for an eddy probe, `touch` for a switch or a load cell.",
+              "enum": [
+                "scan",
+                "touch"
+              ],
+              "items": null,
+              "nullable": false,
+              "path": "last.method",
+              "type": "string",
+              "unit": "none"
+            },
+            {
+              "class": "live",
+              "doc": "How many readings were used.",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "last.samples",
+              "type": "integer",
+              "unit": "count"
+            },
+            {
+              "class": "live",
+              "doc": "The largest difference between the readings used.",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "last.spread",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "class": "live",
+              "doc": "The measured point of the bed (the nozzle plus the probe's offset).",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "last.x",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "class": "live",
+              "doc": "As `x`.",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "last.y",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "class": "live",
+              "doc": "The height of the bed there: 0 where Z homing measured it, positive where the bed is higher.",
+              "enum": null,
+              "items": null,
+              "nullable": false,
+              "path": "last.z",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
               "class": "static",
               "doc": "Where it measures, the probe minus the nozzle (0 for a load cell).",
               "enum": null,
@@ -6297,6 +6386,14 @@
         },
         "probes.eddy": {
           "kind": "eddy",
+          "last": {
+            "method": "scan",
+            "samples": 5,
+            "spread": 0.003,
+            "x": 110.0,
+            "y": 135.5,
+            "z": -0.042
+          },
           "offset": {
             "x": 0.0,
             "y": 25.0

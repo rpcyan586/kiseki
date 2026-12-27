@@ -85,6 +85,33 @@ pub struct PointProbe {
     pub kind: ProbeKind,
 }
 
+/// How [`crate::Machine::probe`] is asked to measure (`PROBE METHOD=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeMethod {
+    /// Readings at the scan height: the eddy probe only.
+    Scan,
+    /// The nozzle touches the bed under an eddy probe: refused, no probe
+    /// does it.
+    Tap,
+}
+
+/// What [`crate::Machine::probe`] measures.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ProbeRequest {
+    /// Nozzle X, mm; `None`: so that the bed is measured at the nozzle's X
+    /// of now, where the nozzle returns afterwards.
+    pub x: Option<f64>,
+    /// Nozzle Y, as `x`.
+    pub y: Option<f64>,
+    /// `None`: what the probe does.
+    pub method: Option<ProbeMethod>,
+}
+
+/// How far outside the axis limits a point worked out from where the motors
+/// stand may lie and still count as at the limit, mm: the toolhead stands on
+/// whole microsteps.
+const AT_LIMIT: f64 = 0.01;
+
 /// The probe that measures the bed: the Z endstop's probe.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BedProbe {
@@ -313,6 +340,157 @@ impl Inner {
         Ok(())
     }
 
+    /// Refused unless X, Y and Z are homed.
+    fn probe_needs_homed(&self) -> Result<(), MachineError> {
+        if self.homed == [true; 3] {
+            return Ok(());
+        }
+        let axes: String = ["X", "Y", "Z"]
+            .iter()
+            .zip(self.homed)
+            .filter(|(_, h)| !h)
+            .map(|(a, _)| *a)
+            .collect();
+        Err(MachineError::NotHomed { axes })
+    }
+
+    /// [`crate::Machine::probe`] under the lock, the machine at rest.
+    pub(crate) fn probe_run(&mut self, req: &ProbeRequest) -> Result<PointProbe, MachineError> {
+        if req.method == Some(ProbeMethod::Tap) {
+            return Err(MachineError::Refused(
+                "probe: METHOD=tap is not available".into(),
+            ));
+        }
+        for (v, a) in [(req.x, Axis::X), (req.y, Axis::Y)] {
+            let c = self.cfg.axis(a);
+            if let Some(v) = v
+                && !(v.is_finite() && v >= c.min && v <= c.max)
+            {
+                return Err(MachineError::OutOfLimits {
+                    axis: a,
+                    value: v,
+                    min: c.min,
+                    max: c.max,
+                });
+            }
+        }
+        let depth = self.default_probe_depth();
+        let bp = self.bed_probe(Some((depth, &format!("{depth} mm (the probe-at depth)"))))?;
+        if req.method == Some(ProbeMethod::Scan) && bp.kind() != ProbeKind::Eddy {
+            return Err(MachineError::Refused(format!(
+                "probe: METHOD=scan needs an eddy probe, and Z homes with a {} probe",
+                bp.kind()
+            )));
+        }
+        let [nozzle, back] = match (req.x, req.y) {
+            (Some(x), Some(y)) => [(x, y); 2],
+            _ => self.probe_under_nozzle(&bp, req)?,
+        };
+        if back == nozzle {
+            return self.measure_bed(&bp, "probe", nozzle, depth);
+        }
+        // One eddy hold over the measurement and the way back.
+        let eddy = bp.kind() == ProbeKind::Eddy;
+        if eddy {
+            self.eddy_hold()?;
+        }
+        let r = self
+            .measure_bed(&bp, "probe", nozzle, depth)
+            .and_then(|r| self.probe_return(&bp, back, depth).map(|()| r));
+        if eddy {
+            self.eddy_release();
+        }
+        r
+    }
+
+    /// After a measurement: the nozzle to `back` at the travel height, by
+    /// the travel of [`Inner::measure_bed`] (guarded with the eddy probe).
+    fn probe_return(
+        &mut self,
+        p: &BedProbe,
+        back: (f64, f64),
+        depth: f64,
+    ) -> Result<(), MachineError> {
+        const OP: &str = "probe";
+        let t = self.cfg.probing.clone();
+        let r = self
+            .probe_abort_point(OP)
+            .and_then(|()| self.probe_travel(p, OP, &t, back, depth, None))
+            .and_then(|()| self.probe_abort_point(OP));
+        r.map_err(|e| {
+            if matches!(e, MachineError::Faulted(_)) {
+                return e;
+            }
+            let tail = self.probe_safe_lift(p.travel_z());
+            let why = match e {
+                MachineError::Probe(m) => m,
+                e => e.to_string(),
+            };
+            probe_err(format!(
+                "measured, but going back to X{} Y{} failed: {why}{tail}",
+                mm(back.0),
+                mm(back.1)
+            ))
+        })
+    }
+
+    /// For a [`ProbeRequest`] that leaves out an axis: where the nozzle goes
+    /// to measure, and where it goes afterwards (an axis left out: where it
+    /// stands now; a given one: where it was sent). Refused, with nothing
+    /// moved, where it cannot go to either.
+    fn probe_under_nozzle(
+        &self,
+        p: &BedProbe,
+        req: &ProbeRequest,
+    ) -> Result<[(f64, f64); 2], MachineError> {
+        self.probe_needs_homed()?;
+        let here = self.toolhead()?;
+        let off = p.offset();
+        let refused = |why: String| {
+            MachineError::Refused(format!(
+                "probe: the {} probe, X{} Y{} from the nozzle, cannot reach the bed under the nozzle at X{} Y{}: {why}; nothing moved; move the nozzle, or give X= and Y=",
+                p.kind(),
+                mm(off.0),
+                mm(off.1),
+                mm(here[0]),
+                mm(here[1]),
+            ))
+        };
+        let along = |given: Option<f64>, a: Axis, off: f64| {
+            if let Some(v) = given {
+                return Ok((v, v));
+            }
+            let (v, c) = (here[a.index()] - off, self.cfg.axis(a));
+            let to = v.clamp(c.min, c.max);
+            if (to - v).abs() > AT_LIMIT {
+                return Err(refused(format!(
+                    "the nozzle would go to {a}{}, outside {} to {}",
+                    mm(v),
+                    mm(c.min),
+                    mm(c.max)
+                )));
+            }
+            // Without an offset there is nothing to go back from.
+            let back = if off == 0.0 {
+                to
+            } else {
+                here[a.index()].clamp(c.min, c.max)
+            };
+            Ok((to, back))
+        };
+        let (x, y) = (along(req.x, Axis::X, off.0)?, along(req.y, Axis::Y, off.1)?);
+        let (to, back) = ((x.0, y.0), (x.1, y.1));
+        // A workspace that is not the box of the axis limits.
+        let z = p.travel_z();
+        let (at, end) = ([to.0, to.1, z], [back.0, back.1, z]);
+        self.check_line([here[0], here[1], z], at)
+            .and_then(|()| self.motors_for(at, None))
+            .and_then(|_| self.check_line(at, end))
+            .and_then(|()| self.motors_for(end, None))
+            .map_err(|e| refused(e.to_string()))?;
+        Ok([to, back])
+    }
+
     /// Move Z alone to `z` (absolute; only the upper limit is checked: a
     /// probe trigger can lie below `position-min`).
     pub(crate) fn probe_move_z(&mut self, z: f64) -> Result<(), MachineError> {
@@ -442,15 +620,7 @@ impl Inner {
         nozzle: (f64, f64),
         depth: f64,
     ) -> Result<PointProbe, MachineError> {
-        if !(self.homed[0] && self.homed[1] && self.homed[2]) {
-            let axes: String = ["X", "Y", "Z"]
-                .iter()
-                .zip(self.homed)
-                .filter(|(_, h)| !h)
-                .map(|(a, _)| *a)
-                .collect();
-            return Err(MachineError::NotHomed { axes });
-        }
+        self.probe_needs_homed()?;
         self.probe_travel(p, op, t, nozzle, depth, None)?;
         self.probe_abort_point(op)?;
         let samples = match *p {

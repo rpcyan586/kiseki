@@ -1137,6 +1137,14 @@ The facts beside it are static fields of the objects:
 | `probes.<name>` | `kind`, `offset.x`, `offset.y`, `z_endstop` |
 | `accelerometers.<name>` | `device`, `chip`, and the `axes` that `resonance-test` measures with it |
 
+`probes.<name>.last` beside them is live: the last single measurement
+(`PROBE`, `probe.at`) as `x`, `y`, `z`, `spread`, `samples` and `method`
+(`scan` for an eddy probe, `touch` for a switch or a load cell), or `null`.
+It comes from `Status::last_probe`, which `Machine::probe` clears when it
+starts and sets when it succeeds. `Inner::reference_lost` clears it with
+Z's reference. Only the probe Z homes against has one, since no other
+measures.
+
 The bed probes are listed by `capabilities::probes`: the eddy probe, the
 load cell Z homes against, and a switch Z homes against when it can
 probe. The switch has no name in the config, so its id is `probes.z`; config

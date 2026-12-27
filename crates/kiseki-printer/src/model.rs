@@ -12,13 +12,13 @@ use kiseki_api::objects::{
     AccelerometerObj, Axes2, Axes3, Axes3Opt, Axes4Opt, AxesBool, AxisRange, CapabilitiesObj,
     Capability, ConfigAxes, ConfigObj, DaemonObj, DeviceObj, EddyCalibrationObj, FactorsObj,
     FanObj, FilesObj, GcodeOffsetObj, HeaterObj, JobObj, JobReportObj, KinematicsLimits, LastMove,
-    LedObj, MachineObj, MeshObj, MotionObj, Object, ProbeObj, SensorObj, ShaperAxis, ShaperObj,
-    SimObj, StepperObj, TOOLHEAD_VIEW, ToolheadObj,
+    LedObj, MachineObj, MeshObj, MotionObj, Object, ProbeLast, ProbeObj, SensorObj, ShaperAxis,
+    ShaperObj, SimObj, StepperObj, TOOLHEAD_VIEW, ToolheadObj,
 };
 use kiseki_api::{ConfigState, EddyState, FileInfo, JobReport, JobStatus};
 use kiseki_config::PrinterConfig;
 use kiseki_config::capabilities as caps;
-use kiseki_machine::{FanStatus, Machine, State, Status};
+use kiseki_machine::{FanStatus, Machine, PointProbe, ProbeKind, State, Status};
 use std::time::Duration;
 
 /// What the config fixes for a generation: the names of every collection
@@ -198,6 +198,7 @@ impl Statics {
                                 y: p.offset.1,
                             },
                             z_endstop: p.z_endstop,
+                            last: None,
                         },
                     )
                 })
@@ -762,7 +763,7 @@ pub(crate) fn build(s: &Statics, d: &DaemonPart, look: Option<&Look<'_>>) -> Vec
         v.push((format!("steppers.{n}"), o));
     }
     for (n, p) in &s.probes {
-        v.push((format!("probes.{n}"), Object::Probe(p.clone())));
+        v.push((format!("probes.{n}"), Object::Probe(probe(p, look))));
     }
     for (n, a) in &s.accelerometers {
         v.push((
@@ -799,6 +800,31 @@ pub(crate) fn build(s: &Statics, d: &DaemonPart, look: Option<&Look<'_>>) -> Vec
     v
 }
 
+/// A bed probe: its static facts, and the last result on the one Z homes
+/// against, which is the one that measures.
+fn probe(p: &ProbeObj, look: Option<&Look<'_>>) -> ProbeObj {
+    let last = look
+        .and_then(|l| l.status.last_probe.as_ref())
+        .filter(|_| p.z_endstop)
+        .map(probe_last);
+    ProbeObj { last, ..p.clone() }
+}
+
+fn probe_last(r: &PointProbe) -> ProbeLast {
+    ProbeLast {
+        x: r.probe.0,
+        y: r.probe.1,
+        z: r.z,
+        spread: r.spread,
+        samples: u32::try_from(r.samples.len()).unwrap_or(u32::MAX),
+        method: match r.kind {
+            ProbeKind::Eddy => "scan",
+            ProbeKind::Switch | ProbeKind::LoadCell => "touch",
+        }
+        .into(),
+    }
+}
+
 /// A machine-sourced object built now from a live look at `m`, for a
 /// macro (`docs/dev/09-host.md`, "The object model"): the same
 /// builder the publisher calls, on a look taken now (`machine.age_s` 0).
@@ -813,7 +839,14 @@ pub(crate) fn live_object(s: &Statics, m: &Machine, id: &str) -> Option<Option<O
         (head, name),
         ("machine" | "motion" | "toolhead" | "shaper" | "mesh", None)
             | (
-                "toolheads" | "heaters" | "fans" | "sensors" | "leds" | "devices" | "steppers",
+                "toolheads"
+                    | "heaters"
+                    | "fans"
+                    | "sensors"
+                    | "leds"
+                    | "devices"
+                    | "steppers"
+                    | "probes",
                 Some(_)
             )
     );
@@ -851,6 +884,9 @@ pub(crate) fn live_object(s: &Statics, m: &Machine, id: &str) -> Option<Option<O
             .then(|| Object::Device(device(s, n, l))),
         ("steppers", Some(n)) => known(s.steppers.iter().map(|x| x.0.as_str()).collect(), n)
             .then(|| Object::Stepper(stepper(s, n, l))),
+        ("probes", Some(n)) => {
+            (s.probes.iter().find(|p| p.0 == n)).map(|(_, p)| Object::Probe(probe(p, l)))
+        }
         _ => None,
     })
 }
@@ -1150,7 +1186,7 @@ mod tests {
         assert_eq!(v["toolheads.t0"]["firmware_retraction"], json!(false));
         assert_eq!(
             v["probes.z"],
-            json!({"kind": "switch", "offset": {"x": 0.0, "y": 0.0}, "z_endstop": true})
+            json!({"kind": "switch", "offset": {"x": 0.0, "y": 0.0}, "z_endstop": true, "last": null})
         );
         assert_eq!(
             v["capabilities"]["z_tilt"],
@@ -1221,6 +1257,31 @@ mod tests {
             "resonance_y",
         ] {
             assert_eq!(caps[f], serde_json::Value::Null, "{f}");
+        }
+    }
+
+    /// `last` is the measured point of the bed, not the nozzle's, and its
+    /// method follows from the kind of probe.
+    #[test]
+    fn the_last_probe_says_how_it_was_measured() {
+        for (kind, method) in [
+            (ProbeKind::Eddy, "scan"),
+            (ProbeKind::Switch, "touch"),
+            (ProbeKind::LoadCell, "touch"),
+        ] {
+            let last = probe_last(&PointProbe {
+                nozzle: (10.0, 20.0),
+                probe: (12.0, 25.0),
+                z: 0.1,
+                samples: vec![0.09, 0.11],
+                spread: 0.02,
+                kind,
+            });
+            assert_eq!(
+                serde_json::to_value(last).unwrap(),
+                serde_json::json!({"x": 12.0, "y": 25.0, "z": 0.1, "spread": 0.02, "samples": 2, "method": method}),
+                "{kind}"
+            );
         }
     }
 

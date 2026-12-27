@@ -10,7 +10,8 @@
 //! axis referenced. Every loss goes through [`Inner::reference_lost`]: it
 //! mutes the motor's `motor-offset` stage if that uses the position, gives the motor a new epoch
 //! ([`crate::MotorPosition::reference_epoch`]) and, for a change others can
-//! follow, keeps a [`MotorEvent`].
+//! follow, keeps a [`MotorEvent`]. The last probed height goes with Z's
+//! reference ([`crate::Status::last_probe`]).
 //!
 //! An axis that is only marked unhomed (a failed homing, a guard stop, a
 //! failed Z tilt) is found by [`Inner::note_unhomed`], which every look
@@ -20,6 +21,7 @@
 use crate::machine::{Inner, lock};
 use crate::{Machine, State};
 use kiseki_config::Axis;
+use kiseki_config::kinematics::KinematicsModel as _;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -159,6 +161,14 @@ impl Inner {
     pub(crate) fn reference_lost(&mut self, which: Which, change: MotorChange) {
         // The old one held until now.
         self.note_history();
+        // A probed height belongs to the Z reference it was measured in.
+        if match which {
+            Which::All => true,
+            Which::Axis(a) => a == Axis::Z,
+            Which::One(i) => self.kin.motor_axes(i)[Axis::Z.index()],
+        } {
+            self.last_probe = None;
+        }
         self.refs.last += 1;
         let epoch = self.refs.last;
         let motors = self.motors_in(which);

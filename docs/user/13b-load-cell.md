@@ -197,7 +197,7 @@ tab shows the newest reading.
 | `LOAD_CELL_READ` | Records the readings and prints a summary. Nothing moves. |
 | `LOAD_CELL_CALIBRATE_DELAY` | Measures the sensor's delay and saves it. |
 | `G28 Z` | Homes Z on the load cell. |
-| `ks probe-at X Y` | Measures the bed at one point. |
+| `ks probe-at X Y`, `PROBE` | Measures the bed at one point. |
 | `Z_TILT_ADJUST` | Levels the bed with the Z motors. |
 | `QUAD_GANTRY_LEVEL` | Levels a gantry that hangs from four Z motors. |
 | `BED_MESH_CALIBRATE` | Measures the bed mesh. |

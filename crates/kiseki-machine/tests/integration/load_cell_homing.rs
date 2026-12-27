@@ -151,6 +151,17 @@ fn a_probed_point_is_the_bed_there() {
         let g = sim.bed_gap().unwrap();
         assert!(g.abs() <= CONTACT_TOL, "X{x}: probed {} gap {g}", p.z);
         m.move_to([None, None, Some(5.0)], 5.0).unwrap();
+        // The nozzle touches the bed under itself: the same point.
+        let q = m.probe(&ProbeRequest::default()).unwrap();
+        assert!((q.probe.0 - x).abs() < 0.02 && (q.probe.1 - 110.0).abs() < 0.02);
+        assert!(
+            (q.z - p.z).abs() <= 2.0 * CONTACT_TOL,
+            "X{x}: {} {}",
+            q.z,
+            p.z
+        );
+        let l = m.status().last_probe.unwrap();
+        assert_eq!((l.kind, l.z), (ProbeKind::LoadCell, q.z));
     }
     drop(m);
     sim.stop();

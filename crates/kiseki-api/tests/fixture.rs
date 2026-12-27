@@ -719,6 +719,14 @@ fn kinds() -> Vec<(&'static str, Object)> {
                 kind: "eddy".into(),
                 offset: Axes2 { x: 0.0, y: 25.0 },
                 z_endstop: true,
+                last: Some(ProbeLast {
+                    x: 110.0,
+                    y: 135.5,
+                    z: -0.042,
+                    spread: 0.003,
+                    samples: 5,
+                    method: "scan".into(),
+                }),
             }),
         ),
         (

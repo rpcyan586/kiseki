@@ -227,7 +227,7 @@ fn hop_with_the_gcode_offset() {
     down(m, sim);
 }
 
-/// G28 Z forgets the hop (not the retraction); M84 forgets both.
+/// G28 Z and PROBE forget the hop (not the retraction); M84 forgets both.
 #[test]
 fn homing_and_release_clear_the_state() {
     let cfg = config(Some(settings(0.4)));
@@ -245,6 +245,13 @@ fn homing_and_release_clear_the_state() {
     let ei = m.config().extruder().unwrap().steppers[0];
     let step = 1.0 / m.config().steppers[ei].steps_per_mm();
     assert!((e - (e0 + 0.25)).abs() <= step, "{e}");
+    // PROBE ends at its travel height: G11 must not lower Z from there.
+    run(&mut it, &m, "G10\nPROBE\n");
+    assert!(it.retracted && it.hop == 0.0);
+    let (zp, _) = ze(&m);
+    run(&mut it, &m, "G11\nM400\n");
+    let (z, _) = ze(&m);
+    assert!(close(z, zp), "no lowering after a probe: {z} vs {zp}");
     // G28 X keeps the hop.
     run(&mut it, &m, "G10\nG28 X\nM400\n");
     assert!(it.retracted && close(it.hop, 0.4));

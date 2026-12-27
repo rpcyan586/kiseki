@@ -1111,6 +1111,30 @@ pub struct Axes2 {
     pub y: f64,
 }
 
+/// The last single measurement of a probe (`PROBE`, `probe.at`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ProbeLast {
+    /// The measured point of the bed (the nozzle plus the probe's offset).
+    #[schemars(extend("x-unit" = "mm"))]
+    pub x: f64,
+    /// As `x`.
+    #[schemars(extend("x-unit" = "mm"))]
+    pub y: f64,
+    /// The height of the bed there: 0 where Z homing measured it, positive
+    /// where the bed is higher.
+    #[schemars(extend("x-unit" = "mm"))]
+    pub z: f64,
+    /// The largest difference between the readings used.
+    #[schemars(extend("x-unit" = "mm"))]
+    pub spread: f64,
+    /// How many readings were used.
+    #[schemars(extend("x-unit" = "count"))]
+    pub samples: u32,
+    /// `scan` for an eddy probe, `touch` for a switch or a load cell.
+    #[schemars(extend("x-unit" = "none", "enum" = ["scan", "touch"]))]
+    pub method: String,
+}
+
 /// `probes.<name>`: a bed probe of the config. The eddy probe (when the
 /// config has one), the load cell Z homes against, and a switch Z homes
 /// against when it can probe (`capabilities.probe`; id `probes.z`).
@@ -1132,6 +1156,13 @@ pub struct ProbeObj {
     #[serde(default)]
     #[schemars(extend("x-unit" = "none", "x-class" = "static"))]
     pub z_endstop: bool,
+    /// The last result of `PROBE` or `probe.at`. `null` before the first,
+    /// after one that failed, and once Z's reference is lost or replaced.
+    /// One that never ran changes nothing: a `PROBE` line that cannot be
+    /// read, a `probe.at` refused during a print.
+    #[serde(default)]
+    #[schemars(extend("x-unit" = "mixed"))]
+    pub last: Option<ProbeLast>,
 }
 
 /// `accelerometers.<name>`: an accelerometer of the config.

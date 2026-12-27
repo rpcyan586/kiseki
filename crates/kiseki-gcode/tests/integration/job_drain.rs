@@ -248,6 +248,7 @@ fn every_flush_command_serves_a_cancel_while_it_waits_for_the_motion() {
         "QUAD_GANTRY_LEVEL",
         "STALLGUARD_TUNE AXIS=X",
         "BED_MESH_CALIBRATE",
+        "PROBE",
         "BED_MESH_CLEAR",
     ] {
         let (sim, m) = bring_up(84);

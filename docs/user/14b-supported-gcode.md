@@ -369,6 +369,7 @@ tilt, the quad gantry level and the bed mesh, and
 | `BED_MESH_CALIBRATE` | `ADAPTIVE=1`, `ADAPTIVE_MARGIN=<mm>` (0 to 100) | Probe only the area the running print extrudes in, grown on every side by the margin. Without `ADAPTIVE_MARGIN`, by 10 % of the area's width in X and of its depth in Y. |
 | `BED_MESH_CALIBRATE` | `METHOD=scan` or `METHOD=static`, alone or with the parameters above | Read each row in one move (eddy probe only), or stop at every point. Without it, and for `G29`, the config's `method` applies. |
 | `BED_MESH_CLEAR` | | Drop the mesh. |
+| `PROBE` | `X=<mm>`, `Y=<mm>`, `METHOD=scan`, all optional | Measure the bed at one point and print the point, its height and the spread of the readings. |
 | `STALLGUARD_TUNE` | `AXIS=X\|Y\|Z`, `DISTANCE=<mm>` | Move one axis, record its StallGuard readings, and suggest a sensorless homing threshold. |
 
 With the eddy probe, `Z_TILT_ADJUST` leaves Z homed, shifted by the bed
@@ -378,6 +379,25 @@ Z is left unhomed.
 When `ADAPTIVE=1` finds no print area, for example outside a print, it
 probes the whole region and says why, so it is safe in the start G-code
 of any file.
+
+`PROBE` needs X, Y and Z homed. `X` and `Y` are where the nozzle goes, in
+machine coordinates: `G92` and `SET_GCODE_OFFSET` do not shift them. The
+probe measures the bed at that point plus its offset, as
+`ks probe-at X Y` does. For an axis that you leave out, the bed is measured
+where the nozzle stands: the toolhead moves by the probe's offset to measure,
+then returns that axis to where it was. An axis that you give stays where it
+was sent. If the probe cannot reach the point, `PROBE` is refused before
+anything moves.
+
+After a `PROBE`, Z stays at the height the probe travels at: `scan-height`
+for an eddy probe, `lift` for a switch or a load cell. A `G1` with only X
+and Y that follows runs at that height, so give a Z as well if you need
+another one.
+
+`METHOD=scan` names what an eddy probe always does, and is
+refused with any other probe. `PROBE` does not change where Z is zero.
+[Measuring one point](11-calibration.md#measuring-one-point) explains the
+height, and [Macros](12-macros.md#using-a-probed-height) how a macro uses it.
 
 `STALLGUARD_TUNE` needs `DISTANCE` when the axis is not homed; a
 negative distance moves the other way. `AXIS=Z` moves only Z. The axis is

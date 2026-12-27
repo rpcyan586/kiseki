@@ -167,7 +167,7 @@ Image sizes and their budgets are in "Size" in
 | eddy calibration | tested | `docs/eddy-probe.md` |
 | Z homing by the eddy probe | tested | `docs/eddy-probe.md` |
 | eddy travel guard | built | `docs/host-architecture.md` |
-| switch probe, `probe-at` | switch probe tested; `probe-at` built | `docs/triggered-stops.md` |
+| switch probe, `probe-at`, `PROBE` with `probes.<name>.last` | switch probe tested; `probe-at` and `PROBE` built | `docs/triggered-stops.md` |
 | Z tilt, with a switch or eddy probe, with coarse steps, with two or more Z motors | tested with two motors and a load cell; built for a switch or eddy probe, coarse steps and three motors | `docs/host-architecture.md` |
 | quad gantry level (four Z motors), with a switch probe, load cell or eddy probe | built | `docs/host-architecture.md` |
 | bed mesh, whole bed or the print's region | tested | `docs/host-architecture.md` |

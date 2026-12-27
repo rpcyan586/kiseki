@@ -227,9 +227,12 @@ fn the_gantry_follows_a_twisted_bed() {
 fn a_level_gantry_is_only_homed_again() {
     let c = cfg("qgl-level", &[]);
     let (m, sim) = up(&c, &c, &sim([0.0; 4]));
+    m.probe_point(100.0, 100.0).unwrap();
+    assert!(m.status().last_probe.is_some());
     let (r, ev) = run(&m);
     let r = r.unwrap();
     assert_eq!((r.rounds, corrections(&ev)), (0, 0));
+    assert!(m.status().last_probe.is_none(), "Z was homed again");
     assert!(r.rehome.correction.abs() < 0.01, "{:?}", r.rehome);
     end(m, sim);
 }

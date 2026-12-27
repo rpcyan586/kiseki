@@ -404,7 +404,7 @@ The table lists every readable name, without the `printer.` in front.
 | `daemon` | `summary`: what the daemon is doing, `idle`, `printing` and so on. `estop_latched`, `queue_pending`, `queue_running`, `last_error`, `session`, `instance`, `started_wall`, `version`. |
 | `mesh` | `mesh.active`, `mesh.shift`, `mesh.stats.min`, `.max`, `.mean`, `.range`, `.rms_from_plane` (mm), `age_s`. |
 | `files` | `dir`. |
-| `probes.<name>` | The bed probes: the eddy probe, the load cell Z homes against, and `probes.z` for a switch Z homes against when it can probe. `kind`: `eddy`, `switch` or `load_cell`. `offset.x`, `.y`: the probe minus the nozzle (mm). `z_endstop`: Z homes against it. |
+| `probes.<name>` | The bed probes: the eddy probe, the load cell Z homes against, and `probes.z` for a switch Z homes against when it can probe. `kind`: `eddy`, `switch` or `load_cell`. `offset.x`, `.y`: the probe minus the nozzle (mm). `z_endstop`: Z homes against it. `last.x`, `.y`, `.z`, `.spread` (mm), `.samples`, `.method`: the last measurement of `PROBE` or `ks probe-at`, [described below](#using-a-probed-height). |
 | `accelerometers.<name>` | `device` (`devices.toolhead`), `chip`: `adxl345` or `lis2dw12`. |
 | `calibration.eddy` | Only with an eddy probe. `probe`, `problem`, `closed`, `uncalibrated`. `calibrated.points`, `.rms_mm`, `.max_residual_mm`. `last_reading.at`, `.text`, `.freq_hz`, `.std_hz`, `.height_mm`, `.samples`, `.errors`, `.far`, and `last_reading_t_s`. `last_result.ok`, `.message`, `.calibration.points`, `.calibration.rms_mm`, `.calibration.max_residual_mm`. `session.id`, `.started_by`, `.step`. `sweep.index`, `.total`, `.z`. |
 | `sim` | `can_bus_frames`, `toolhead.x` `.y` `.z`. |
@@ -428,7 +428,7 @@ Most objects are read from the machine at that moment, `daemon` and
 `job` included, so a print's first macro sees its own print. A few are
 read as the daemon last published them, at most a quarter of a second
 earlier: `config.file`, `config.ok`, `last_job`, `files`,
-`calibration.eddy`, `probes.*` and `sim`. `config.axes` and
+`calibration.eddy` and `sim`. `config.axes` and
 `config.kinematics` are fixed when the config loads, and so are a heater's
 `max_target` and `min_extrude_temp` and a toolhead's `nozzle_diameter` and
 `filament_diameter`.
@@ -445,6 +445,8 @@ input shaper on X", "no value now". In particular:
   homing, and in a print before its first move.
 * `shaper.x.frequency` and `.damping` are an error while the axis has no
   shaper.
+* `probes.<name>.last.*` is an error while the probe has no valid
+  measurement.
 * `toolhead.filament_diameter` and `.nozzle_diameter` are a load error in
   a config whose toolhead has no `extruder`, and `toolhead.name` in a
   config with no toolhead.
@@ -452,6 +454,41 @@ input shaper on X", "no value now". In particular:
 `toolhead.position.*` and `motion.last_move.cruise` are computed only for
 macros, and always read `null` in the API. `homed.all`, the pairs and
 `printer.homed.*` exist only for macros.
+
+### Using a probed height
+
+The statement after a `PROBE` reads that `PROBE`'s result:
+
+```kdl
+gcode-macro "CHECK_CORNER" {
+    gcode """
+        PROBE X=30 Y=30
+        LET height={printer.probes.z.last.z}
+        IF {abs(height) > 0.2}
+            ECHO The corner is off by {height} mm
+        END
+        """
+}
+```
+
+`probes.z` is the switch probe. An eddy probe or a load cell has the name
+from the config, such as `probes.eddy`.
+
+| field | meaning |
+|---|---|
+| `last.x`, `last.y` | The measured point of the bed, mm: the nozzle's position plus the probe's offset. |
+| `last.z` | The height of the bed there, mm. 0 is the height where Z homing measured the bed, and a positive value is a higher bed. |
+| `last.spread` | The largest difference between the readings, mm. |
+| `last.samples` | The number of readings. |
+| `last.method` | `scan` for an eddy probe, `touch` for a switch or a load cell. |
+
+The height belongs to the Z homing it was measured after. `last` has no
+value once Z is homed again or is no longer homed, for example after
+`Z_TILT_ADJUST`, `M84` or a `FORCE_MOVE` of Z. It has none after a `PROBE`
+that failed either. A `PROBE` line that cannot be read, such as `PROBE X=a`
+or one with an unknown parameter, does not run, so `last` keeps the value it
+had. The points of a bed mesh, a Z tilt or a gantry level do not appear in
+it.
 
 ### The objects of a print
 

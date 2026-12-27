@@ -707,3 +707,104 @@ fn mesh_leaves_agree_when_a_mesh_is_loaded() {
         cmp.valued
     );
 }
+
+/// `PROBE` and `probe.at` set `probes.<name>.last`, and the statement after
+/// a `PROBE` in the same macro reads that `PROBE`'s result: never an earlier
+/// one, and an error once there is none.
+#[test]
+fn a_macro_reads_the_probe_it_just_ran() {
+    const MACROS: &str = r#"
+gcode-macro "TWO" {
+    gcode """
+        PROBE X=60 Y=100
+        LET a={printer.probes.eddy.last.z}
+        ECHO a {printer.probes.eddy.last.x} {a}
+        PROBE X=160 Y=100 METHOD=scan
+        ECHO b {printer.probes.eddy.last.x} {printer.probes.eddy.last.z} {printer.probes.eddy.last.method} {printer.probes.eddy.last.samples}
+        """
+}
+gcode-macro "READ" {
+    gcode "ECHO {printer.probes.eddy.last.z}"
+}
+gcode-macro "HOMED" {
+    gcode """
+        PROBE X=60 Y=100
+        G28 Z
+        ECHO {printer.probes.eddy.last.z}
+        """
+}
+"#;
+    let r = RuleRig::spawn(
+        "probe-last",
+        &format!("{}\n{MACROS}", ender_text()),
+        57,
+        SimOptions {
+            bed_tilt: [0.0, 0.002, 0.0],
+            ..SimOptions::default()
+        },
+        &["M17", "G28"],
+    );
+    let c = r.client();
+    let none = |what: &str| {
+        assert_eq!(api_leaf(&c, "probes.eddy", "last"), Value::Null, "{what}");
+        let e = gcode(&c, "READ").unwrap_err();
+        assert!(e.contains("no value now"), "{what}: {e}");
+    };
+    none("before the first");
+    let out = gcode(&c, "TWO").unwrap();
+    let words = |tag: &str| -> Vec<String> {
+        let mut lines = out.iter().flat_map(|o| o.lines());
+        let l = lines
+            .find(|l| l.starts_with(tag))
+            .unwrap_or_else(|| panic!("{tag}: {out:?}"));
+        l.split(' ').skip(1).map(String::from).collect()
+    };
+    let (a, b) = (words("a "), words("b "));
+    assert_eq!((a[0].as_str(), b[0].as_str()), ("60", "160"), "{out:?}");
+    let z = |w: &[String]| w[1].parse::<f64>().unwrap();
+    // 100 mm along a bed that falls 0.002 mm a mm.
+    assert!((z(&a) - z(&b) - 0.2).abs() < 0.02, "{out:?}");
+    assert_eq!(b[2], "scan");
+    // The API has the same, in the delta before the answer.
+    assert_eq!(api_leaf(&c, "probes.eddy", "last.z").as_f64(), Some(z(&b)));
+    assert_eq!(api_leaf(&c, "probes.eddy", "last.x").as_f64(), Some(160.0));
+    assert_eq!(
+        api_leaf(&c, "probes.eddy", "last.samples").to_string(),
+        b[3]
+    );
+    // `probe.at` sets it too, and a line that fails drops it.
+    c.call(Call::ProbeAt(kiseki_api::ProbeAtParams {
+        x: 80.0,
+        y: 90.0,
+    }))
+    .unwrap();
+    assert_eq!(api_leaf(&c, "probes.eddy", "last.x").as_f64(), Some(80.0));
+    gcode(&c, "READ").unwrap();
+    // A line that cannot be read runs nothing, so it keeps the last one.
+    for l in [
+        "PROBE X=a",
+        "PROBE Z=1",
+        "PROBE METHOD=static",
+        "PROBE X=1 X=2",
+    ] {
+        gcode(&c, l).unwrap_err();
+        assert_eq!(
+            api_leaf(&c, "probes.eddy", "last.x").as_f64(),
+            Some(80.0),
+            "{l}"
+        );
+    }
+    gcode(&c, "PROBE METHOD=tap").unwrap_err();
+    none("after a refused PROBE");
+    gcode(&c, "TWO").unwrap();
+    c.call(Call::ProbeAt(kiseki_api::ProbeAtParams {
+        x: 999.0,
+        y: 90.0,
+    }))
+    .unwrap_err();
+    none("after a failed probe.at");
+    // Homed in between: no height of the old reference.
+    let e = gcode(&c, "HOMED").unwrap_err();
+    assert!(e.contains("no value now"), "{e}");
+    none("after homing Z");
+}

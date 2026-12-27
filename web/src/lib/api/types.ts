@@ -1384,6 +1384,24 @@ export interface ProbeObj {
   offset: { x: number; y: number };
   /** Z homes against it. */
   z_endstop: boolean;
+  /** The last result of `PROBE` or `probe.at`; null before the first, after
+   *  one that failed, and once Z's reference is lost or replaced. One that
+   *  never ran (a line that cannot be read, a `probe.at` refused during a
+   *  print) changes nothing. */
+  last: ProbeLast | null;
+}
+/** One measurement of the bed, mm. */
+export interface ProbeLast {
+  /** The measured point of the bed. */
+  x: number;
+  y: number;
+  /** The height of the bed there: 0 where Z homing measured it. */
+  z: number;
+  /** The largest difference between the readings used. */
+  spread: number;
+  samples: number;
+  /** `scan` (eddy probe) or `touch` (switch, load cell). */
+  method: string;
 }
 export interface AccelerometerObj {
   /** Its device by id (`devices.toolhead`). */

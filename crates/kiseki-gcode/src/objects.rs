@@ -781,6 +781,7 @@ impl Interpreter {
                 | Command::ZTiltAdjust
                 | Command::QuadGantryLevel(_)
                 | Command::BedMeshCalibrate { .. }
+                | Command::Probe(_)
                 | Command::BedMeshClear
                 | Command::Disable
                 | Command::Enable
@@ -873,6 +874,7 @@ impl Interpreter {
             | Command::ZTiltAdjust
             | Command::QuadGantryLevel(_)
             | Command::BedMeshCalibrate { .. }
+            | Command::Probe(_)
             | Command::BedMeshClear
             | Command::Enable => self.rejoin(m, None, Leave::Travel),
             _ => Ok(Gate::Run),

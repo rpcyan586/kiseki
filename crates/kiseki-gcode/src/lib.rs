@@ -47,6 +47,7 @@
 //! | `Z_TILT_ADJUST` | level the Z motors from probed heights (`z-tilt` in the config), then home Z again; flushes the queue; resets the Z offset | `z_tilt_adjust` |
 //! | `QUAD_GANTRY_LEVEL [TOLERANCE=<mm>] [RETRIES=<n>] [MAX_CORRECTION=<mm>] [TRAVEL_HEIGHT=<mm>]` | level a gantry on four Z motors from probed heights (`quad-gantry-level` in the config; the parameters replace its values for this run), then home Z again; flushes the queue; resets the Z offset | `quad_gantry_level` |
 //! | `BED_MESH_CALIBRATE`, `G29` | measure the bed mesh (`bed-mesh` in the config) and apply it to later moves; flushes the queue; prints the mesh. `BED_MESH_CALIBRATE MESH_MIN=x,y MESH_MAX=x,y`: only that area; `ADAPTIVE=1 [ADAPTIVE_MARGIN=mm]`: only the running job's print area, grown by the margin or by 10 % ([`extents`]); `METHOD=scan` or `static` on any of them: how it is measured (default the config's `method`) | `bed_mesh_calibrate_with` |
+//! | `PROBE [X=<mm>] [Y=<mm>] [METHOD=scan]` | measure the bed with the nozzle at X/Y (machine coordinates; an axis left out: the bed where the nozzle stands) and report point, height and spread; flushes the queue; changes no reference | `probe` |
 //! | `BED_MESH_CLEAR` | stop compensating (drop the mesh); flushes the queue | `bed_mesh_clear` |
 //! | `SET_PRESSURE_ADVANCE [ADVANCE=<s>] [SMOOTH_TIME=<s>]`, `M900 K<s>` | pressure advance for moves queued after it (0: off); inside a run without a stop when the run can take it, else waits for queued motion to end; no parameters: report | `set_pressure_advance` |
 //! | `SET_VELOCITY_LIMIT [VELOCITY=<mm/s>] [ACCEL=<mm/s^2>] [SQUARE_CORNER_VELOCITY=<mm/s>]` | toolhead limits for moves queued after it (capped at the config's, one note; `MINIMUM_CRUISE_RATIO`, `ACCEL_TO_DECEL` ignored with one note each); reset at job start and end; no parameters: report | `set_toolhead_limits` |
@@ -286,6 +287,8 @@ pub enum Command {
         /// `METHOD=`; `None`: the config's `bed-mesh { method }`.
         method: Option<kiseki_machine::MeshMethod>,
     },
+    /// PROBE: measure the bed at one point.
+    Probe(kiseki_machine::ProbeRequest),
     /// BED_MESH_CLEAR.
     BedMeshClear,
     /// SET_PRESSURE_ADVANCE / M900 (absent values are kept; none: report).
@@ -455,6 +458,38 @@ fn parse_bed_mesh_calibrate(args: &[Arg]) -> Result<Command, String> {
         return Err(format!("{CMD}: ADAPTIVE_MARGIN needs ADAPTIVE=1"));
     }
     Ok(Command::BedMeshCalibrate { area: req, method })
+}
+
+fn parse_probe(args: &[Arg]) -> Result<Command, String> {
+    use kiseki_machine::ProbeMethod;
+    const NAME: &str = "PROBE";
+    const USAGE: &str =
+        "PROBE [X=<mm>] [Y=<mm>] [METHOD=scan]; its settings are the config's `probing`";
+    let mut p = kiseki_machine::ProbeRequest::default();
+    for (k, v) in kv(NAME, args, &[], USAGE)? {
+        let key = k.to_ascii_uppercase();
+        let twice = match key.as_str() {
+            "X" | "Y" => {
+                let slot = if key == "X" { &mut p.x } else { &mut p.y };
+                let at = finite(&v, || format!("{NAME}: {key} must be in mm, got `{v}`"))?;
+                slot.replace(at).is_some()
+            }
+            "METHOD" => {
+                let m = match v.trim().to_ascii_lowercase().as_str() {
+                    "scan" => ProbeMethod::Scan,
+                    // Refused by the machine, as every probe that fails.
+                    "tap" => ProbeMethod::Tap,
+                    _ => return Err(format!("{NAME}: METHOD must be scan, got `{v}`")),
+                };
+                p.method.replace(m).is_some()
+            }
+            _ => return Err(format!("{NAME}: unexpected `{k}={v}` ({USAGE})")),
+        };
+        if twice {
+            return Err(format!("{NAME}: `{k}` given twice"));
+        }
+    }
+    Ok(Command::Probe(p))
 }
 
 fn parse_quad_gantry_level(args: &[Arg]) -> Result<Command, String> {
@@ -648,6 +683,21 @@ pub fn format_mesh_readout(r: &kiseki_machine::MeshReadout) -> String {
         r.motor_z - r.logical_z,
         r.mesh,
         r.fade
+    )
+}
+
+/// The answer of `PROBE`.
+pub fn format_probe(p: &kiseki_machine::PointProbe) -> String {
+    format!(
+        "probe: bed at X{:.3} Y{:.3}: z={:+.4} mm, spread {:.4} mm ({} samples, {} probe, nozzle at X{:.3} Y{:.3})",
+        p.probe.0,
+        p.probe.1,
+        p.z,
+        p.spread,
+        p.samples.len(),
+        p.kind,
+        p.nozzle.0,
+        p.nozzle.1
     )
 }
 
@@ -1838,6 +1888,7 @@ pub fn parse_call(name: &str, args: &[Arg]) -> Result<Command, String> {
     };
     match name {
         "BED_MESH_CALIBRATE" => parse_bed_mesh_calibrate(args),
+        "PROBE" => parse_probe(args),
         "BED_MESH_CLEAR" => none(
             Command::BedMeshClear,
             "; its settings are the config's `bed-mesh`",
@@ -2801,6 +2852,12 @@ impl Interpreter {
                 out.push(mesh.dump().trim_end().to_string());
                 out.push("bed-mesh: applied".into());
                 return Ok(Some(out.join("\n")));
+            }
+            Command::Probe(req) => {
+                m.wait_idle()?;
+                // Probing moves Z: the z-hop is gone.
+                self.hop = 0.0;
+                return Ok(Some(format_probe(&m.probe(&req)?)));
             }
             Command::BedMeshClear => {
                 m.wait_idle()?;

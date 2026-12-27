@@ -404,7 +404,7 @@ interface has buttons for most of them; the table gives what to type.
 | `SDCARD_PRINT_FILE` | `ks print NAME` |
 | `TEMPERATURE_WAIT SENSOR=heater_bed` | `TEMPERATURE_WAIT HEATER=bed` |
 | `PID_CALIBRATE` | `ks heater calibrate NAME TARGET --pid` |
-| `PROBE` | `ks probe-at X Y` |
+| `PROBE` | `PROBE`, or `ks probe-at X Y`. The height is relative to the point where Z homes. |
 | `PROBE_CALIBRATE`, `Z_OFFSET_APPLY_PROBE` | [Setting the trigger height](13c-endstops-and-switch-probes.md#setting-the-trigger-height) |
 | `PROBE_EDDY_CURRENT_CALIBRATE` | `ks eddy start`, then `ks eddy accept` |
 | `BED_MESH_PROFILE`, `BED_MESH_CALIBRATE PROFILE=` | none: Kiseki keeps one mesh, until Z homes again |

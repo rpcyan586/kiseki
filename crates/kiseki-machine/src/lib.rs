@@ -82,7 +82,7 @@ pub use offset::{
     OffsetGone, OffsetStatus, OffsetsGone, TraceSample,
 };
 pub use peripherals::{FanStatus, LedStatus, SensorStatus};
-pub use probe::{PointProbe, ProbeKind};
+pub use probe::{PointProbe, ProbeKind, ProbeMethod, ProbeRequest};
 mod queue;
 pub mod resonance;
 mod scan;

@@ -1645,9 +1645,10 @@ toolhead "t0" {
   `Machine::motion_drops`) the state is forgotten, the safe side (at most
   one missed unretraction).
 * `G92 E` keeps the state; `G28` of Z, `Z_TILT_ADJUST`,
-  `QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE` and `FORCE_MOVE` of Z forget
-  the hop; `M18`/`M84`, `M999` and every job's start and end forget both. The console and a job
-  do not share the state.
+  `QUAD_GANTRY_LEVEL`, `BED_MESH_CALIBRATE`, `PROBE`,
+  `LOAD_CELL_CALIBRATE_DELAY` and `FORCE_MOVE` of Z forget the hop;
+  `M18`/`M84`, `M999` and every job's start and end forget both. The
+  console and a job do not share the state.
 
 ### Heaters and fans
 

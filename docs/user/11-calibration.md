@@ -226,9 +226,8 @@ use the commands below.
 
 ### Measuring one point
 
-This is a command only. `ks probe-at X Y` measures the bed under the probe
-with the nozzle at X, Y. It moves to the point, measures and prints the
-result:
+`ks probe-at X Y` measures the bed under the probe with the nozzle at X, Y.
+It moves to the point, measures and prints the result:
 
 ```text
 probe at X150.000 Y125.000 (nozzle X150 Y100, switch probe): bed z=-0.0420 mm, samples -0.0418 -0.0422, spread 0.0004 mm
@@ -239,6 +238,10 @@ homing measured it. A positive value means the bed is higher, closer to
 the nozzle. The eddy probe reads at the `probing` node's `scan-height`
 without coming down further. `probe-at` refuses, before it moves, a
 `scan-height` at which readings could fall outside the calibration.
+
+In G-code the command is `PROBE X=150 Y=100`. Without `X` and `Y` it
+measures the bed under the nozzle and returns the nozzle there
+([Levelling and probing](14b-supported-gcode.md#levelling-and-probing)).
 
 ### Z tilt
 

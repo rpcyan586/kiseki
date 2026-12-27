@@ -1096,6 +1096,7 @@ pub(crate) mod tests {
                         kind: "eddy".into(),
                         offset: Default::default(),
                         z_endstop: true,
+                        last: None,
                     }),
                 ),
                 (
@@ -1302,6 +1303,7 @@ pub(crate) mod tests {
                 kind: "switch".into(),
                 offset: Default::default(),
                 z_endstop: true,
+                last: None,
             }),
         ));
         let n = names(&m);

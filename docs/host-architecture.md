@@ -466,7 +466,9 @@ lost, or replaced, when
 | `recovered` | all: the recover read their positions from the devices |
 | `driver-setup` | all at bring-up, one when its TOFF comes back from 0 |
 
-`Inner::reference_lost` is the one place for this. It mutes the motor's
+`Inner::reference_lost` is the one place for this. When Z's reference is
+the one that changes, it drops the last probed height
+(`Status::last_probe`). It mutes the motor's
 `motor-offset` stage, if that uses the position, and gives the motor a new
 *reference epoch* (`MotorPosition::reference_epoch`), a number that is
 another one after every change and that never comes back while the daemon
@@ -783,8 +785,16 @@ happens only before arming and after the stop.
 ### Probe at a point
 
 `probe.rs`: the one measurement Z tilt, the quad gantry level, the bed mesh and
-`Machine::probe_point` (`ks probe-at X Y`, API `probe.at`) use; settings
-from the shared `probing` node ([config.md](config.md) "Probing").
+`Machine::probe` (G-code `PROBE`; `probe_point` for `ks probe-at X Y` and
+the API's `probe.at`) use; settings from the shared `probing` node
+([config.md](config.md) "Probing").
+`Machine::probe` alone keeps its result (`Status::last_probe`) until Z's
+reference is lost or replaced. For an axis its caller leaves out, it sends
+the nozzle to where it stands minus the probe's offset, and refuses a place
+outside the workspace before anything moves. `Inner::probe_return` then
+takes such an axis back to where it stood, by the same `probe_travel`
+(guarded with the eddy probe), so that a repeated `PROBE` measures the same
+point. A way back that fails is an error, and the result is not kept.
 `Inner::bed_probe` resolves the probe once per procedure and makes every
 refusal that needs no motion: no Z homing, Z homing not toward min or
 without `xy-position`, no probe as the Z endstop, an eddy probe not

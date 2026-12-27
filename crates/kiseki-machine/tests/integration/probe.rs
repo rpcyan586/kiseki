@@ -607,3 +607,299 @@ fn eddy_probe_point_abort_mid_reading() {
     let _ = m.shutdown();
     sim.stop();
 }
+
+fn last(m: &Machine) -> Option<PointProbe> {
+    m.status().last_probe
+}
+
+/// The Ender 3 fixture with its coil 20 mm behind the nozzle.
+fn ender_offset(test: &str) -> PrinterConfig {
+    ender(test, |t| {
+        let e = t.replace("offset x=0 y=0 ", "offset x=0 y=20 ");
+        assert_ne!(e, t);
+        e
+    })
+}
+
+/// `Status::last_probe` is the last single measurement, and only while Z
+/// keeps the reference it was made in.
+#[test]
+fn the_last_probe_goes_with_the_z_reference() {
+    let cfg = ender("last", |t| t);
+    let o = so([30.0, 25.0, 12.0], TILT, BedSurface::default());
+    let (m, sim) = bring_up(&cfg, &o);
+    m.home(&[]).unwrap();
+    assert!(last(&m).is_none());
+    let z = cfg
+        .steppers
+        .iter()
+        .find(|s| s.name.contains('z'))
+        .unwrap()
+        .name
+        .clone();
+    let probe = |what: &str| {
+        let p = m
+            .probe_point(100.0, 90.0)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        let l = last(&m).unwrap_or_else(|| panic!("{what}: no last"));
+        assert_eq!((l.probe, l.z, l.spread), (p.probe, p.z, p.spread), "{what}");
+    };
+    // What leaves Z's reference alone leaves it.
+    probe("first");
+    m.home(&[Axis::X]).unwrap();
+    m.home(&[Axis::Y]).unwrap();
+    assert!(last(&m).is_some(), "X and Y homing");
+    m.force_move([Some(1.0), None, None], None).unwrap();
+    assert!(last(&m).is_some(), "force move of X");
+    m.home(&[Axis::X]).unwrap();
+    // What replaces or loses it.
+    m.home(&[Axis::Z]).unwrap();
+    assert!(last(&m).is_none(), "Z homing");
+    probe("before force move");
+    m.force_move([None, None, Some(1.0)], None).unwrap();
+    assert!(last(&m).is_none(), "force move of Z");
+    m.home(&[]).unwrap();
+    assert!(last(&m).is_none(), "homed after the force move");
+    probe("before the single motor");
+    m.force_move_stepper(&z, 1.0, None).unwrap();
+    assert!(last(&m).is_none(), "one Z motor");
+    m.home(&[]).unwrap();
+    probe("before a Z motor's driver");
+    let x = cfg.steppers.iter().find(|s| s.name.contains('x')).unwrap();
+    m.set_tmc_field(&x.name, TmcField::Toff, 0).unwrap();
+    m.set_tmc_field(&x.name, TmcField::Toff, 3).unwrap();
+    assert!(last(&m).is_some(), "the X motor powered again");
+    m.set_tmc_field(&z, TmcField::Toff, 0).unwrap();
+    m.set_tmc_field(&z, TmcField::Toff, 3).unwrap();
+    assert!(last(&m).is_none(), "the Z motor powered again");
+    m.home(&[]).unwrap();
+    probe("before a calibration session");
+    m.eddy_probe_calibrate_start().unwrap();
+    assert!(last(&m).is_none(), "calibration session");
+    m.eddy_probe_calibrate_abort();
+    m.home(&[]).unwrap();
+    probe("before motors off");
+    m.disable().unwrap();
+    assert!(last(&m).is_none(), "motors off");
+    m.enable().unwrap();
+    assert!(last(&m).is_none(), "motors on");
+    m.home(&[]).unwrap();
+    probe("before a fault");
+    m.halt("test");
+    assert!(last(&m).is_none(), "fault");
+    m.recover().unwrap();
+    assert!(last(&m).is_none(), "recover");
+    let _ = m.shutdown();
+    sim.stop();
+}
+
+/// Every probe that fails, also one refused before it moves, leaves none.
+#[test]
+fn a_failed_probe_leaves_no_last() {
+    let cfg = ender("last-failed", |t| t);
+    let o = so([30.0, 25.0, 12.0], [0.0; 3], BedSurface::default());
+    let (m, sim) = bring_up(&cfg, &o);
+    m.home(&[]).unwrap();
+    let at = |x, method| ProbeRequest {
+        x: Some(x),
+        y: Some(100.0),
+        method,
+    };
+    for (what, bad, why) in [
+        ("outside", at(1000.0, None), "1000"),
+        ("tap", at(100.0, Some(ProbeMethod::Tap)), "not available"),
+    ] {
+        m.probe(&at(100.0, Some(ProbeMethod::Scan))).unwrap();
+        assert!(last(&m).is_some());
+        let before = sim.motor_steps();
+        let e = m.probe(&bad).unwrap_err().to_string();
+        assert!(e.contains(why), "{what}: {e}");
+        assert_no_motion(&sim, &before, what);
+        assert!(last(&m).is_none(), "{what}");
+    }
+    // One that fails at the point.
+    m.probe(&at(100.0, None)).unwrap();
+    sim.eddy_probe().unwrap().lock().unwrap().fault = SimEddyProbeFault::Missing;
+    m.probe(&at(110.0, None)).unwrap_err();
+    assert!(last(&m).is_none(), "failed reading");
+    let _ = m.shutdown();
+    sim.stop();
+}
+
+/// The points of a bed mesh and of a Z tilt are not the last probe, and
+/// Z tilt's homing drops it. The switch probe refuses `METHOD=scan`.
+#[test]
+fn mesh_and_tilt_points_are_not_the_last_probe() {
+    let cfg = config_text("probe-last-switch", &text("trident-manta-ebb36.kdl"));
+    let o = so(
+        [150.0, 150.0, 30.0],
+        [0.0, 0.0005, 0.0],
+        BedSurface::default(),
+    );
+    let (m, sim) = bring_up(&cfg, &o);
+    m.home(&[]).unwrap();
+    m.bed_mesh_calibrate(&mut |_| {}).unwrap();
+    assert!(last(&m).is_none(), "a mesh sets none");
+    let p = m.probe_point(100.0, 100.0).unwrap();
+    m.bed_mesh_calibrate(&mut |_| {}).unwrap();
+    let l = last(&m).expect("a mesh keeps it");
+    assert_eq!((l.probe, l.z), (p.probe, p.z));
+    m.z_tilt_adjust(&mut |_| {}).unwrap();
+    assert!(last(&m).is_none(), "Z tilt homes Z again");
+    let before = sim.motor_steps();
+    let e = m
+        .probe(&ProbeRequest {
+            method: Some(ProbeMethod::Scan),
+            ..Default::default()
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("needs an eddy probe"), "{e}");
+    assert_no_motion(&sim, &before, "scan with a switch");
+    m.shutdown().unwrap();
+    sim.stop();
+}
+
+fn end_xy(m: &Machine) -> (f64, f64) {
+    let t = m.position().toolhead;
+    (t[0].unwrap(), t[1].unwrap())
+}
+
+/// A repeated probe measures the same bed: an axis left out goes back to
+/// where it stood, at the travel height, and a given one stays where it was
+/// sent. With the eddy probe and with a switch, both offset in X and Y.
+#[test]
+fn a_repeated_probe_measures_the_same_point() {
+    let ender = ender("repeat", |t| {
+        let e = t.replace("offset x=0 y=0 ", "offset x=10 y=20 ");
+        assert_ne!(e, t);
+        e
+    });
+    let t = text("trident-manta-ebb36.kdl");
+    let e = t.replace("probe-offset x=0 y=0", "probe-offset x=10 y=20");
+    assert_ne!(e, t);
+    let trident = config_text("probe-repeat-switch", &e);
+    // Each with its travel height, the config's `scan-height` or `lift`.
+    for (cfg, start, travel) in [
+        (ender, [30.0, 25.0, 12.0], 2.5),
+        (trident, [150.0, 150.0, 30.0], 5.0),
+    ] {
+        let (m, sim) = bring_up(&cfg, &so(start, TILT, BedSurface::default()));
+        m.home(&[]).unwrap();
+        for (x, y, bed, end) in [
+            (None, None, (100.0, 90.0), (100.0, 90.0)),
+            (Some(60.0), None, (70.0, 90.0), (60.0, 90.0)),
+            (None, Some(50.0), (100.0, 70.0), (100.0, 50.0)),
+        ] {
+            m.move_to([Some(100.0), Some(90.0), Some(travel + 2.0)], 50.0)
+                .unwrap();
+            let mut first = None;
+            for k in 0..3 {
+                let what = format!("travel Z{travel}, X{x:?} Y{y:?} run {k}");
+                let p = m.probe(&ProbeRequest { x, y, method: None }).unwrap();
+                let near = |a: (f64, f64), b: (f64, f64)| {
+                    assert!(
+                        (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02,
+                        "{what}: {a:?} {b:?}"
+                    );
+                };
+                near(p.probe, bed);
+                near(end_xy(&m), end);
+                let z = m.position().toolhead[2].unwrap();
+                assert!((z - travel).abs() < 0.01, "{what}: ends at Z{z}");
+                let z = *first.get_or_insert(p.z);
+                assert!((p.z - z).abs() < 0.01, "{what}: {} {z}", p.z);
+                assert_eq!(last(&m).unwrap().z, p.z);
+            }
+        }
+        m.shutdown().unwrap();
+        sim.stop();
+    }
+}
+
+/// A travel guard stop on the way back is an error, and the measurement
+/// before it is not kept.
+#[test]
+fn a_guard_stop_on_the_way_back_leaves_no_last() {
+    let cfg = ender_offset("back-guard");
+    let o = so([30.0, 25.0, 12.0], [0.0; 3], BedSurface::default());
+    let (m, sim) = bring_up(&cfg, &o);
+    m.home(&[]).unwrap();
+    m.move_to([Some(160.0), Some(90.0), Some(5.0)], 50.0)
+        .unwrap();
+    let req = ProbeRequest {
+        x: Some(60.0),
+        ..Default::default()
+    };
+    m.probe(&req).unwrap();
+    m.move_to([Some(160.0), Some(90.0), None], 50.0).unwrap();
+    // The bed level along the coil's way out, X160 Y110 to X60 Y90, and
+    // 2.8 mm higher at the end of its way back, X60 Y110.
+    let (a, b) = (0.028, -0.14);
+    sim.set_bed_tilt([-(a * 60.0 + b * 90.0), a, b]);
+    let e = m.probe(&req).unwrap_err().to_string();
+    println!("{e}");
+    assert!(
+        e.contains("going back to X60 Y90 failed") && e.contains("eddy travel guard"),
+        "{e}"
+    );
+    assert!(last(&m).is_none());
+    assert_eq!(m.state(), State::Ready);
+    assert!(m.guard_stop().is_some());
+    let _ = m.shutdown();
+    sim.stop();
+}
+
+/// Without X and Y the bed under the nozzle is measured: the coil comes to
+/// where the nozzle stood, and the nozzle goes back there. Where the coil
+/// cannot come, nothing moves.
+#[test]
+fn a_probe_without_a_point_measures_under_the_nozzle() {
+    let cfg = ender_offset("under");
+    let o = so([30.0, 25.0, 12.0], TILT, BedSurface::default());
+    let (m, sim) = bring_up(&cfg, &o);
+    let e = m.probe(&ProbeRequest::default()).unwrap_err();
+    assert!(matches!(e, MachineError::NotHomed { .. }), "{e}");
+    m.home(&[]).unwrap();
+    let near = |a: (f64, f64), b: (f64, f64)| {
+        assert!(
+            (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02,
+            "{a:?} {b:?}"
+        );
+    };
+    m.probe_point(100.0, 90.0).unwrap();
+    let p = m.probe(&ProbeRequest::default()).unwrap();
+    near(p.probe, (100.0, 90.0));
+    near(p.nozzle, (100.0, 70.0));
+    let want = expected(&o, p.probe, homed_bed_point(&cfg));
+    assert!((p.z - want).abs() < 0.01, "{} {want}", p.z);
+    near(end_xy(&m), (100.0, 90.0));
+    // One axis given: the nozzle's X there, the bed's Y of now.
+    m.probe_point(100.0, 70.0).unwrap();
+    let p = m
+        .probe(&ProbeRequest {
+            x: Some(60.0),
+            ..Default::default()
+        })
+        .unwrap();
+    near(p.probe, (60.0, 70.0));
+    near(end_xy(&m), (60.0, 70.0));
+    // At the limit within a microstep, then out of reach.
+    m.probe_point(100.0, 20.0).unwrap();
+    near(
+        m.probe(&ProbeRequest::default()).unwrap().nozzle,
+        (100.0, 0.0),
+    );
+    m.probe_point(100.0, 10.0).unwrap();
+    let before = sim.motor_steps();
+    let e = m.probe(&ProbeRequest::default()).unwrap_err().to_string();
+    println!("{e}");
+    assert!(
+        e.contains("cannot reach the bed under the nozzle") && e.contains("Y-10"),
+        "{e}"
+    );
+    assert_no_motion(&sim, &before, "out of reach");
+    assert!(last(&m).is_none());
+    m.shutdown().unwrap();
+    sim.stop();
+}

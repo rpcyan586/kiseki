@@ -5268,7 +5268,7 @@ fn batch_answer(s: &Shared, client: ClientId, id: u64, r: BatchResult) {
 /// read takes); `daemon` and `job` are read live too ([`daemon_object`],
 /// [`job_object`]), so a job's first macro and a console command read
 /// their own values; the other daemon objects (`config`, `last_job`,
-/// `files`, `calibration.eddy`, `probes.*`, `sim`) are those of the last
+/// `files`, `calibration.eddy`, `sim`) are those of the last
 /// published model (at most one publisher pass old). Holds the daemon
 /// weakly: an interpreter outliving it reads nothing.
 struct DaemonObjects(std::sync::Weak<Shared>);

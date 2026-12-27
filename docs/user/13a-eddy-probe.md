@@ -271,7 +271,7 @@ that has moved since homing.
 | `ks eddy accept` | Takes the present position as Z = 0, measures and saves. |
 | `ks eddy abort` | Ends the calibration without saving. |
 | `G28 Z`, `ks home z` | Homes Z on the probe. |
-| `ks probe-at X Y` | Measures the bed at one point. |
+| `ks probe-at X Y`, `PROBE` | Measures the bed at one point. |
 | `Z_TILT_ADJUST` | Levels the bed with the Z motors. |
 | `QUAD_GANTRY_LEVEL` | Levels a gantry on four Z motors. |
 | `BED_MESH_CALIBRATE` | Measures the bed mesh; with `METHOD=scan`, while moving. |
