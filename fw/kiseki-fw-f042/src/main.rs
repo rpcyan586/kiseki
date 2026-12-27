@@ -31,6 +31,7 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU32, Ordering};
 use kiseki_fw_core::sensor_only::{SensorDevice, SensorHal, SensorIdentity};
 use kiseki_fw_core::{BOOTLOADER_REBOOT_DELAY_MS, Config};
+use kiseki_fw_support::boot::{REBOOT_DELAY_MS, RebootTimer};
 use kiseki_fw_support::i2c::BuiltBus;
 use kiseki_fw_support::ldc1612_poll::{EddyPoll, PollLink};
 use kiseki_proto::*;
@@ -54,6 +55,8 @@ const BUILT_BUS: BuiltBus = BuiltBus {
     scl: 0x16,
     sda: 0x17,
 };
+
+const _: () = assert!(REBOOT_DELAY_MS == BOOTLOADER_REBOOT_DELAY_MS as u32);
 
 /// Longest time the LDC1612 needs from leaving shutdown to answering, with
 /// margin (SNOSCY9A, 6.5: tWAKEUP 2 ms at most).
@@ -200,7 +203,7 @@ fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
     };
     let mut bus = i2c::I2c;
     let mut eddy = EddyPoll::new(now());
-    let mut reboot_at = None;
+    let mut reboot = RebootTimer::default();
 
     loop {
         if !chip::stack_ok() {
@@ -221,11 +224,8 @@ fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
         eddy.step(&mut bus, &mut Eddy { dev, out }, &BUILT_BUS);
         dev.poll(now(), out);
         link.transmit(out);
-        if dev.bootloader_pending() {
-            let t = *reboot_at.get_or_insert(now());
-            if now().wrapping_sub(t) > u32::from(BOOTLOADER_REBOOT_DELAY_MS) * 1000 * TICKS_PER_US {
-                chip::reboot_to_bootloader();
-            }
+        if reboot.due(dev.bootloader_pending(), now(), TICKS_PER_US * 1000) {
+            chip::reboot_to_bootloader();
         }
     }
 }

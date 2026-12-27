@@ -140,6 +140,33 @@ fn only_a_closed_port_at_1200_baud_asks_for_the_bootloader() {
     assert!(!c.take_events().bootloader);
 }
 
+/// What a host's touch puts on the wire, to the request Katapult reads. The
+/// image resets on the event at once: the status stage of the line state
+/// request may be lost, which hosts tolerate on a device that goes away.
+#[test]
+fn a_touch_stores_katapults_request() {
+    use core::sync::atomic::AtomicU32;
+    let slot = [const { AtomicU32::new(0) }; 2];
+    let mut c = dev();
+    configure(&mut c);
+    let mut pass = |e: Events| {
+        if e.bootloader {
+            crate::boot::store_katapult_request(&slot);
+        }
+        slot.each_ref()
+            .map(|w| w.load(core::sync::atomic::Ordering::Relaxed))
+    };
+    // Open at the usual rate, change to 1200 while open, close.
+    assert_eq!(pass(dtr(&mut c, true)), [0, 0]);
+    baud(&mut c, 1200);
+    assert_eq!(pass(c.take_events()), [0, 0]);
+    let [lo, hi] = pass(dtr(&mut c, false));
+    assert_eq!(
+        u64::from(hi) << 32 | u64::from(lo),
+        crate::boot::KATAPULT_REQUEST
+    );
+}
+
 #[test]
 fn a_setup_drops_the_transfer_before_it() {
     let mut c = dev();

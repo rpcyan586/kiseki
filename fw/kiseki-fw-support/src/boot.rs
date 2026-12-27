@@ -13,6 +13,12 @@
 //!   ordinary session (any other baud rate, or a 1200-baud port that stays
 //!   open) never triggers it.
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
+/// The delay the reply to `kiseki/bootloader/enter` states
+/// (`kiseki_fw_core::BOOTLOADER_REBOOT_DELAY_MS`).
+pub const REBOOT_DELAY_MS: u32 = 100;
+
 /// Line coding that marks a bootloader request.
 pub const TOUCH_BAUD: u32 = 1200;
 
@@ -27,6 +33,31 @@ pub const KATAPULT_SLOT_BYTES: u32 = 8;
 /// bytes above.
 pub const fn katapult_request_words() -> [u32; 2] {
     [KATAPULT_REQUEST as u32, (KATAPULT_REQUEST >> 32) as u32]
+}
+
+/// Leave the request in `slot`, the last 8 bytes of RAM; a system reset then
+/// starts Katapult.
+pub fn store_katapult_request(slot: &[AtomicU32; 2]) {
+    for (s, v) in slot.iter().zip(katapult_request_words()) {
+        s.store(v, Ordering::Relaxed);
+    }
+}
+
+/// When a device that answered `kiseki/bootloader/enter` resets: the reply
+/// needs time to leave.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RebootTimer(Option<u32>);
+
+impl RebootTimer {
+    /// Whether to reset now, `REBOOT_DELAY_MS` after `pending` was first
+    /// seen. Call it in every pass of the loop with the device tick.
+    pub fn due(&mut self, pending: bool, now: u32, ticks_per_ms: u32) -> bool {
+        if !pending {
+            return false;
+        }
+        let since = now.wrapping_sub(*self.0.get_or_insert(now));
+        since > REBOOT_DELAY_MS.saturating_mul(ticks_per_ms)
+    }
 }
 
 /// Address of the request slot for RAM at `origin` of `len` bytes: the last
@@ -167,6 +198,24 @@ mod tests {
         b[..4].copy_from_slice(&lo.to_le_bytes());
         b[4..].copy_from_slice(&hi.to_le_bytes());
         assert_eq!(u64::from_le_bytes(b), KATAPULT_REQUEST);
+    }
+
+    #[test]
+    fn the_stored_request_is_what_katapult_reads() {
+        let slot = [AtomicU32::new(7), AtomicU32::new(7)];
+        store_katapult_request(&slot);
+        let [lo, hi] = slot.map(|w| u64::from(w.into_inner()));
+        assert_eq!(hi << 32 | lo, KATAPULT_REQUEST);
+    }
+
+    #[test]
+    fn the_reboot_waits_for_the_reply_across_the_tick_wrap() {
+        let mut r = RebootTimer::default();
+        let t = u32::MAX - 1_000;
+        assert!(!r.due(false, t.wrapping_sub(900_000), 1_000));
+        assert!(!r.due(true, t, 1_000));
+        assert!(!r.due(true, t.wrapping_add(100_000), 1_000));
+        assert!(r.due(true, t.wrapping_add(100_001), 1_000));
     }
 
     #[test]

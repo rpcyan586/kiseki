@@ -5,7 +5,7 @@
 //! Clocks, pins, timers, watchdog and reset of the STM32F042 (RM0091 Rev 10).
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use kiseki_fw_support::boot::katapult_request_words;
+use kiseki_fw_support::boot::store_katapult_request;
 use kiseki_fw_support::boot_check::{self, Fail};
 use kiseki_proto::{ResetCause, boot_check as cause};
 use stm32_metapac as pac;
@@ -431,9 +431,7 @@ pub fn hold(pin: Option<(u8, u8, bool)>) {
 /// Reset into Katapult.
 pub fn reboot_to_bootloader() -> ! {
     cortex_m::interrupt::disable();
-    for (s, v) in KATAPULT_SLOT.iter().zip(katapult_request_words()) {
-        s.store(v, Ordering::Relaxed);
-    }
+    store_katapult_request(&KATAPULT_SLOT);
     cortex_m::asm::dsb();
     cortex_m::peripheral::SCB::sys_reset()
 }

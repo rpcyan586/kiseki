@@ -3,18 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The sensor-only device of the STM32F042 image against the host client,
-//! end to end in virtual time. What runs is the image's own code: the device
-//! logic (`sensor_only`), the LDC1612 session (`ldc1612_poll`), the transmit
-//! queue (the firmware crate's file) and, on CAN, the CAN port. The chip's
-//! registers, the USB framing and the LDC1612 are models.
+//! end to end in virtual time (`support/sensor_device.rs` says what of the
+//! device is the image's own code). Z homing with it is
+//! `kiseki-machine/tests/integration/sensor_only.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 #![allow(clippy::indexing_slicing)]
 
-use kiseki_fw_core::sensor_only::{SensorDevice, SensorHal, SensorIdentity};
-use kiseki_fw_core::{Config, can_node::identity_reply};
-use kiseki_fw_support::i2c::BuiltBus;
+use kiseki_fw_core::sensor_only::SensorDevice;
+use kiseki_fw_support::boot::KATAPULT_REQUEST;
 use kiseki_fw_support::ldc1612 as ldc;
-use kiseki_fw_support::ldc1612_poll::{EddyPoll, Failed, PollBus, PollLink};
 use kiseki_host::can_discovery::{BusScan, DiscoveryOptions, bring_up, reset};
 use kiseki_host::{Client, Event, World};
 use kiseki_link::BlockingLink;
@@ -23,236 +20,19 @@ use kiseki_link::canlink::CanLink;
 use kiseki_link::membus::{MemBusEnd, MemCanBus};
 use kiseki_link::vlink::{VirtualLink, link_pair};
 use kiseki_proto::*;
-use kiseki_sim::can::{CanDeviceLink, DeviceState};
 use kiseki_sim::{SimConfig, spawn_can_virtual};
 use kiseki_time::Clock;
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[path = "../../../fw/kiseki-fw-f042/src/outbox.rs"]
-#[allow(dead_code)]
-mod outbox;
-use outbox::TxQueue;
+#[path = "support/sensor_device.rs"]
+mod sensor_device;
+use sensor_device::{Env, HZ, Shared, TICK0, start, start_can, state};
 
-const HZ: u32 = 48_000_000;
-/// One pass of the device's loop when the bus does not hold it longer.
-const PASS_NS: u64 = 100_000;
-/// The tick at the start: it wraps 0.3 s later, in every test.
-const TICK0: u32 = 0u32.wrapping_sub(HZ / 10 * 3);
-const UID: [u8; 12] = *b"sensor-only!";
 const FAR: u32 = 1_000_000;
 const NEAR: u32 = 3_000_000;
 const THRESHOLD: u32 = 2_000_000;
-const BUILT: BuiltBus = BuiltBus {
-    board_index: Some(0),
-    scl: 0x16,
-    sda: 0x17,
-};
-
-/// What the test does to the chip, and what it sees of the device.
-struct Env {
-    data: u32,
-    /// Conversions end.
-    converting: bool,
-    fail: bool,
-    host_active: bool,
-    /// `Triggered` messages the device wrote, sent or not.
-    trips: u32,
-}
-type Shared = Arc<Mutex<Env>>;
-
-struct Chip {
-    env: Shared,
-    tick: u32,
-    regs: BTreeMap<u8, u16>,
-    next: u32,
-}
-
-impl Chip {
-    fn power_up(&mut self) {
-        self.regs.clear();
-        self.regs
-            .insert(ldc::reg::MANUFACTURER_ID, ldc::MANUFACTURER_TI);
-        self.regs.insert(ldc::reg::DEVICE_ID, ldc::DEVICE_LDC161X);
-    }
-}
-
-impl PollBus for Chip {
-    const TICKS_PER_US: u32 = HZ / 1_000_000;
-    fn now(&mut self) -> u32 {
-        self.tick = self.tick.wrapping_add(4);
-        self.tick
-    }
-    fn release(&mut self, _: bool) {}
-    fn open(&mut self, _: EddyProbeBusMode) {}
-    fn transfer(&mut self, _: u8, w: &[u8], r: &mut [u8], us: u32) -> Result<(), Failed> {
-        let (fail, data, converting) = {
-            let e = self.env.lock().unwrap();
-            (e.fail, e.data, e.converting)
-        };
-        if fail {
-            self.tick = self.tick.wrapping_add(us * Self::TICKS_PER_US);
-            return Err(Failed { nack: false });
-        }
-        // 100 kHz.
-        self.tick = self
-            .tick
-            .wrapping_add((w.len() + r.len() + 2) as u32 * 9 * 480);
-        if r.is_empty() {
-            if w[0] == ldc::reg::RESET_DEV {
-                self.power_up();
-            } else {
-                self.regs.insert(w[0], u16::from_be_bytes([w[1], w[2]]));
-            }
-            return Ok(());
-        }
-        let awake = self
-            .regs
-            .get(&ldc::reg::CONFIG)
-            .is_some_and(|c| c & ldc::config_bits::SLEEP_MODE_EN == 0);
-        if w[0] == ldc::reg::STATUS
-            && awake
-            && converting
-            && (self.tick.wrapping_sub(self.next) as i32) >= 0
-        {
-            // It converts on its own clock, 1.5 ms at a time.
-            while (self.tick.wrapping_sub(self.next) as i32) >= 0 {
-                self.next = self.next.wrapping_add(HZ / 1000 * 3 / 2);
-            }
-            self.regs
-                .insert(ldc::reg::STATUS, ldc::status::unreadconv(0));
-            self.regs.insert(ldc::reg::data_msb(0), (data >> 16) as u16);
-            self.regs.insert(ldc::reg::data_lsb(0), data as u16);
-        }
-        let v = self.regs.get(&w[0]).copied().unwrap_or(0);
-        r.copy_from_slice(&v.to_be_bytes());
-        if w[0] == ldc::reg::STATUS {
-            self.regs.insert(ldc::reg::STATUS, 0);
-        }
-        Ok(())
-    }
-}
-
-struct Hal(u32);
-impl SensorHal for Hal {
-    fn now(&self) -> Tick {
-        self.0
-    }
-    fn link_counters(&self) -> LinkStats {
-        LinkStats::default()
-    }
-}
-
-struct Eddy<'a>(&'a mut SensorDevice, &'a mut TxQueue, u32);
-impl PollLink for Eddy<'_> {
-    fn take_job(&mut self) -> Option<EddyProbeConfig> {
-        if self.1.free() == 0 {
-            None
-        } else {
-            self.0.take_job()
-        }
-    }
-    fn config(&self) -> Option<EddyProbeConfig> {
-        self.0.config()
-    }
-    fn push(&mut self, r: EddyProbeReading, p: Option<(u32, u32)>) {
-        self.0.sample(self.2, r, p);
-    }
-    fn finish(&mut self, r: EddyProbeConfigResult) {
-        self.0.finish_job(r, self.1);
-    }
-}
-
-struct Loop<L> {
-    dev: SensorDevice,
-    eddy: EddyPoll,
-    chip: Chip,
-    out: TxQueue,
-    link: Option<L>,
-    forgotten: Arc<AtomicBool>,
-    alive: Arc<AtomicBool>,
-}
-
-impl<L: BlockingLink> Loop<L> {
-    /// One pass, in the order of the firmware's `run`; the time it took.
-    fn pass(&mut self, tick: u32) -> u32 {
-        self.chip.tick = tick;
-        let mut ended = self.forgotten.swap(false, Ordering::Relaxed);
-        if self.out.free() > 0
-            && let Some(l) = &mut self.link
-        {
-            let mut b = [0; 255];
-            match l.try_recv(&mut b) {
-                Ok(Some(n)) => self.dev.handle(&b[..n], tick, &Hal(tick), &mut self.out),
-                Ok(None) => {}
-                Err(_) => {
-                    self.link = None;
-                    ended = true;
-                }
-            }
-        }
-        if ended {
-            self.dev.host_link_lost();
-            self.out.clear();
-        }
-        // The reading's tick is the time it is pushed at, in the firmware;
-        // here the start of the pass.
-        self.eddy.step(
-            &mut self.chip,
-            &mut Eddy(&mut self.dev, &mut self.out, tick),
-            &BUILT,
-        );
-        self.dev.poll(self.chip.tick, &mut self.out);
-        if let Some(m) = self.out.front() {
-            if split(m).is_ok_and(|(h, _)| h.key == TriggeredTopic::TOPIC_ID) {
-                self.chip.env.lock().unwrap().trips += 1;
-            }
-            if let Some(l) = &mut self.link {
-                let _ = l.send(m);
-            }
-            self.out.pop();
-        }
-        let active = self.dev.host_active();
-        self.alive.store(active, Ordering::Relaxed);
-        self.chip.env.lock().unwrap().host_active = active;
-        self.chip.tick.wrapping_sub(tick)
-    }
-}
-
-fn schedule<L: BlockingLink + Send + 'static>(clock: Clock, at: u64, mut d: Loop<L>) {
-    let world = clock.world().unwrap().clone();
-    world.schedule(at, move || {
-        let took = d.pass(TICK0.wrapping_add((at * 48 / 1000) as u32));
-        let next = at + PASS_NS.max(u64::from(took) * 1000 / 48);
-        schedule(clock, next, d);
-    });
-}
-
 fn device(can: bool, lock_out: bool) -> SensorDevice {
-    let mut d = SensorDevice::new(
-        Config {
-            board_hash: 0x1234,
-            link: if can { LinkKind::Can } else { LinkKind::Usb },
-            tick_rate_hz: HZ,
-            motion_tick_ticks: HZ / 20_000,
-            max_segment_order: 3,
-            max_message: 255,
-            max_steps_per_tick: 1,
-            bootloader: BootloaderKind::Katapult,
-            reset_cause: ResetCause::default(),
-            watchdog: true,
-            bench: false,
-        },
-        SensorIdentity {
-            uid: UID,
-            device_id: DeviceId::new("carto").unwrap(),
-            firmware: FirmwareVersion::new("0.1.0").unwrap(),
-            image_id: ImageId::from_u32(7),
-        },
-        TICK0,
-    );
+    let mut d = sensor_device::device(can, "carto", 0x1234);
     if lock_out {
         d.lock_out(Fault {
             source: FaultSource::System,
@@ -265,51 +45,11 @@ fn device(can: bool, lock_out: bool) -> SensorDevice {
     d
 }
 
-fn start<L: BlockingLink + Send + 'static>(
-    clock: &Clock,
-    link: L,
-    dev: SensorDevice,
-    state: &DeviceState,
-) -> Shared {
-    let env = Arc::new(Mutex::new(Env {
-        data: FAR,
-        converting: true,
-        fail: false,
-        host_active: false,
-        trips: 0,
-    }));
-    let mut chip = Chip {
-        env: env.clone(),
-        tick: TICK0,
-        regs: BTreeMap::new(),
-        next: TICK0,
-    };
-    chip.power_up();
-    let d = Loop {
-        dev,
-        eddy: EddyPoll::new(TICK0),
-        chip,
-        out: TxQueue::new(),
-        link: Some(link),
-        forgotten: state.forgotten.clone(),
-        alive: state.host_alive.clone(),
-    };
-    schedule(clock.clone(), 0, d);
-    env
-}
-
-fn state() -> DeviceState {
-    DeviceState {
-        forgotten: Arc::default(),
-        host_alive: Arc::default(),
-        identity: Arc::default(),
-    }
-}
-
 fn usb(lock_out: bool) -> (Clock, Client<VirtualLink>, Shared) {
     let clock = World::new(11);
     let (h, d) = link_pair(&clock, 255, 5);
     let env = start(&clock, d, device(false, lock_out), &state());
+    env.lock().unwrap().data = FAR;
     (clock.clone(), Client::new(h), env)
 }
 
@@ -340,13 +80,7 @@ fn can_bus(lock_out: bool) -> (Clock, MemCanBus, Shared) {
     let clock = World::new(13);
     let bus = MemCanBus::new(&clock, 13);
     bus.set_latency(Duration::from_micros(150), Duration::from_micros(50));
-    let (s, dev) = (state(), device(true, lock_out));
-    let mut b = [0; MIN_LINK_MESSAGE];
-    let n = identity_reply(&dev.identity(), &mut b);
-    *s.identity.lock().unwrap() = b[..n].to_vec();
-    let key = identity::discovery_key(&UID, &DeviceId::new("carto").unwrap());
-    let link = CanDeviceLink::new(bus.endpoint(), key, 77, s.clone(), clock.clone());
-    let env = start(&clock, link, dev, &s);
+    let env = start_can(&clock, &bus, device(true, lock_out), "carto");
     env.lock().unwrap().data = FAR;
     (clock, bus, env)
 }
@@ -490,6 +224,14 @@ where
     let ms = trips[0].tick.wrapping_sub(near) / (HZ / 1000);
     assert!(ms <= 12, "tripped {ms} ms after the coil came near");
     disarm(c, 2);
+    // Both messages give the tick of the first conversion of the run: three
+    // register reads (1.35 ms) after its end, give or take half a poll.
+    let delays = env.lock().unwrap().trip_delays.clone();
+    assert!(delays.len() > trips.len(), "{delays:?}");
+    assert!(
+        delays.iter().all(|d| (300.0..=2400.0).contains(d)),
+        "{delays:?}"
+    );
     // Already past the threshold: refused, not armed.
     assert!(arm(c, 3).is_err());
 
@@ -659,4 +401,49 @@ fn a_failed_crystal_check_on_can_is_found_and_reported() {
             d.stop().unwrap();
         }
     }
+}
+
+/// `kiseki/bootloader/enter`: refused without the magic; then answered, the
+/// armed trigger dropped (its keepalives end), and 100 ms later the request
+/// is where Katapult looks for it and the device is gone.
+fn enters_the_bootloader<L: BlockingLink>(c: &mut Client<L>, env: &Shared)
+where
+    L::Error: std::fmt::Debug,
+{
+    c.identify().unwrap();
+    c.configure_eddy_probe(&config()).unwrap();
+    pump_for(c, 50);
+    arm(c, 1).unwrap();
+    let bad = c.request::<BootloaderEnterEp>(&BootloaderEnter { magic: 1 });
+    assert_eq!(bad.unwrap(), Err(BootloaderError::BadMagic));
+    assert!(watch(c, 200).2 >= 8, "still armed");
+    let enter = BootloaderEnter {
+        magic: BOOTLOADER_MAGIC,
+    };
+    let ack = c.request::<BootloaderEnterEp>(&enter).unwrap().unwrap();
+    assert_eq!(ack.kind, BootloaderKind::Katapult);
+    assert_eq!(ack.reboot_after_ms, 100);
+    watch(c, 5);
+    env.lock().unwrap().data = NEAR;
+    let (trips, _, alive) = watch(c, 85);
+    assert!(trips.is_empty() && alive == 0, "{trips:?} {alive}");
+    assert_eq!(
+        env.lock().unwrap().bootloader,
+        None,
+        "before its reply left"
+    );
+    watch(c, 20);
+    assert_eq!(env.lock().unwrap().bootloader, Some(KATAPULT_REQUEST));
+}
+
+#[test]
+fn enters_the_bootloader_on_usb() {
+    let (_clock, mut c, env) = usb(false);
+    enters_the_bootloader(&mut c, &env);
+}
+
+#[test]
+fn enters_the_bootloader_on_can() {
+    let (clock, bus, env) = can_bus(false);
+    enters_the_bootloader(&mut can_client(&clock, &bus), &env);
 }
