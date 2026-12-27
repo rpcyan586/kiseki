@@ -231,21 +231,93 @@ pub fn image_id(elf: &[u8]) -> Result<Option<kiseki_proto::ImageId>, String> {
         .ok_or_else(|| format!("`{IMAGE_ID_SYMBOL}` lies outside the file"))
 }
 
+/// The name of the stamp in the head of an image behind Katapult on an
+/// RP2040 (`kiseki-fw-rp/src/katboot.rs`): length and CRC-32, 0 as linked.
+pub const IMAGE_STAMP_SYMBOL: &str = "IMAGE_STAMP";
+
+/// The stamp `flat` (the image as it is written) must carry at `at`: its
+/// length, and the CRC-32 (IEEE 802.3) over it without the stamp's own 8
+/// bytes. The boot code computes the same before it starts the image.
+/// `None`: no whole number of words, or `at` outside it.
+fn image_stamp(flat: &[u8], at: usize) -> Option<[u8; 8]> {
+    let before = flat.get(..at)?;
+    let after = flat.get(at.checked_add(8)?..)?;
+    if !flat.len().is_multiple_of(4) {
+        return None;
+    }
+    let crc = !before.iter().chain(after).fold(u32::MAX, |crc, b| {
+        (0..8).fold(crc ^ u32::from(*b), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    });
+    let mut s = [0; 8];
+    s[..4].copy_from_slice(&u32::try_from(flat.len()).ok()?.to_le_bytes());
+    s[4..].copy_from_slice(&crc.to_le_bytes());
+    Some(s)
+}
+
+/// Where the ELF's stamp is in the file, the stamp there and the one its
+/// loadable bytes ask for. `Ok(None)`: an image without one (every image
+/// but an RP2040's behind Katapult).
+#[allow(clippy::type_complexity)]
+fn stamps(elf: &[u8]) -> Result<Option<(usize, [u8; 8], [u8; 8])>, String> {
+    let Some((at, file)) = static_location(elf, IMAGE_STAMP_SYMBOL, 8)? else {
+        return Ok(None);
+    };
+    let start = crate::load_segments(elf)?
+        .iter()
+        .filter(|(_, b)| !b.is_empty())
+        .map(|(a, _)| *a)
+        .min()
+        .unwrap_or(at);
+    let flat = flat_binary(elf, start, start.saturating_add(0x0100_0000))?;
+    let want = image_stamp(&flat, (at - start) as usize)
+        .ok_or("the image is no whole number of words: it cannot be stamped")?;
+    let is = elf
+        .get(file..file + 8)
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("`{IMAGE_STAMP_SYMBOL}` lies outside the file"))?;
+    Ok(Some((file, is, want)))
+}
+
+/// Refuse an RP2040 image for Katapult that its own boot code would not
+/// start (a stamp that does not match) or would start unchecked (none).
+pub fn check_image_stamp(elf: &[u8]) -> Result<(), String> {
+    match stamps(elf)? {
+        Some((_, is, want)) if is == want => Ok(()),
+        Some((_, [0, 0, 0, 0, 0, 0, 0, 0], _)) => {
+            Err("the image's length and check value were never written into it".into())
+        }
+        Some(_) => Err("the image does not match the check value it carries".into()),
+        None => {
+            Err("the image has no check value: it was not built to start behind Katapult".into())
+        }
+    }
+}
+
 /// Compute a firmware ELF's image id over its loadable bytes
 /// ([`kiseki_proto::identity::compute_image_id`], the static's own bytes
-/// taken as zero) and write it into its [`IMAGE_ID_SYMBOL`] static, in the
-/// file. Idempotent: stamping a stamped image writes the same id. `Err`
-/// when the ELF has no such static (a firmware crate without it) or it is
-/// not in the loadable bytes.
+/// and the [`IMAGE_STAMP_SYMBOL`] stamp taken as zero) and write it into
+/// its [`IMAGE_ID_SYMBOL`] static, in the file; then the stamp, over the
+/// image with its id. Idempotent: stamping a stamped image writes the same
+/// bytes. `Err` when the ELF has no image-id static (a firmware crate
+/// without it) or it is not in the loadable bytes.
 pub fn stamp_image_id(elf: &mut [u8]) -> Result<kiseki_proto::ImageId, String> {
+    let outside = || format!("`{IMAGE_ID_SYMBOL}` lies outside the file");
     let (at, file) = static_location(elf, IMAGE_ID_SYMBOL, 4)?
         .ok_or_else(|| format!("the ELF has no `{IMAGE_ID_SYMBOL}` symbol"))?;
+    if let Some((stamp, ..)) = stamps(elf)? {
+        elf[stamp..stamp + 8].fill(0);
+    }
     let owned = crate::load_segments(elf)?;
     let mut segs: Vec<(u32, &[u8])> = owned.iter().map(|(a, b)| (*a, b.as_slice())).collect();
     let id = kiseki_proto::identity::compute_image_id(&mut segs, at);
     elf.get_mut(file..file + 4)
-        .ok_or_else(|| format!("`{IMAGE_ID_SYMBOL}` lies outside the file"))?
+        .ok_or_else(outside)?
         .copy_from_slice(&id.0);
+    if let Some((stamp, _, want)) = stamps(elf)? {
+        elf[stamp..stamp + 8].copy_from_slice(&want);
+    }
     Ok(id)
 }
 
@@ -290,6 +362,55 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::test_elf::*;
+
+    /// The check value is the usual CRC-32, over everything but itself.
+    #[test]
+    fn the_stamp_is_length_and_crc32() {
+        let mut flat = b"1234????????56789abc".to_vec();
+        assert_eq!(image_stamp(&flat, 4).unwrap()[..4], 20u32.to_le_bytes());
+        // "123456789" has the check value 0xCBF43926 in every CRC-32 table.
+        let s = image_stamp(b"1234????????5678", 4).unwrap();
+        assert_eq!(s[4..], 0x9AE0_DAAFu32.to_le_bytes()); // "12345678"
+        assert_eq!(image_stamp(&flat[..19], 4), None);
+        assert_eq!(image_stamp(&flat, 13), None);
+        let before = image_stamp(&flat, 4);
+        flat[5] = 0; // the stamp's own bytes do not count
+        assert_eq!(image_stamp(&flat, 4), before);
+    }
+
+    #[test]
+    fn a_katapult_rp2040_image_is_stamped_and_checked() {
+        let e = katapult_rp_elf(20_000, 0x55);
+        check_image_stamp(&e).unwrap();
+        let mut again = e.clone();
+        stamp_image_id(&mut again).unwrap();
+        assert_eq!(again, e, "idempotent");
+        let (file, ..) = stamps(&e).unwrap().unwrap();
+        // One bit anywhere, the id included.
+        for at in [0, 16, 20, 32, 4_096, 19_999] {
+            let mut bad = e.clone();
+            bad[file - 16 + at] ^= 1;
+            assert!(
+                check_image_stamp(&bad)
+                    .unwrap_err()
+                    .contains("does not match"),
+                "{at}"
+            );
+        }
+        let mut never = e.clone();
+        never[file..file + 8].fill(0);
+        assert!(
+            check_image_stamp(&never)
+                .unwrap_err()
+                .contains("never written")
+        );
+        let other = stamped_firmware_elf(0x0800_2000, &[7u8; 64], 1);
+        assert!(
+            check_image_stamp(&other)
+                .unwrap_err()
+                .contains("not built to start behind")
+        );
+    }
 
     /// `stamp_image_id` writes the id of the loadable bytes into the
     /// static, in the file, where the flat image (what is written) has it;

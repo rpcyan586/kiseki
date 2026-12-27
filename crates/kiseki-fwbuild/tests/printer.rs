@@ -996,8 +996,8 @@ fn eddy_with(test: &str, extra: &str) -> PathBuf {
 /// `bootloader`, `flash-kib` and `link` (through the options file), as the
 /// plan and the host do: the image's hash, the plan's and the host's
 /// expectation agree for an eddy device with a non-default bootloader and
-/// flash size; a bootloader offset, which the RP2040 image cannot have, is
-/// refused by the plan and by the config's expected build (K-622 review
+/// flash size; Katapult on a USB link, which the RP2040 image cannot have,
+/// is refused by the plan and by the config's expected build (K-622 review
 /// finding 1).
 #[test]
 fn rp2040_overrides_give_the_hash_the_host_expects() {
@@ -1031,15 +1031,12 @@ fn rp2040_overrides_give_the_hash_the_host_expects() {
 
     let f = eddy_with("rp-offset", "    bootloader \"katapult\" offset=0x4000");
     let e = plan_file(&f, "--device eddy").unwrap_err();
-    assert!(
-        e.contains("beginning of flash") && e.contains("0x4000"),
-        "{e}"
-    );
+    assert!(e.contains("is for a CAN link"), "{e}");
     let view = kiseki_config::PrinterConfig::load_firmware(&f, &opts).unwrap();
     let want = kiseki_config::firmware_options::expected_build(&view, idx(&view));
     let e = want.error.unwrap();
     assert!(
-        e.contains("beginning of flash") && e.contains("p.kdl"),
+        e.contains("is for a CAN link") && e.contains("p.kdl"),
         "{e}"
     );
 }

@@ -15,6 +15,12 @@ license.workspace = true
 # that answers the 03h read command (slow, uncached-miss reads), until the
 # board's flash part is known (docs/rp2040.md, "Board facts").
 rp2040 = ["dep:embassy-rp", "embassy-rp/rp2040", "embassy-rp/boot2-generic-03h"]
+# An image behind Katapult (docs/rp2040.md "Behind Katapult"). Passed by
+# `cargo fw` for `bootloader "katapult"`; build.rs refuses one without the
+# other. `run-from-ram`: after the flash's unique id is read, embassy-rp
+# brings the flash back with the ROM's own function, not by calling the
+# second stage at the start of flash, which is Katapult's here.
+behind-katapult = ["embassy-rp?/run-from-ram"]
 # Bench measurement image (docs/rp2040.md "Tick statistics and the bench
 # image"; with `motors-only` only): driver ENABLE pins never driven
 # active, no driver register traffic (every motor reports no driver bus),

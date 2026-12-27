@@ -39,7 +39,22 @@ pub(crate) fn load_image(p: &FlashPlan, elf: &[u8]) -> Result<Vec<u8>, Failure> 
             t.flash_end
         ))
     })?;
+    check_stamp(t, elf)?;
     Ok(img)
+}
+
+/// An RP2040 image checks itself at boot: one that would fail that check, or
+/// has none, is not written.
+pub(crate) fn check_stamp(t: &crate::Target, elf: &[u8]) -> Result<(), Failure> {
+    if !(t.rp2040 && t.behind_bootloader()) {
+        return Ok(());
+    }
+    crate::image::check_image_stamp(elf).map_err(|e| {
+        Failure::refused(
+            Message::error(format!("{}: {e}", t.elf.display()))
+                .help("build it again with `ks-fw build`"),
+        )
+    })
 }
 
 /// The largest block this client handles: REQUEST_BLOCK's reply carries

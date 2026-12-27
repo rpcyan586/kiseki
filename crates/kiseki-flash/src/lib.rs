@@ -622,6 +622,7 @@ pub fn check_prebuilt(
     };
     image::flat_binary(elf, t.app_start, t.flash_end)
         .map_err(|e| Failure::refused(format!("{path}: {e}")))?;
+    katflow::check_stamp(t, elf)?;
     Ok((hash, note))
 }
 

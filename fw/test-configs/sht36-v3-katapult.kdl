@@ -1,0 +1,17 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Mellow Fly SHT36 V3 (RP2040) on its CAN link behind Katapult: the image
+// at 16 KiB with its head (the boot code up to the completeness check), the
+// request slot and the stamp. Otherwise sht36-v3-can.kdl.
+test-build board="mellow-fly-sht36-v3" {
+    clippy
+}
+bootloader "katapult" offset=0x4000
+neopixel "led" output="main:RGB" { count 1; }
+spi-bus "sensors" from="main:SPI0-BUS"
+accelerometer "toolhead" from="main:LIS2DW" bus="sensors"
+rtd "nozzle" from="main:PT100" bus="sensors" { wires 4; }
+firmware { step-output "precise-pio"; }
+link "can"

@@ -134,6 +134,17 @@ expect_out 'can-bitrate "500000"' \
     "$KS_FW" plan --test-config fw/test-configs/full/sht36-v3-can-burst.kdl
 expect_refusal 'an RP2040 is not flashed over CAN' \
     "$KS_FW" flash --board mellow-fly-sht36-v3 --config-node 'link "can" interface="can0" id="sht36"' --dry-run
+# The same board behind its Katapult: the feature, the must-match word, no
+# UF2; another offset, another link and the feature by hand are refused.
+KAT='bootloader "katapult" offset=0x4000'
+expect_out 'rp2040,behind-katapult' \
+    "$KS_FW" plan --test-config fw/test-configs/sht36-v3-katapult.kdl
+expect_refusal 'at 0x4000 and nowhere else' \
+    "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node 'link "can"' --config-node 'bootloader "katapult" offset=0x2000'
+expect_refusal 'is for a CAN link' \
+    "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node "$KAT"
+expect_refusal 'not from a flag' \
+    "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node 'link "can"' --features behind-katapult
 expect_refusal 'the RP2040 image has no SPI bus' \
     "$KS_FW" plan --board mellow-fly-sht36-v3 --config-node 'spi-bus "s" from="main:SPI0-BUS"'
 expect_refusal 'GPIO29 cannot be a mirror pin' \

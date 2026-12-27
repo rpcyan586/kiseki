@@ -802,6 +802,8 @@ pub fn extra_features(
         .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_").map(str::to_string))
         .map(|f| f.to_ascii_lowercase().replace('_', "-"))
         .filter(|f| f != "default" && !chip_features.iter().any(|c| c.replace('_', "-") == *f))
+        // Implied by the bootloader option, which is in the hash.
+        .filter(|f| f != crate::build_target::RP2040_KATAPULT_FEATURE)
         .collect();
     out.sort_unstable();
     out.dedup();

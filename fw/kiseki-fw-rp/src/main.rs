@@ -456,7 +456,9 @@ async fn main(_spawner: Spawner) {
         // The RP2040's mask ROM always holds the USB bootloader. From a
         // CAN link it is not entered: it has USB only, so the board would
         // be off the bus until a power cycle, with CAN TX undriven.
-        bootloader: if cfg!(link_can) {
+        bootloader: if cfg!(behind_katapult) {
+            kiseki_proto::BootloaderKind::Katapult
+        } else if cfg!(link_can) {
             kiseki_proto::BootloaderKind::None
         } else {
             kiseki_proto::BootloaderKind::RomUsb

@@ -50,10 +50,11 @@ board {
 
 mcu "RP2040" {
     hse-hz 12_000_000       // JZ1 12 MHz crystal [SCH]
-    // Mellow ships the board with a Katapult for CAN at 1 Mbit/s ([DOC] flashing page); Katapult on
-    // the RP2040 is not supported by this firmware (docs/rp2040.md), so the image is built for the
-    // RP2040's ROM bootloader: hold BOOT (the board has a button, and the Type-C port reaches it),
-    // plug in USB, and the board shows as a UF2 drive. The image starts at the beginning of flash.
+    // Mellow ships the board with a Katapult for CAN at 1 Mbit/s ([DOC] flashing page). A board on CAN
+    // that still has it says so in the printer config, with `bootloader "katapult" offset=0x4000`, and
+    // is flashed over the bus (docs/rp2040.md "Behind Katapult"). Otherwise the image starts at the
+    // beginning of flash, and copying it to the board replaces that Katapult: hold BOOT (the board has a
+    // button, and the Type-C port reaches it), plug in USB, and the board shows as a UF2 drive.
     bootloader "none"
     flash-kib 2048          // U9 W25Q16JV, 16 Mbit [SCH]
     // SWD pins are dedicated (no GPIO), so there is no `swd` node.
@@ -71,8 +72,7 @@ link "usb" {
 // controller: the firmware is one, on PIO1 (docs/rp2040.md "CAN link"), so the LED chain is not driven
 // with this link. The jumper block between GPIO0/GPIO1 and the transceivers must be set to CAN. The bus
 // is on CN1 (4 pins: VCC, GND, CAN_L / RS232_IN, CAN_H / RS232_OUT) and on a 2-pin expansion port; SW4
-// fits a 120 ohm termination (two 60.4 ohm) across CAN_H and CAN_L [SCH]. An image is still flashed over
-// USB. UNVERIFIED: the level of CAN_TX (GPIO0) while the RP2040 is in reset or in its ROM bootloader,
+// fits a 120 ohm termination (two 60.4 ohm) across CAN_H and CAN_L [SCH]. UNVERIFIED: the level of CAN_TX (GPIO0) while the RP2040 is in reset or in its ROM bootloader,
 // where the pin only has the chip's pull-down: no pull-up of the board is noted (measure).
 link "can" {
     can "PIO1" rx="GPIO1" tx="GPIO0"

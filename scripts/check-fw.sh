@@ -161,6 +161,10 @@ image() {
     # Every image: it checks the RP2040 ones' SRAM placement (K-1024),
     # passes the others with a note.
     step fw/check-rp-ram.sh "$elf"
+    # The boot code behind Katapult, run as linked on an interpreter.
+    if [ "$name" = sht36-v3-katapult ]; then
+        step "$work/rp_boot_check" "$elf" configs/boards/mellow-fly-sht36-v3.board.kdl can
+    fi
     case " $checks " in *" clippy "*) step "$KS_FW" clippy --test-config "$rel" ;; esac
 }
 
@@ -220,6 +224,8 @@ end_tree() {
 if [ ${#files[@]} -gt 0 ]; then
     build_ks_fw
     work="$(mktemp -d)"
+    step cargo build -q -p kiseki-fwbuild --example rp_boot_check
+    cp "$ROOT/target/debug/examples/rp_boot_check" "$work/" || fail "no rp_boot_check"
     # The lanes do not get the terminal's signals: end them with the script.
     trap 'for p in $(jobs -p); do end_tree "$p"; done; wait; rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM HUP

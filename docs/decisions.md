@@ -40,9 +40,11 @@ representative and machine configs, `PROTOCOL_VERSION`).
   parts are too close. can2040 and its Rust port are GPL-3.0: nobody who
   builds or reviews the crate reads them (user, 2026-12-21).
 - An RP2040 on CAN is flashed through Katapult, the board's own or one the
-  user builds; Kiseki ships none. The printer config says that it is there
-  (`bootloader "katapult" offset=0x4000`), it is never assumed (user,
-  2026-12-22; `docs/proposals/rp2040-can-flash-proposal.md`).
+  user builds; Kiseki ships none. An image that starts but cannot talk
+  then needs the BOOT button, which is accepted. The printer config says
+  that Katapult is there (`bootloader "katapult" offset=0x4000`), it is
+  never assumed. A board that crashes three times in a row waits in its
+  bootloader (user, 2026-12-22; `docs/rp2040.md` "Behind Katapult").
 - A third-party licence notice that carries its authors' names (as
   `web/src/lib/ui/LICENSE.md` does) is an accepted exception to "no
   personal names in files" (user, 2026-12-15).
@@ -879,7 +881,8 @@ comment.
 | `fw/kiseki-fw-stm32/src/logger.rs` | `_SEGGER_RTT`, `Sync` impls, the `&mut` in `with_frame`, `impl defmt::Logger` | a global logger cannot be written without them |
 | `fw/kiseki-fw-stm32/src/ramtext.rs` | the `tick-in-ram` boot copy | code must be in RAM before it runs |
 | `fw/kiseki-fw-stm32/src/chip/mod.rs` (ARMv7-M), `chip/g0.rs` (ARMv6-M), `fw/kiseki-fw-rp/src/main.rs` | NVIC and SysTick priority stores (the RP2040: core 0's NVIC lines only; core 1's SysTick keeps its reset priority) | no safe API sets priorities |
-| `fw/kiseki-fw-rp/src/ramimage.rs` | `global_asm!` of `__wrap___pre_init`: the watchdog stopped, PSM reset of SIO and core 1, safe pin levels, the whole image and the vector table copied to SRAM and read back, VTOR; the `extern` block of its linker symbols | runs before RAM is initialised and before any `.text` exists in SRAM, so it can be neither Rust nor call Rust |
+| `fw/kiseki-fw-rp/src/ramimage.rs` | `global_asm!` of `__wrap___pre_init`: the watchdog stopped, PSM reset of SIO and core 1, safe pin levels, the whole image and the vector table copied to SRAM and read back, VTOR, the branch to Katapult for a failed copy behind it; the `extern` block of its linker symbols | runs before RAM is initialised and before any `.text` exists in SRAM, so it can be neither Rust nor call Rust |
+| `fw/kiseki-fw-rp/src/katboot.rs` | `global_asm!` of `.kiseki_head`, the start of an image behind Katapult: vectors, the request and reset into Katapult, watchdog stopped, ring oscillator enabled, PSM reset of SIO and core 1, safe pin levels, the other blocks in reset, NVIC, SysTick, VTOR and SP, the CRC check | runs from Katapult's jump before RAM is initialised and must work when the rest of the image is missing, so it can call no Rust code |
 | `fw/kiseki-fw-rp/src/panic.rs` | the `HardFault` entry (`global_asm!`, `hard_fault_vector`): picks the faulting core's stack by SIO CPUID, a fresh stack pointer at its top, then the Rust handler; `DefaultHandler` declared `unsafe fn` | after a stack overflow no Rust code may push on the faulting SP; cortex-m-rt requires the handler's signature (its body is safe: terminal force, the other core stopped or told, halt) |
 | `fw/kiseki-fw-rp/src/core1.rs` | `unsafe impl irq_cell::Core for MotionCore` (the calling core from SIO CPUID); the SIO_IRQ_PROC0 enable on core 0 (NVIC unmask) | the pinned cell's `Sync` rests on a true core id, which only the hardware gives; no safe API unmasks an NVIC line |
 | `fw/kiseki-fw-rp/src/pio_ctrl.rs` | `store`: a write to the atomic set or clear address of a PIO block's `CTRL` | both cores' state machines have their enable bits in that register; a read and a write back could start a halted step machine; embassy-rp's own access is private |

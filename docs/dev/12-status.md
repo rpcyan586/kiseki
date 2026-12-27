@@ -103,6 +103,7 @@ Image sizes and their budgets are in "Size" in
 | CAN link on the STM32G0 (EBB36) | tested | [chapter 3](03-wire-protocol.md) |
 | CAN link on the STM32F4 (Octopus V1.1 F407, F446, F429) | built | `fw/README.md` "STM32F4 and GD32F425" |
 | CAN link on the RP2040, the controller by PIO (SHT36 V3) | built | `docs/rp2040.md` "CAN link" |
+| flashing an RP2040 over CAN through its Katapult (SHT36 V3) | built | `docs/rp2040.md` "Behind Katapult" |
 | USB link on the STM32F103 (SV06 ACE toolhead) | tested | `fw/README.md` |
 | UART link on the STM32F4 (SV06 ACE main board) | tested | `fw/README.md` "UART link" |
 | CAN bridge in a main board, STM32H750 | tested | `docs/gs-usb-interface.md` |
@@ -259,7 +260,6 @@ Image sizes and their budgets are in "Size" in
 | housekeeping in an interrupt of its own | issue K-1345 |
 | the simulator's model of the `precise-pio` output's timing (it runs that output as `burst`) | issue K-1078 |
 | lighter USB traffic on a shared hub | `docs/proposals/usb-traffic-proposal.md` |
-| flashing an RP2040 over CAN, through the Katapult on the board | `docs/proposals/rp2040-can-flash-proposal.md` |
 | eddy probe: homing and probing by touching the bed with the nozzle (tap) | `docs/proposals/eddy-tap-proposal.md` |
 | the CAN link on the RP2350 | issue K-1347 |
 | a firmware backup of an RP2040 through its ROM bootloader | issue K-1165 |

@@ -638,19 +638,15 @@ pub fn assemble(
             device.link.name, board.id
         ));
     }
-    // The RP2040 image starts at the beginning of flash (the ROM boots it;
-    // `fw/kiseki-fw-rp/build.rs` refuses an offset too): refused here so
-    // that `plan` and the flash step never plan one.
-    if target.family == kiseki_board::build_target::ChipFamily::Rp2040
-        && device.mcu.app_offset() != 0
-    {
-        return Err(format!(
-            "board {}: an RP2040 image starts at the beginning of flash; a bootloader offset \
-             ({:#x}) is not built (use `bootloader \"none\"`)",
-            board.id,
-            device.mcu.app_offset()
-        ));
-    }
+    // Where an RP2040 image can start (`fw/kiseki-fw-rp/build.rs` applies
+    // the same rule): refused here so that `plan` and the flash step never
+    // plan another.
+    let behind_katapult = target.family == kiseki_board::build_target::ChipFamily::Rp2040
+        && kiseki_board::build_target::rp2040_behind_katapult(
+            &device.mcu.bootloader,
+            &device.link.kind,
+        )
+        .map_err(|e| format!("board {}: {e}", board.id))?;
     if target.family == kiseki_board::build_target::ChipFamily::F0 {
         kiseki_fw_support::f042::f042(&device, &options)
             .map_err(|e| format!("board {}: {e}", board.id))?;
@@ -674,6 +670,16 @@ pub fn assemble(
         if f != chip_feature && !features.contains(f) {
             features.push(f.clone());
         }
+    }
+    // Follows from the bootloader option, so it is not in the build hash.
+    let implied = kiseki_board::build_target::RP2040_KATAPULT_FEATURE;
+    if args.features.iter().any(|f| f == implied) {
+        return Err(format!(
+            "--features {implied}: it follows from the device's `bootloader` child, not from a flag"
+        ));
+    }
+    if behind_katapult {
+        features.push(implied.to_string());
     }
     let mut cargo_args: Vec<String> = [
         if args.clippy { "clippy" } else { "build" },
@@ -724,7 +730,11 @@ pub fn assemble(
         .join(target.target())
         .join(profile)
         .join(target.crate_name());
-    let uf2 = (target.family == kiseki_board::build_target::ChipFamily::Rp2040 && !args.clippy)
+    // A UF2 is for the ROM bootloader, which starts what is at the start of
+    // flash: an image behind Katapult has none.
+    let uf2 = (target.family == kiseki_board::build_target::ChipFamily::Rp2040
+        && !behind_katapult
+        && !args.clippy)
         .then(|| elf.with_extension("uf2"));
     let extra: Vec<String> = args
         .features

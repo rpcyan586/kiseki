@@ -28,6 +28,24 @@ pub const KATAPULT_REQUEST: u64 = 0x5984_E3FA_6CA1_589B;
 /// Bytes at the top of RAM that Katapult reads the request from.
 pub const KATAPULT_SLOT_BYTES: u32 = 8;
 
+/// Where Katapult on an RP2040 reads the request: 1 KiB below the end of
+/// the 264 KiB, in SRAM5, not the last 8 bytes
+/// (`docs/katapult-interface.md`, "RP2040"). The image's RAM ends at
+/// 0x2004_0000, and the ROM's own use of SRAM5 is its last 256 bytes.
+pub const RP2040_KATAPULT_SLOT: u32 = 0x2004_1C00;
+
+/// RP2040 RESETS bits (datasheet 2.14.3, Table 202) an image puts in reset
+/// when it hands the chip to Katapult by a processor reset, which leaves
+/// every peripheral as it is: all but IO_QSPI (6) and PADS_QSPI (9), which
+/// the flash is read through, the two PLLs (12, 13), which may clock the
+/// core, and SYSCFG (18).
+pub const RP2040_HANDOVER_RESETS: u32 =
+    0x01FF_FFFF & !(1 << 6 | 1 << 9 | 1 << 12 | 1 << 13 | 1 << 18);
+
+/// The same while the image boots and holds its safe pins: IO_BANK0 (5) and
+/// PADS_BANK0 (8) stay out of reset.
+pub const RP2040_QUIET_RESETS: u32 = RP2040_HANDOVER_RESETS & !(1 << 5 | 1 << 8);
+
 /// The request as the two little-endian 32-bit words in address order
 /// (Cortex-M is little-endian): low word at the slot address, high word 4
 /// bytes above.
@@ -198,6 +216,26 @@ mod tests {
         b[..4].copy_from_slice(&lo.to_le_bytes());
         b[4..].copy_from_slice(&hi.to_le_bytes());
         assert_eq!(u64::from_le_bytes(b), KATAPULT_REQUEST);
+    }
+
+    #[test]
+    fn the_rp2040_hands_over_all_but_flash_plls_and_syscfg() {
+        // DS 2.14.3, Table 202: 25 blocks, bits 0 to 24.
+        assert_eq!(RP2040_HANDOVER_RESETS, 0x01FB_CDBF);
+        assert_eq!(RP2040_QUIET_RESETS, 0x01FB_CC9F);
+        for (bit, held) in [
+            (2, true),
+            (10, true),
+            (11, true),
+            (14, true),
+            (24, true),
+            (6, false),
+        ] {
+            assert_eq!(RP2040_HANDOVER_RESETS & 1 << bit != 0, held, "bit {bit}");
+            assert_eq!(RP2040_QUIET_RESETS & 1 << bit != 0, held, "bit {bit}");
+        }
+        // Above the image's 256 KiB, below the 256 bytes the ROM uses.
+        const { assert!(RP2040_KATAPULT_SLOT >= 0x2004_0000 && RP2040_KATAPULT_SLOT < 0x2004_1F00) };
     }
 
     #[test]

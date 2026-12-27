@@ -27,7 +27,8 @@
 //! task waits `BOOTLOADER_REBOOT_DELAY_MS` for the reply to leave, then
 //! calls the ROM's `reset_to_usb_boot` (RP2040 datasheet 2.8.3.1.5): the
 //! chip resets through the watchdog into BOOTSEL mode (USB mass storage,
-//! UF2). fw-core refuses the request while a stream runs and turns the
+//! UF2). Behind Katapult the way is `ramimage::katboot::reboot` instead.
+//! fw-core refuses the request while a stream runs and turns the
 //! heaters off before it sets the flag; PWM outputs (fans) keep their
 //! duty until the terminal force (`safe::force_terminal`), which drives
 //! every safe pin to its level and holds it up to the reset: the request
@@ -68,6 +69,13 @@ const ARMED_MAGIC: u32 = 0x4b53_4b57; // "KSKW"
 /// nothing here uses 0..3. Scratch registers keep their value through a
 /// watchdog reset (datasheet 4.7.4).
 const ARMED_SCRATCH: usize = 0;
+
+/// Forget that the watchdog was armed: a reboot that is asked for is not a
+/// timeout ([`reset_cause`]).
+#[cfg(behind_katapult)]
+pub fn clear_armed_mark() {
+    embassy_rp::pac::WATCHDOG.scratch0().write_value(0);
+}
 
 /// The reset cause of this boot. Call before [`run`] arms the watchdog.
 ///
@@ -215,16 +223,22 @@ pub async fn run(mut wd: Watchdog, watchdog: bool, mut led: Option<crate::Led>) 
             if watchdog {
                 wd.feed(timeout);
             }
+            #[cfg(behind_katapult)]
+            crate::ramimage::katboot::reboot();
             // A reboot that was asked for, not a timeout (`reset_cause`).
+            #[cfg(not(behind_katapult))]
             wd.set_scratch(ARMED_SCRATCH, 0);
             // Every safe pin to its level by the pad overrides, with
             // nothing able to run in between: the heaters again (fw-core
             // turned them off before setting the flag), the fans here.
-            cortex_m::interrupt::disable();
-            crate::safe::force_terminal();
-            // Core 1 held in reset: nothing runs beside the ROM's reboot.
-            crate::core1::stop();
-            embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+            #[cfg(not(behind_katapult))]
+            {
+                cortex_m::interrupt::disable();
+                crate::safe::force_terminal();
+                // Core 1 held in reset: nothing runs beside the ROM's reboot.
+                crate::core1::stop();
+                embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+            }
         }
         if let Some(led) = led.as_mut() {
             let faulted = crate::motion::with_link(|l| l.ctx.fault().is_some()).unwrap_or(false);

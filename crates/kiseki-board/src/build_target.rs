@@ -425,6 +425,49 @@ pub fn probe_rs_chip(chip: &str) -> Option<String> {
     }
 }
 
+/// Where Katapult on an RP2040 starts the application: 16 KiB into flash,
+/// the only address its RP2040 build offers (`docs/katapult-interface.md`,
+/// "RP2040").
+pub const RP2040_KATAPULT_OFFSET: u32 = 0x4000;
+
+/// The cargo feature of `kiseki-fw-rp` for an image behind Katapult
+/// ([`rp2040_behind_katapult`]). `cargo fw` passes it with the bootloader
+/// option and the build script checks that the two agree, so it adds
+/// nothing to the build hash (`build_options::extra_features`).
+pub const RP2040_KATAPULT_FEATURE: &str = "behind-katapult";
+
+/// Whether the RP2040 image for `bootloader` on `link` is linked behind
+/// Katapult (`true`) or at the start of flash (`false`). `Err`: a layout
+/// that is not built. The one rule for the config loader, `cargo fw` and
+/// the firmware's build script.
+pub fn rp2040_behind_katapult(
+    bootloader: &crate::model::Bootloader,
+    link: &crate::model::LinkKind,
+) -> Result<bool, String> {
+    use crate::model::{Bootloader, LinkKind};
+    match bootloader {
+        Bootloader::None => Ok(false),
+        Bootloader::Kind { kind, offset: 0 } if kind != "katapult" => Ok(false),
+        Bootloader::Kind { kind, offset } if kind != "katapult" => Err(format!(
+            "an RP2040 image starts at the beginning of flash (`bootloader \"none\"`) or, on a CAN \
+             link, behind Katapult (`bootloader \"katapult\" offset={RP2040_KATAPULT_OFFSET:#x}`); \
+             `bootloader \"{kind}\" offset={offset:#x}` is not built"
+        )),
+        Bootloader::Kind { offset, .. } if *offset != RP2040_KATAPULT_OFFSET => Err(format!(
+            "Katapult on an RP2040 starts the application at {RP2040_KATAPULT_OFFSET:#x} and nowhere \
+             else; offset {offset:#x} is not built (use `bootloader \"katapult\" \
+             offset={RP2040_KATAPULT_OFFSET:#x}`)"
+        )),
+        Bootloader::Kind { .. } if !matches!(link, LinkKind::Can { .. }) => Err(
+            "`bootloader \"katapult\"` on an RP2040 is for a CAN link; on USB the board is flashed \
+             through the chip's own ROM bootloader and the image starts at the beginning of flash \
+             (use `bootloader \"none\"`, or the board's CAN link)"
+                .into(),
+        ),
+        Bootloader::Kind { .. } => Ok(true),
+    }
+}
+
 /// The chip features of one firmware crate, in table order.
 pub fn chip_features(crate_name: &str) -> impl Iterator<Item = &'static str> + '_ {
     BUILD_TARGETS
@@ -441,6 +484,50 @@ pub fn chip_features(crate_name: &str) -> impl Iterator<Item = &'static str> + '
 pub fn feature_fits(feature: &str, chip: &str) -> bool {
     let (feature, chip) = (feature.to_ascii_lowercase(), chip.to_ascii_lowercase());
     feature == chip || (feature == "stm32g0b1re" && chip.starts_with("stm32g0b1"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rp2040_bootloader_tests {
+    use super::rp2040_behind_katapult;
+    use crate::model::Bootloader;
+
+    /// Only Katapult, only at 16 KiB, only on a CAN link.
+    #[test]
+    fn katapult_on_can_at_16_kib_and_nothing_else() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../configs/boards/mellow-fly-sht36-v3.board.kdl"
+        );
+        let board = crate::Board::load(std::path::Path::new(file)).unwrap();
+        let on = |link: &str, b: Bootloader| {
+            let choices = crate::DeviceChoices {
+                link: Some(link.into()),
+                ..Default::default()
+            };
+            rp2040_behind_katapult(&b, &board.resolve(&choices).unwrap().link.kind)
+        };
+        let kind = |k: &str, offset| Bootloader::Kind {
+            kind: k.into(),
+            offset,
+        };
+        for link in ["usb", "can"] {
+            assert_eq!(on(link, Bootloader::None), Ok(false));
+            assert_eq!(on(link, kind("rom", 0)), Ok(false));
+        }
+        assert_eq!(on("can", kind("katapult", 0x4000)), Ok(true));
+        for offset in [0, 0x100, 0x2000, 0x3F00, 0x4100, 0x8000] {
+            let e = on("can", kind("katapult", offset)).unwrap_err();
+            assert!(e.contains("at 0x4000 and nowhere else"), "{e}");
+        }
+        let e = on("usb", kind("katapult", 0x4000)).unwrap_err();
+        assert!(e.contains("is for a CAN link"), "{e}");
+        let e = on("can", kind("uf2", 0x4000)).unwrap_err();
+        assert!(
+            e.contains("`bootloader \"uf2\" offset=0x4000` is not built"),
+            "{e}"
+        );
+    }
 }
 
 #[cfg(test)]

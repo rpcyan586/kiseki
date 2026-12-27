@@ -885,7 +885,9 @@ link, `bootloader`, `flash-kib`, `heat-without-watchdog`, the CAN
 link kind, bootloader offset and `flash-kib` are in its must-match word
 (changing one needs `--allow-link-change` or `--force-firmware-change` at
 flash time; any other change is a note there and a refusal at startup
-until reflashed). On an RP2040 a bootloader offset is refused.
+until reflashed). On an RP2040 the one bootloader
+offset is `bootloader "katapult" offset=0x4000`, and only on a CAN link
+([rp2040.md](rp2040.md) "Behind Katapult").
 
 **An RP2040 device** derives its options as an STM32 one does (the
 `neopixel` option included, so a device without one has `neopixel

@@ -765,6 +765,8 @@ fn extra_cargo_features_enter_the_hash() {
     };
     let chips = ["stm32g0b1re", "stm32h723ze"];
     assert!(extra_features(vars(&["DEFAULT", "STM32G0B1RE"]), &chips).is_empty());
+    // The bootloader option is in the hash already.
+    assert!(extra_features(vars(&["BEHIND_KATAPULT"]), &chips).is_empty());
     assert_eq!(
         extra_features(vars(&["WATCHDOG_TEST", "BENCH_STREAM", "DEFAULT"]), &chips),
         ["bench-stream", "watchdog-test"]

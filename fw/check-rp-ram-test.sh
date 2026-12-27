@@ -36,7 +36,9 @@
 # hold's count wrong, the settle after the push moved before the machine
 # loop, the same for one driven motor (no machine loop), that form in an
 # image that drives more, and precise-pio code without the halt symbol or
-# without the count of driven motors.
+# without the count of driven motors; and an image behind Katapult, clean
+# and with its head, vectors, request slot or a branch or address in it
+# wrong, eleven ways.
 # Run by scripts/check-fw.sh with its fixed steps.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,7 +55,7 @@ case "\$1" in
 esac
 EOF
 printf '#!/bin/sh\nif [ "$1" = -S ]; then cat "%s/nm-sized"; else cat "%s/nm"; fi\n' "$tmp" "$tmp" >"$tmp/nm-tool"
-printf '#!/bin/sh\ncat "%s/dis"\n' "$tmp" >"$tmp/objdump"
+printf '#!/bin/sh\ncase "$*" in *.kiseki_head*) cat "%s/head" ;; *) cat "%s/dis" ;; esac\n' "$tmp" "$tmp" >"$tmp/objdump"
 chmod +x "$tmp/readobj" "$tmp/nm-tool" "$tmp/objdump"
 : >"$tmp/elf"
 
@@ -80,6 +82,54 @@ good_nm() {
 20023660 t kiseki_fw_rp::main
 EOF
 }
+# An image behind Katapult. kat_sections HEAD-ADDRESS HEAD-SIZE SLOT-ADDRESS
+kat_sections() {
+    section .kiseki_head "$1" "$2"
+    section .kiseki_bootreq "$3" 8
+    section .text 0x10004500 84
+    section .rodata 0x10004600 0
+    section .kiseki_ram 0x20023500 4096
+}
+good_kat() { kat_sections 0x10004000 540 0x20041c00; }
+kat_long() { kat_sections 0x10004000 4100 0x20041c00; }
+kat_moved() { kat_sections 0x10004100 540 0x20041c00; }
+kat_slot() { kat_sections 0x10004000 540 0x20041ff8; }
+kat_boot2() { good_kat; section .boot2 0x10000000 256; }
+kat_low() { good_kat; section .stray 0x10000200 16; }
+kat_nm() {
+    good_nm | sed 's/^10000100 T Reset/10004500 T Reset/; s/^10000140/100044c0/; /BOOT2/d'
+    cat <<'EOF'
+10004000 T kiseki_head
+10004010 T IMAGE_STAMP
+10004070 T kiseki_boot_entry
+10004018 t kiseki_to_katapult
+10004070 t kiseki_to_katapult_end
+10004156 t kiseki_refuse
+1000411e t kiseki_head_crc
+10004140 t kiseki_head_write_wait
+100041dc t kiseki_head_crc_table
+EOF
+}
+kat_nm_late_way() { kat_nm | sed 's/^10004070 t kiseki_to_katapult_end/10004104 t kiseki_to_katapult_end/'; }
+kat_nm_crc_out() { kat_nm | sed 's/^1000411e t/10004510 t/'; }
+good_head() {
+    cat <<'EOF'
+10004000 <kiseki_head>:
+10004000: 00 35 02 20  	.word	0x20023500
+10004004: 71 40 00 10  	.word	0x10004071
+10004008: 19 40 00 10  	.word	0x10004019
+1000400c: 19 40 00 10  	.word	0x10004019
+10004018 <kiseki_boot_entry>:
+10004024:      	bl	0x10004140 <kiseki_head_write_wait> @ imm = #0x118
+10004200: 01 45 00 10  	.word	0x10004501
+EOF
+}
+head_reset() { good_head | sed 's/0x10004071/0x10004501/'; }
+head_fault() { good_head | sed '/^1000400c/s/0x10004019/0x20023601/'; }
+head_branch() { good_head; echo '10004030:      	bl	0x100044f2 <kiseki_copy_checked>'; }
+head_word() { good_head; echo '10004204: f3 44 00 10  	.word	0x100044f3'; }
+head_blind() { :; }
+
 # The SRAM image's code, up to core 1's entry `core1_main` (last), whose
 # body the core 1 cases extend before its idle loop (c1_tail).
 # DefaultHandler's vector entry is cortex-m-rt's trampoline, labelled by
@@ -359,6 +409,7 @@ case_() {
     ${C_NM:-good_nm} >"$tmp/nm"
     ${C_NM_SIZED:-good_nm_sized} >"$tmp/nm-sized"
     ${C_DIS:-good_dis} >"$tmp/dis"
+    ${C_HEAD:-good_head} >"$tmp/head"
     rc=0
     READOBJ="$tmp/readobj" NM="$tmp/nm-tool" OBJDUMP="$tmp/objdump" \
         sh "$here/check-rp-ram.sh" "$tmp/elf" >"$tmp/out" 2>&1 || rc=$?
@@ -519,6 +570,19 @@ dis_halt_one_no_hold() { halt_one 0 | drop $HOLD; }
 dis_halt_one_hold_count() { halt_one 0 | short_hold; }
 
 case_ 'a clean image' 0 'branches and'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=good_head case_ 'behind Katapult' 0 'head behind Katapult: 540 bytes'
+C_SECTIONS=kat_long C_NM=kat_nm C_HEAD=good_head case_ 'head past the first sector' 1 'not inside the first 4 KiB'
+C_SECTIONS=kat_moved C_NM=kat_nm C_HEAD=good_head case_ 'head elsewhere' 1 'not at 0x10004000'
+C_SECTIONS=kat_slot C_NM=kat_nm C_HEAD=good_head case_ 'request slot at the end of RAM' 1 'the request slot is not'
+C_SECTIONS=kat_boot2 C_NM=kat_nm C_HEAD=good_head case_ 'head and second stage' 1 'both a second stage'
+C_SECTIONS=kat_low C_NM=kat_nm C_HEAD=good_head case_ 'a section in Katapult' 1 'would overwrite Katapult'
+C_SECTIONS=good_kat C_NM=kat_nm_crc_out C_HEAD=good_head case_ 'the check outside the head' 1 'kiseki_head_crc not in the head'
+C_SECTIONS=good_kat C_NM=kat_nm_late_way C_HEAD=good_head case_ 'the way to Katapult past the first page' 1 'first 256-byte page'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=head_reset case_ 'reset vector at Reset' 1 'the reset vector is not'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=head_fault case_ 'HardFault vector into the SRAM' 1 'the NMI and HardFault vectors'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=head_branch case_ 'a branch out of the head' 1 'leaves it'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=head_word case_ 'an address in the unchecked image' 1 'points into the unchecked'
+C_SECTIONS=good_kat C_NM=kat_nm C_HEAD=head_blind case_ 'head not disassembled' 1 'no branch or no literal'
 case_ 'core 1 clean' 0 'core 1: 3 functions reachable'
 case_ 'core 1 stack clean' 0 'core 1 stack: bound 124 of 8192 bytes'
 C_DIS=dis_step case_ 'step output clean' 0 'step output: 2 functions reachable'

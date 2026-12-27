@@ -742,7 +742,7 @@ fn every_boot_check_failure_keeps_the_output_off() {
 
 /// The uses of a PIO block's `CTRL` in the source `text` of `file` that the
 /// module doc ("The other core") does not allow. `GPIOn_CTRL`, behind
-/// `gpio(..)`, is another register; every other `ctrl()` in the RP2040 crate
+/// `gpio(..)`, and `pac::WATCHDOG`'s are other registers; every other `ctrl()` in the RP2040 crate
 /// is a PIO block's.
 #[cfg(feature = "build")]
 fn ctrl_misuses(file: &str, text: &str) -> Vec<std::string::String> {
@@ -755,6 +755,9 @@ fn ctrl_misuses(file: &str, text: &str) -> Vec<std::string::String> {
     let mut bad = Vec::new();
     for (i, _) in code.match_indices(".ctrl()") {
         let (before, after) = code.split_at(i);
+        if before.ends_with("pac::WATCHDOG") {
+            continue;
+        }
         // The call in front, `gpio(..)`, back to its opening bracket.
         let mut depth = 0;
         let open = before.char_indices().rev().find(|(_, c)| {
@@ -814,7 +817,13 @@ fn the_firmware_changes_ctrl_only_through_pio_ctrl() {
     // Each way back to a read and a write back, or a whole store, is seen.
     let enable = "\npio\n    .ctrl() // x\n    .modify(|w| w.set_sm_enable(1));\n";
     let whole = "\npac::PIO0.ctrl().write(|_| {});\n";
-    for f in ["pio_step.rs", "pio_line.rs", "neopixel.rs", "stepper.rs"] {
+    for f in [
+        "pio_step.rs",
+        "pio_line.rs",
+        "neopixel.rs",
+        "stepper.rs",
+        "katboot.rs",
+    ] {
         let text = read.get(f).unwrap();
         for wrong in [enable, whole] {
             let n = ctrl_misuses(f, &std::format!("{text}{wrong}")).len();

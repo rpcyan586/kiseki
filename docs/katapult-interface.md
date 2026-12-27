@@ -235,8 +235,7 @@ STM32F103CB, and the request slot is the same 0x2000_4FF8 (hwtest 343).
 ## RP2040
 
 Read 2026-12-22 from `github.com/Arksine/katapult` (`master`, commit
-`3b973a48`), for the design in
-[proposals/rp2040-can-flash-proposal.md](proposals/rp2040-can-flash-proposal.md).
+`3b973a48`). How Kiseki uses it: [rp2040.md](rp2040.md) "Behind Katapult".
 Interface facts only, in our own words; the CAN source was not read. No
 Katapult has been used on an RP2040 with Kiseki.
 

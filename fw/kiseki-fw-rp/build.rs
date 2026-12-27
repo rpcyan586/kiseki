@@ -40,6 +40,10 @@ const RAM_KIB: u32 = 256;
 /// second-stage bootloader the ROM loads and checks (datasheet 2.8.1).
 const FLASH_ORIGIN: u32 = 0x1000_0000;
 const BOOT2_BYTES: u32 = 256;
+/// The head of an image behind Katapult (`src/katboot.rs`): vectors, stamp
+/// and the code up to the completeness check, inside the first 4 KiB flash
+/// sector.
+const HEAD_BYTES: u32 = 1024;
 /// Flash size budget of the image, bytes (second stage included): 512 KiB
 /// (user decision 2026-12-01; the Eddy USB has 2 MiB of flash).
 const SIZE_BUDGET: u32 = 512 * 1024;
@@ -310,10 +314,19 @@ fn main() {
             board.id, mcu.hse_hz
         ));
     }
-    if mcu.app_offset() != 0 {
+    // At the start of flash, or behind Katapult (katboot.rs).
+    let behind_katapult =
+        kiseki_board::build_target::rp2040_behind_katapult(&mcu.bootloader, &device.link.kind)
+            .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
+    println!("cargo::rustc-check-cfg=cfg(behind_katapult)");
+    if behind_katapult {
+        println!("cargo::rustc-cfg=behind_katapult");
+    }
+    if behind_katapult != std::env::var_os("CARGO_FEATURE_BEHIND_KATAPULT").is_some() {
         fail(format!(
-            "board {}: the RP2040 image starts at the beginning of flash (bootloader \"none\")",
-            board.id
+            "board {}: the feature `{}` and the bootloader option disagree: build with `cargo fw build`",
+            board.id,
+            kiseki_board::build_target::RP2040_KATAPULT_FEATURE
         ));
     }
     let can = match &device.link.kind {
@@ -369,21 +382,32 @@ fn main() {
     }
 
     // memory.x
+    // What comes before `.vector_table`: the second stage, or Katapult and
+    // the image's head.
+    let before = if behind_katapult {
+        mcu.app_offset() + HEAD_BYTES
+    } else {
+        BOOT2_BYTES
+    };
     let flash_len = mcu
         .flash_kib
         .checked_mul(1024)
-        .and_then(|f| f.checked_sub(BOOT2_BYTES))
+        .and_then(|f| f.checked_sub(before))
         .filter(|l| *l > 0)
         .unwrap_or_else(|| fail(format!("flash-kib {} does not fit", mcu.flash_kib)));
-    let memory = format!(
-        "MEMORY\n{{\n  BOOT2 : ORIGIN = {FLASH_ORIGIN:#010x}, LENGTH = {BOOT2_BYTES:#x}\n  \
+    let memory = if behind_katapult {
+        katapult_memory(FLASH_ORIGIN + mcu.app_offset(), flash_len)
+    } else {
+        format!(
+            "MEMORY\n{{\n  BOOT2 : ORIGIN = {FLASH_ORIGIN:#010x}, LENGTH = {BOOT2_BYTES:#x}\n  \
          FLASH : ORIGIN = {:#010x}, LENGTH = {flash_len:#x}\n  \
          RAM   : ORIGIN = {RAM_ORIGIN:#010x}, LENGTH = {}K\n}}\n\n\
          SECTIONS {{\n  .boot2 ORIGIN(BOOT2) :\n  {{\n    KEEP(*(.boot2));\n  }} > BOOT2\n}} INSERT BEFORE .text;\n{}",
-        FLASH_ORIGIN + BOOT2_BYTES,
-        RAM_KIB,
-        ram_image_sections()
-    );
+            FLASH_ORIGIN + BOOT2_BYTES,
+            RAM_KIB,
+            ram_image_sections()
+        )
+    };
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     std::fs::write(out.join("memory.x"), memory).unwrap_or_else(|e| fail(e.to_string()));
     println!("cargo:rustc-link-search={}", out.display());
@@ -395,8 +419,9 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=-Tsize_budget.x");
     // Flash size budget (fw/README.md "Size budget"): the link fails above it.
     // The image is far below the flash; the budget catches growth.
+    let first = if behind_katapult { "HEAD" } else { "BOOT2" };
     let x = format!(
-        "ASSERT(__sidata + (__edata - __sdata) - ORIGIN(BOOT2) <= {SIZE_BUDGET}, \
+        "ASSERT(__sidata + (__edata - __sdata) - ORIGIN({first}) <= {SIZE_BUDGET}, \
          \"kiseki-fw-rp image above its {SIZE_BUDGET}-byte budget (fw/README.md, Size budget)\");\n"
     );
     std::fs::write(out.join("size_budget.x"), x).unwrap_or_else(|e| fail(e.to_string()));
@@ -1312,6 +1337,32 @@ fn ram_image_sections() -> String {
          ASSERT(__sdata >= __kiseki_vectors_end && __sbss >= __kiseki_vectors_end && __suninit >= __kiseki_vectors_end, \"kiseki-fw-rp: .data/.bss/.uninit not above the SRAM image\");\n\
          ASSERT(__euninit <= ORIGIN(RAM) + LENGTH(RAM), \"kiseki-fw-rp: statics past the end of RAM\");\n\
          ASSERT(SIZEOF(.kiseki_stack) >= {STACK_MIN_BYTES}, \"kiseki-fw-rp: stack below {STACK_MIN_BYTES} bytes: static RAM above its budget (docs/rp2040.md, Image in SRAM)\");\n"
+    )
+}
+
+/// `memory.x` of an image behind Katapult, which starts at `start`: the
+/// head (katboot.rs) in place of the second stage, then the same image, and
+/// the request slot at Katapult's address, in SRAM5 above the image's RAM
+/// (matched by the static's name, as the STM32's). `__kiseki_image_max`:
+/// the longest image the boot code's check accepts.
+fn katapult_memory(start: u32, flash_len: u32) -> String {
+    use kiseki_fw_support::boot::{KATAPULT_SLOT_BYTES, RP2040_KATAPULT_SLOT};
+    format!(
+        "MEMORY\n{{\n  HEAD  : ORIGIN = {start:#010x}, LENGTH = {HEAD_BYTES:#x}\n  \
+         FLASH : ORIGIN = {:#010x}, LENGTH = {flash_len:#x}\n  \
+         RAM   : ORIGIN = {RAM_ORIGIN:#010x}, LENGTH = {RAM_KIB}K\n  \
+         BOOTREQ : ORIGIN = {RP2040_KATAPULT_SLOT:#010x}, LENGTH = {KATAPULT_SLOT_BYTES}\n}}\n\n\
+         SECTIONS\n{{\n  /DISCARD/ : {{ *(.boot2) }}\n\
+         \x20 .kiseki_head ORIGIN(HEAD) :\n  {{\n    KEEP(*(.kiseki_head));\n  }} > HEAD\n\
+         \x20 .kiseki_bootreq ORIGIN(BOOTREQ) (NOLOAD) :\n  {{\n    KEEP(*(.bss.*KATAPULT_REQUEST_SLOT*));\n  }} > BOOTREQ\n}} INSERT BEFORE .text;\n\
+         __kiseki_image_max = {:#x};\n\
+         ASSERT(kiseki_head == ORIGIN(HEAD), \"kiseki-fw-rp: the head is not at the image's start\");\n\
+         ASSERT(IMAGE_STAMP == ORIGIN(HEAD) + 16, \"kiseki-fw-rp: image stamp misplaced\");\n\
+         ASSERT(SIZEOF(.kiseki_bootreq) == {KATAPULT_SLOT_BYTES}, \"kiseki-fw-rp: KATAPULT_REQUEST_SLOT not placed in the Katapult slot\");\n\
+         ASSERT(ADDR(.kiseki_bootreq) >= ORIGIN(RAM) + LENGTH(RAM), \"kiseki-fw-rp: the Katapult slot inside the image's RAM\");\n{}",
+        start + HEAD_BYTES,
+        HEAD_BYTES + flash_len,
+        ram_image_sections()
     )
 }
 

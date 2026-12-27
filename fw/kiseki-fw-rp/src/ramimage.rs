@@ -47,7 +47,8 @@
 //! A read-back that differs leaves nothing trustworthy to run (every
 //! function is in the copy): `__pre_init` then masks interrupts and stays
 //! in a loop in flash with the pins at their safe levels, the watchdog
-//! stopped (step W), no link. Power-cycling retries.
+//! stopped (step W), no link. Power-cycling retries. Behind Katapult it
+//! goes to Katapult instead (`katboot.rs`, `kiseki_to_katapult`).
 //!
 //! The stack is below the image (build.rs `ram_image_sections`): the
 //! initial SP is the start of `.kiseki_ram`, and the 16 bytes pushed here
@@ -63,33 +64,95 @@
 //! linker symbols (`docs/decisions.md`,
 //! `unsafe` register).
 
+/// The first instructions of an image behind Katapult, in place of steps W
+/// to 2 here.
+#[cfg(behind_katapult)]
+#[path = "katboot.rs"]
+pub mod katboot;
+
 /// WATCHDOG CTRL through its atomic clear alias (base 0x4005_8000, CTRL at
 /// 0, clear alias + 0x3000; DS 2.2.2, 4.7.6 and 2.1.2).
-const WATCHDOG_CTRL_CLR: u32 = 0x4005_8000 + 0x3000;
+pub(crate) const WATCHDOG_CTRL_CLR: u32 = 0x4005_8000 + 0x3000;
 /// WATCHDOG CTRL.ENABLE (bit 30; DS Table 567, printed p. 523).
-const WATCHDOG_ENABLE: u32 = 1 << 30;
+pub(crate) const WATCHDOG_ENABLE: u32 = 1 << 30;
 /// RESETS: atomic clear alias of RESET (base 0x4000_C000 + 0x3000).
-const RESETS_RESET_CLR: u32 = 0x4000_C000 + 0x3000;
+pub(crate) const RESETS_RESET_CLR: u32 = 0x4000_C000 + 0x3000;
 /// RESETS: RESET_DONE.
-const RESETS_RESET_DONE: u32 = 0x4000_C008;
+pub(crate) const RESETS_RESET_DONE: u32 = 0x4000_C008;
 /// IO_BANK0 (bit 5) and PADS_BANK0 (bit 8).
-const BANK0_BITS: u32 = (1 << 5) | (1 << 8);
+pub(crate) const BANK0_BITS: u32 = (1 << 5) | (1 << 8);
 /// RESET_DONE reads before going on regardless (the bits come up within a
 /// few cycles; the cap only keeps the boot bounded).
-const RESET_SPIN: u32 = 10_000;
+pub(crate) const RESET_SPIN: u32 = 10_000;
 /// SIO base (DS 2.3.1.7).
-const SIO_BASE: u32 = 0xD000_0000;
+pub(crate) const SIO_BASE: u32 = 0xD000_0000;
 /// IO_BANK0 `GPIO0_CTRL` (base 0x4001_4000 + 4; `GPIOn_CTRL` at + 8n).
-const IO_GPIO0_CTRL: u32 = 0x4001_4004;
+pub(crate) const IO_GPIO0_CTRL: u32 = 0x4001_4004;
 /// SCB VTOR.
 const SCB_VTOR: u32 = 0xE000_ED08;
 /// PSM FRCE_ON and FRCE_OFF (base 0x4001_0000; DS 2.13.5, Tables 197-199,
 /// printed pp. 166-167).
-const PSM_FRCE_ON: u32 = 0x4001_0000;
+pub(crate) const PSM_FRCE_ON: u32 = 0x4001_0000;
+#[cfg(not(behind_katapult))]
 const PSM_FRCE_OFF: u32 = 0x4001_0004;
 /// PSM bits: PROC0 (15); SIO (14) and PROC1 (16).
-const PSM_PROC0: u32 = 1 << 15;
-const PSM_SIO_PROC1: u32 = (1 << 14) | (1 << 16);
+pub(crate) const PSM_PROC0: u32 = 1 << 15;
+pub(crate) const PSM_SIO_PROC1: u32 = (1 << 14) | (1 << 16);
+
+/// Steps 3 and 4 and their copy routine: the same text in both layouts.
+macro_rules! copy_image {
+    // `$failed`: what follows `cpsid i` for a copy that does not read back.
+    ($failed:literal) => {
+        concat!(
+            // 3. The image into SRAM, read back.
+            "    ldr r0, =__kiseki_ram_start\n",
+            "    ldr r1, =__kiseki_ram_end\n",
+            "    ldr r2, =__kiseki_ram_load\n",
+            "    bl kiseki_copy_checked\n",
+            "    cmp r0, #0\n",
+            "    bne 8f\n",
+            // 4. The vector table into SRAM, read back, VTOR.
+            "    ldr r0, =__kiseki_vectors\n",
+            "    ldr r1, =__kiseki_vectors_end\n",
+            "    ldr r2, =__vector_table\n",
+            "    bl kiseki_copy_checked\n",
+            "    cmp r0, #0\n",
+            "    bne 8f\n",
+            "    ldr r0, ={vtor}\n",
+            "    ldr r1, =__kiseki_vectors\n",
+            "    str r1, [r0]\n",
+            "    dsb\n",
+            "    isb\n",
+            "    pop {{r4, r5, r6, pc}}\n",
+            // A copy that does not read back: nothing in SRAM to run.
+            "8:  cpsid i\n",
+            $failed,
+            // r0 = destination, r1 = its end, r2 = source (word aligned):
+            // copy, then compare; r0 = 0 when equal, 1 otherwise. Clobbers
+            // r2-r6.
+            ".thumb_func\n",
+            "kiseki_copy_checked:\n",
+            "    mov r4, r0\n",
+            "    mov r5, r2\n",
+            "6:  cmp r0, r1\n",
+            "    bhs 7f\n",
+            "    ldm r2!, {{r3}}\n",
+            "    stm r0!, {{r3}}\n",
+            "    b 6b\n",
+            "7:  cmp r4, r1\n",
+            "    bhs 22f\n",
+            "    ldm r4!, {{r3}}\n",
+            "    ldm r5!, {{r6}}\n",
+            "    cmp r3, r6\n",
+            "    bne 23f\n",
+            "    b 7b\n",
+            "22: movs r0, #0\n",
+            "    bx lr\n",
+            "23: movs r0, #1\n",
+            "    bx lr\n",
+        )
+    };
+}
 
 // SAFETY: defines `__wrap___pre_init`, which `Reset` calls in place of
 // `__pre_init` (`--wrap`, build.rs), once, before RAM is initialised, with a valid
@@ -105,6 +168,7 @@ const PSM_SIO_PROC1: u32 = (1 << 14) | (1 << 16);
 // load images in flash. It saves and restores r4-r6 and returns normally,
 // or never returns (a read-back mismatch). No Rust code runs inside it.
 #[allow(unsafe_code)]
+#[cfg(not(behind_katapult))]
 mod pre_init {
     core::arch::global_asm!(
         ".section .kiseki_boot, \"ax\"",
@@ -159,52 +223,7 @@ mod pre_init {
         "5:  adds r0, #8",
         "    subs r3, #1",
         "    bne 4b",
-        // 3. The image into SRAM, read back.
-        "    ldr r0, =__kiseki_ram_start",
-        "    ldr r1, =__kiseki_ram_end",
-        "    ldr r2, =__kiseki_ram_load",
-        "    bl kiseki_copy_checked",
-        "    cmp r0, #0",
-        "    bne 8f",
-        // 4. The vector table into SRAM, read back, VTOR.
-        "    ldr r0, =__kiseki_vectors",
-        "    ldr r1, =__kiseki_vectors_end",
-        "    ldr r2, =__vector_table",
-        "    bl kiseki_copy_checked",
-        "    cmp r0, #0",
-        "    bne 8f",
-        "    ldr r0, ={vtor}",
-        "    ldr r1, =__kiseki_vectors",
-        "    str r1, [r0]",
-        "    dsb",
-        "    isb",
-        "    pop {{r4, r5, r6, pc}}",
-        // A copy that does not read back: halt in flash, pins safe.
-        "8:  cpsid i",
-        "9:  b 9b",
-        // r0 = destination, r1 = its end, r2 = source (word aligned):
-        // copy, then compare; r0 = 0 when equal, 1 otherwise. Clobbers
-        // r2-r6.
-        ".thumb_func",
-        "kiseki_copy_checked:",
-        "    mov r4, r0",
-        "    mov r5, r2",
-        "6:  cmp r0, r1",
-        "    bhs 7f",
-        "    ldm r2!, {{r3}}",
-        "    stm r0!, {{r3}}",
-        "    b 6b",
-        "7:  cmp r4, r1",
-        "    bhs 22f",
-        "    ldm r4!, {{r3}}",
-        "    ldm r5!, {{r6}}",
-        "    cmp r3, r6",
-        "    bne 23f",
-        "    b 7b",
-        "22: movs r0, #0",
-        "    bx lr",
-        "23: movs r0, #1",
-        "    bx lr",
+        copy_image!("9:  b 9b\n"), // halt in flash, pins safe
         // r0 = register, r1 = value: store, then read until it reads back
         // (at most `spin` reads). Clobbers r2, r3.
         ".thumb_func",
@@ -234,6 +253,27 @@ mod pre_init {
         psm_off = const super::PSM_FRCE_OFF,
         proc0 = const super::PSM_PROC0,
         sio_proc1 = const super::PSM_SIO_PROC1,
+    );
+}
+
+// Behind Katapult steps W to 2 are done before `Reset` (katboot.rs), and
+// doing them again would take the pins from their safe levels: SIO in reset.
+// SAFETY: as `pre_init` above without its steps W to 2 (same caller, same
+// stack, same copy regions).
+#[allow(unsafe_code)]
+#[cfg(behind_katapult)]
+mod pre_init {
+    core::arch::global_asm!(
+        ".section .kiseki_boot, \"ax\"",
+        ".global __wrap___pre_init",
+        ".type __wrap___pre_init, %function",
+        ".thumb_func",
+        "__wrap___pre_init:",
+        "    push {{r4, r5, r6, lr}}",
+        copy_image!("    ldr r0, =kiseki_to_katapult\n    bx r0\n"),
+        "    .ltorg",
+        ".size __wrap___pre_init, . - __wrap___pre_init",
+        vtor = const super::SCB_VTOR,
     );
 }
 

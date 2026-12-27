@@ -459,6 +459,20 @@
     neopixel "off"
     log "on"
 
+[sht36-v3-katapult] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040,behind-katapult hash=0x02d014491cfd135b
+    board "mellow-fly-sht36-v3"
+    link "can"
+    bootloader "katapult@0x4000"
+    can-bitrate "1000000"
+    i2c-bus "I2C1-BUS"
+    rtd-bus "SPI0-BUS"
+    rtd "PT100=4w50"
+    thermistors "none"
+    accelerometer "LIS2DW"
+    step-output "precise-pio"
+    neopixel "board"
+    log "on"
+
 [sht36-v3-precise-pio] kiseki-fw-rp thumbv6m-none-eabi release features=rp2040 hash=0x02d014402508cb70
     board "mellow-fly-sht36-v3"
     link "usb"

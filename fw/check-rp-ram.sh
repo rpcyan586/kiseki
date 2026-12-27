@@ -36,6 +36,20 @@
 #    image starts right above it (`_stack_start` = `__kiseki_ram_start`),
 #    and the stack has at least 16 KiB (build.rs STACK_MIN_BYTES).
 #
+# An image behind Katapult has no `.boot2`; it starts with `.kiseki_head`
+# (fw/kiseki-fw-rp/src/katboot.rs) at 0x10004000, whose boot code must work
+# when the rest of the image is missing or old. For it also:
+#  * the head starts the image, its four vectors are the stack top, the
+#    entry and (twice) the way back into Katapult, and the reset vector is
+#    not cortex-m-rt's `Reset`;
+#  * the way back into Katapult, its literals included (it ends at
+#    `kiseki_to_katapult_end`, after its `.ltorg`), lies inside the first
+#    256-byte flash page, so it works when only that page was written;
+#  * the head ends inside the first 4 KiB sector, and no branch in it leaves
+#    it; the only addresses outside it in its literal words that lie in the
+#    image are `Reset`'s, which it jumps to after the check;
+#  * the request slot is the 8 bytes at 0x20041c00.
+#
 # Updating FLASH_CODE: only with the reason in the commit message, after
 # checking that the new symbol runs before the SRAM copy exists (the boot
 # path) and nowhere else.
@@ -48,6 +62,7 @@ ELF=$1
 TEXT_MAX=96
 STACK_MIN=16384
 FLASH_CODE='Reset __stext __etext __wrap___pre_init kiseki_copy_checked kiseki_write_wait __Thumbv6MABSLongThunk___wrap___pre_init __Thumbv6MABSLongThunk_main'
+HEAD_CODE='kiseki_head IMAGE_STAMP kiseki_boot_entry kiseki_to_katapult kiseki_to_katapult_end kiseki_refuse kiseki_head_crc kiseki_head_crc_table kiseki_head_write_wait'
 FLASH_DATA='embassy_rp::BOOT2 __vector_table __RESET_VECTOR __EXCEPTIONS __exceptions __eexceptions __INTERRUPTS __srodata __erodata __veneer_base __veneer_limit'
 
 fail() {
@@ -76,7 +91,13 @@ esac
 sections=$("$READOBJ" -S "$ELF" | awk '
     /^ *Name: / { n = $2 } /^ *Address: / { a = $2 } /^ *Size: / { print n, a, $2 }') ||
     fail "$READOBJ -S $ELF failed"
-if ! printf '%s\n' "$sections" | grep -q '^\.boot2 '; then
+behind=0
+if printf '%s\n' "$sections" | grep -q '^\.kiseki_head '; then
+    behind=1
+    FLASH_CODE="$FLASH_CODE $HEAD_CODE"
+    ! printf '%s\n' "$sections" | grep -q '^\.boot2 ' ||
+        fail "$ELF: both a second stage (.boot2) and a head behind Katapult (.kiseki_head)"
+elif ! printf '%s\n' "$sections" | grep -q '^\.boot2 '; then
     echo "check-rp-ram: ARMv6-M image without a .boot2 section: an STM32G0 image, nothing to check"
     exit 0
 fi
@@ -164,6 +185,49 @@ trap 'rm -f "$dis"' EXIT
         printf "check-rp-ram: %d flash functions (the boot path), .text %d bytes, .rodata empty; SRAM image 0x%08x..0x%08x above the stack 0x%08x..0x%08x (%d bytes); %d branches and %d literal words checked\n", nf, size[".text"], rs, re, se, ss, ss - se, nb, nl
     }
 ' || fail "$ELF: SRAM placement wrong (docs/rp2040.md \"Image in SRAM\")"
+
+# The head of an image behind Katapult (see the top).
+if [ "$behind" = 1 ]; then
+    head=$("$OBJDUMP" -d --no-show-raw-insn -j .kiseki_head "$ELF") || fail "$OBJDUMP -d -j .kiseki_head $ELF failed"
+    {
+        printf '%s\n' "$sections" | sed 's/^/S /'
+        printf '%s\n' "$syms" | sed 's/^/N /'
+        printf '%s\n' "$head" | sed 's/^/D /'
+    } | awk '
+        function hex(s,   i, v) { v = 0; s = tolower(s); sub(/^0x/, "", s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
+        function err(m) { printf "check-rp-ram: head: %s\n", m > "/dev/stderr"; bad = 1 }
+        BEGIN { START = hex("10004000"); bad = 0; nb = 0; nl = 0 }
+        $1 == "S" { at[$2] = hex($3); size[$2] = $4 + 0; next }
+        $1 == "N" && NF == 4 { addr[$4] = hex($2); next }
+        $1 == "D" {
+            line = $0; sub(/^D /, "", line)
+            if (!match(line, /^ *[0-9a-f]+:[ \t]+/)) next
+            a = substr(line, 1, RLENGTH); sub(/:.*/, "", a); gsub(/ /, "", a)
+            rest = substr(line, RLENGTH + 1); sub(/^([0-9a-f][0-9a-f] )+[ \t]*/, "", rest)
+            split(rest, w, /[ \t]+/)
+            if (w[1] ~ /^b[a-z]*(\.n|\.w)?$/ && w[2] ~ /^0x[0-9a-f]+$/) { nb++; to[a] = hex(w[2]) }
+            else if (w[1] == ".word" && w[2] ~ /^0x[0-9a-f]+$/) { nl++; word[hex(a)] = hex(w[2]) }
+        }
+        END {
+            end = START + size[".kiseki_head"]
+            if (at[".kiseki_head"] != START) err("not at 0x10004000, where Katapult starts the application")
+            if (end > START + 4096) err(sprintf("%d bytes, not inside the first 4 KiB flash sector", size[".kiseki_head"]))
+            for (s in at) if (at[s] >= hex("10000000") && at[s] < START) err(s " below the application start: it would overwrite Katapult")
+            if (word[START] != addr["_stack_start"]) err("the first word is not the stack top")
+            if (word[START + 4] != addr["kiseki_boot_entry"] + 1) err("the reset vector is not kiseki_boot_entry")
+            for (i = 8; i <= 12; i += 4) if (word[START + i] != addr["kiseki_to_katapult"] + 1) err("the NMI and HardFault vectors are not kiseki_to_katapult")
+            if (!(addr["kiseki_to_katapult_end"] > addr["kiseki_to_katapult"]) || addr["kiseki_to_katapult_end"] > START + 256) err("kiseki_to_katapult and its literals are not inside the first 256-byte page")
+            n = split("kiseki_boot_entry kiseki_to_katapult kiseki_to_katapult_end kiseki_refuse kiseki_head_crc kiseki_head_crc_table kiseki_head_write_wait IMAGE_STAMP", f, " ")
+            for (i = 1; i <= n; i++) if (!(f[i] in addr) || addr[f[i]] < START || addr[f[i]] >= end) err(f[i] " not in the head")
+            for (a in to) if (to[a] < START || to[a] >= end) err(sprintf("the branch at 0x%s leaves it (0x%08x)", a, to[a]))
+            for (a in word) if (word[a] >= end && word[a] < hex("11000000") && word[a] != addr["Reset"] + 1) err(sprintf("the word at 0x%08x points into the unchecked image (0x%08x)", a, word[a]))
+            if (at[".kiseki_bootreq"] != hex("20041c00") || size[".kiseki_bootreq"] != 8) err("the request slot is not the 8 bytes at 0x20041c00")
+            if (nb == 0 || nl == 0) err("no branch or no literal word parsed (did the llvm-objdump format change?)")
+            if (bad) exit 1
+            printf "check-rp-ram: head behind Katapult: %d bytes at 0x%08x, %d branches and %d words checked\n", size[".kiseki_head"], START, nb, nl
+        }
+    ' || fail "$ELF: the boot code behind Katapult is wrong (docs/rp2040.md \"Behind Katapult\")"
+fi
 
 # Core 1 (docs/rp2040.md, "Two cores") runs the motion tick and nothing
 # else, takes no critical section, and stays inside its stack. Checked on

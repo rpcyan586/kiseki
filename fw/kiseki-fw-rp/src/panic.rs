@@ -13,7 +13,8 @@
 //! 1 logs nothing: the logger's gate is a critical section). Then stop.
 //! Nothing feeds the watchdog any more, so the chip resets about 0.5 s
 //! after its last feed, and the watchdog reset puts every pad back in its
-//! reset state (`status.rs`, the PSM WDSEL check). No panic is reachable
+//! reset state (`status.rs`, the PSM WDSEL check). Behind Katapult, core 0
+//! goes to Katapult instead where no watchdog is armed. No panic is reachable
 //! in this crate by design (no alloc, no panics on any input); this is the
 //! required handler.
 
@@ -39,6 +40,17 @@ fn stop_other(kind: StopKind, detail: u32) -> bool {
         crate::safe::force_terminal();
     }
     core == 0
+}
+
+/// Behind Katapult, core 0: with the watchdog not armed nothing would
+/// restart the chip, and a halt at every boot would need the BOOT button.
+/// So to Katapult instead. A panic comes here through its `udf`.
+#[cfg(behind_katapult)]
+#[inline(never)] // `rp_boot_check` looks for it by its symbol.
+fn to_katapult_if_unwatched() {
+    if !embassy_rp::pac::WATCHDOG.ctrl().read().enable() {
+        crate::ramimage::katboot::reboot();
+    }
 }
 
 #[panic_handler]
@@ -82,7 +94,8 @@ fn hard_fault(fault: Fault) -> ! {
     };
     // After a panic the logger is already taken (and the note made):
     // nothing more.
-    if stop_other(StopKind::HardFault, detail) && crate::logger::enter_panic() {
+    let core0 = stop_other(StopKind::HardFault, detail);
+    if core0 && crate::logger::enter_panic() {
         match fault {
             Fault::At(pc) => defmt::error!("hard fault at pc {=u32:#010x}", pc),
             Fault::StackOverflow(sp) => defmt::error!(
@@ -94,6 +107,10 @@ fn hard_fault(fault: Fault) -> ! {
                 sp
             ),
         }
+    }
+    #[cfg(behind_katapult)]
+    if core0 {
+        to_katapult_if_unwatched();
     }
     loop {
         cortex_m::asm::nop();
@@ -236,7 +253,11 @@ extern "C" fn hard_fault_entry(value: u32, kind: u32) -> ! {
 unsafe fn DefaultHandler(irqn: i16) -> ! {
     cortex_m::interrupt::disable();
     crate::safe::force_terminal();
-    let _ = stop_other(StopKind::Unhandled, irqn as u32);
+    let _core0 = stop_other(StopKind::Unhandled, irqn as u32);
+    #[cfg(behind_katapult)]
+    if _core0 {
+        to_katapult_if_unwatched();
+    }
     loop {
         cortex_m::asm::nop();
     }

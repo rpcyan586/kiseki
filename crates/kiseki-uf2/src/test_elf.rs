@@ -136,3 +136,23 @@ pub fn stamped_firmware_elf(start: u32, bytes: &[u8], hash: u64) -> Vec<u8> {
     stamp_image_id(&mut e).unwrap();
     e
 }
+
+/// An RP2040 image behind Katapult, `len` bytes from 0x1000_4000 with
+/// its stamp at 16, its hash at 24 and its id at 32, stamped.
+pub fn katapult_rp_elf(len: usize, hash: u64) -> Vec<u8> {
+    const START: u32 = 0x1000_4000;
+    let mut b: Vec<u8> = (0..len).map(|i| (i * 7 + i / 256) as u8).collect();
+    b[16..24].fill(0);
+    b[24..32].copy_from_slice(&hash.to_le_bytes());
+    b[32..36].fill(0);
+    let mut e = elf_with_symbols(
+        &[(START, &b)],
+        &[
+            (IMAGE_STAMP_SYMBOL, START + 16, 8),
+            (BUILD_HASH_SYMBOL, START + 24, 8),
+            (IMAGE_ID_SYMBOL, START + 32, 4),
+        ],
+    );
+    stamp_image_id(&mut e).unwrap();
+    e
+}
