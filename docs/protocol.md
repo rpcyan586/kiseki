@@ -66,7 +66,7 @@ and the reasons behind them. Code locations: [dev/02-repository-map.md](dev/02-r
 ### The sensor-only device's codec
 
 The firmware for a chip with 32 KiB of flash (`kiseki-fw-f042`, an eddy
-probe and nothing else) has no room for the code serde generates. Its
+probe and an accelerometer) has no room for the code serde generates. Its
 messages are encoded and decoded by hand in
 `crates/kiseki-fw-core/src/sensor_codec.rs`, in the bytes postcard gives
 them. The host and every other device use postcard. The codec changes

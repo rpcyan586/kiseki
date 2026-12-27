@@ -7,12 +7,13 @@
 //! `cargo fw` refuses with it before a build starts.
 //!
 //! The image is one program for one kind of board: an LDC1612 on I2C1,
-//! clocked by TIM3, one link on PA11 and PA12, a crystal, an 8 KiB Katapult.
+//! clocked by TIM3, optionally an ADXL345 on SPI1, one link on PA11 and
+//! PA12, a crystal, an 8 KiB Katapult.
 //! Anything else in the board file or the options is refused, never ignored.
 
 use kiseki_board::Device;
 use kiseki_board::build_options::{BuildOptions, OptionKey};
-use kiseki_board::model::{Bootloader, BusKind, Hold, LinkKind, Pin, ResourceKind};
+use kiseki_board::model::{Bootloader, BusKind, DeviceBus, Hold, LinkKind, Pin, ResourceKind};
 use std::fmt::Write as _;
 
 /// System and timer clock.
@@ -32,6 +33,8 @@ const OPTIONS: &[OptionKey] = &[
     OptionKey::DeviceIdSuffix,
     OptionKey::CanBitrate,
     OptionKey::I2cBus,
+    OptionKey::SpiBus,
+    OptionKey::Accelerometer,
     OptionKey::Log,
 ];
 /// Values that ask for what the image is anyway (a config derives the
@@ -58,6 +61,9 @@ pub struct F042 {
     pub link_hold: Option<HeldPin>,
     /// The bus among the board's `i2c-bus`es.
     pub bus_index: u8,
+    /// The ADXL345's chip select, port (0 is GPIOA) and pin; `None`: the
+    /// image does not read it.
+    pub accel_cs: Option<(u8, u8)>,
 }
 
 /// The image's table for `device` with `opts`, or why no image can be built.
@@ -79,13 +85,14 @@ pub fn f042(device: &Device<'_>, opts: &BuildOptions) -> Result<F042, String> {
     if opts.log_on(device.mcu.window_kib())? {
         return Err("`log`: the STM32F042 image has no logging".into());
     }
-    if let Some(r) = board
-        .resources
-        .iter()
-        .find(|r| !matches!(r.kind, ResourceKind::Led(_) | ResourceKind::Header(_)))
-    {
+    if let Some(r) = board.resources.iter().find(|r| {
+        !matches!(
+            r.kind,
+            ResourceKind::Led(_) | ResourceKind::Header(_) | ResourceKind::Accelerometer(_)
+        )
+    }) {
         return Err(format!(
-            "{} `{}`: the STM32F042 image drives and reads the eddy probe only",
+            "{} `{}`: the STM32F042 image reads an eddy probe and an accelerometer only",
             r.kind.node_type(),
             r.name
         ));
@@ -193,7 +200,63 @@ pub fn f042(device: &Device<'_>, opts: &BuildOptions) -> Result<F042, String> {
         probe_hold: probe.hold.as_ref().map(held).transpose()?,
         link_hold: device.link.hold.as_ref().map(held).transpose()?,
         bus_index,
+        accel_cs: accelerometer(device, opts)?,
     })
+}
+
+/// The chip select of the accelerometer the options name.
+fn accelerometer(device: &Device<'_>, opts: &BuildOptions) -> Result<Option<(u8, u8)>, String> {
+    let named = |k| {
+        opts.get(k)
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && *v != "off")
+    };
+    let spi = named(OptionKey::SpiBus);
+    let Some(name) = named(OptionKey::Accelerometer) else {
+        return match spi {
+            Some(b) => Err(format!(
+                "spi-bus \"{b}\": the STM32F042 image opens an SPI bus for its accelerometer only"
+            )),
+            None => Ok(None),
+        };
+    };
+    let board = device.board;
+    let Some(ResourceKind::Accelerometer(a)) = board.resource(name).map(|r| &r.kind) else {
+        return Err(format!(
+            "accelerometer \"{name}\": the board has none of that name"
+        ));
+    };
+    if a.kind.as_deref() != Some("adxl345") {
+        return Err(format!(
+            "accelerometer \"{name}\": the STM32F042 image reads an ADXL345 only"
+        ));
+    }
+    let DeviceBus::Spi { bus, cs } = &a.bus else {
+        return Err(format!(
+            "accelerometer \"{name}\": the STM32F042 image reads it over SPI"
+        ));
+    };
+    if spi != Some(bus.as_str()) {
+        return Err(format!(
+            "accelerometer \"{name}\" is on SPI bus \"{bus}\": declare it \
+             (`spi-bus \"<name>\" from=\"<device>:{bus}\"`)"
+        ));
+    }
+    let on_spi1 = board.buses.iter().any(|b| {
+        b.name == *bus
+            && matches!(&b.kind, BusKind::Spi { periph: Some(p), sck, miso, mosi, .. }
+                if (p.as_str(), sck.as_str(), miso.as_str(), mosi.as_str())
+                    == ("SPI1", "PA5", "PA6", "PA7"))
+    });
+    if !on_spi1 {
+        return Err(format!(
+            "spi-bus \"{bus}\": the STM32F042 image reads its accelerometer on SPI1, PA5 (SCK), \
+             PA6 (MISO) and PA7 (MOSI)"
+        ));
+    }
+    port_pin(cs)
+        .map(Some)
+        .ok_or_else(|| format!("accelerometer \"{name}\": cs=\"{cs}\" is not a pin of port A or B"))
 }
 
 fn held(h: &Hold) -> Result<HeldPin, String> {
@@ -225,6 +288,12 @@ impl F042 {
              /// The eddy probe's bus among the board's I2C buses.\npub const BUS_INDEX: u8 = {};\n",
             self.pll_mul, self.clkin_div, self.probe_hold, self.link_hold, self.bus_index
         );
+        if let Some(cs) = self.accel_cs {
+            let _ = writeln!(
+                s,
+                "/// The ADXL345's chip select: port (0 is GPIOA), pin.\npub const ACCEL_CS: (u8, u8) = {cs:?};"
+            );
+        }
         if self.can {
             let _ = writeln!(
                 s,

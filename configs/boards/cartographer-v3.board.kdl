@@ -10,8 +10,7 @@
 //
 // On the board and not here, because the image does not read them:
 //   * a thermistor on PA4 (ADC_IN4) with a 10 kOhm pull-up [OWN]; what it
-//     measures is not known;
-//   * an ADXL345 accelerometer: its pins are not known.
+//     measures is not known.
 
 format-version 1
 
@@ -61,6 +60,12 @@ eddy-probe "LDC" bus="LDC-I2C-BUS" {
     reference-clock "external" hz=24_000_000
     hold "PA15" level="low"
 }
+
+// ---------------------------------------------------------------- Accelerometer
+
+// ADXL345 [OWN]. The three bus pins are SPI1's alternate function 0 [DS].
+spi-bus "ACCEL-SPI-BUS" peripheral="SPI1" sck="PA5" miso="PA6" mosi="PA7"
+accelerometer "ADXL345" kind="adxl345" spi-bus="ACCEL-SPI-BUS" cs="PA3"
 
 // ---------------------------------------------------------------- Status LED
 

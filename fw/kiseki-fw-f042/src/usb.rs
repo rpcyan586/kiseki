@@ -291,6 +291,10 @@ impl UsbChip for Regs {
     }
 }
 
+/// No bus to share.
+#[cfg(accelerometer)]
+pub const BIT_RATE: u32 = 0;
+
 /// The link.
 pub struct Link {
     port: Port<{ cobs::max_frame_len(MIN_LINK_MESSAGE) }>,

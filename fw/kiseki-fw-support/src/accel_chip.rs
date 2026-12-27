@@ -72,6 +72,23 @@ pub const ENTRY_FRAME: usize = 7;
 /// The poll timing, shared with the host ([`kiseki_proto::accel_timing`]).
 pub use kiseki_proto::accel_timing::{POLL_SAMPLES, poll_us};
 
+/// Polls (four poll periods: 32 sample periods) in which the chip must
+/// deliver [`STALL_ENTRIES`] samples, else it is checked (the ADXL345's
+/// turn-on time of `1/rate + 1.1 ms`, Rev. 0 Table 1 note 5, and the
+/// LIS2DW12's 3 discarded start samples cost under 5 of the 32).
+pub const STALL_POLLS: u8 = 4;
+/// Half the nominal samples of [`STALL_POLLS`] polls.
+pub const STALL_ENTRIES: u8 = STALL_POLLS * (POLL_SAMPLES as u8) / 2;
+
+/// A running stream as the task sees it (fw-core's `AccelRun`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    /// The configuration in force.
+    pub cfg: AccelConfig,
+    /// Changes at every stream start: the task empties the FIFO then.
+    pub run: u32,
+}
+
 /// The SPI clock to ask for on an STM32 SPI clocked at `kernel_hz`: the
 /// fastest the baud-rate divider makes (the kernel clock / 2, 4, ... 256;
 /// SPI_CR1 BR; on the F1 RM0008 Rev 21, section 25.5.1, pp. 742-743)

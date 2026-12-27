@@ -9,7 +9,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 #![allow(clippy::indexing_slicing)]
 
-use kiseki_fw_core::sensor_only::SensorDevice;
 use kiseki_fw_support::boot::KATAPULT_REQUEST;
 use kiseki_fw_support::ldc1612 as ldc;
 use kiseki_host::can_discovery::{BusScan, DiscoveryOptions, bring_up, reset};
@@ -26,12 +25,12 @@ use std::time::Duration;
 
 #[path = "support/sensor_device.rs"]
 mod sensor_device;
-use sensor_device::{Env, HZ, Shared, TICK0, start, start_can, state};
+use sensor_device::{Adxl, Device, Env, HZ, Shared, TICK0, start, start_can, state};
 
 const FAR: u32 = 1_000_000;
 const NEAR: u32 = 3_000_000;
 const THRESHOLD: u32 = 2_000_000;
-fn device(can: bool, lock_out: bool) -> SensorDevice {
+fn device(can: bool, lock_out: bool) -> Device {
     let mut d = sensor_device::device(can, "carto", 0x1234);
     if lock_out {
         d.lock_out(Fault {
@@ -446,4 +445,216 @@ fn enters_the_bootloader_on_usb() {
 fn enters_the_bootloader_on_can() {
     let (clock, bus, env) = can_bus(false);
     enters_the_bootloader(&mut can_client(&clock, &bus), &env);
+}
+
+// -------------------------------------------------------------- accelerometer
+
+const FULL_RATE: AccelConfig = AccelConfig {
+    accel: 0,
+    kind: AccelKind::Adxl345,
+    rate: AccelRate::Hz3200,
+    range: AccelRange::G16,
+};
+
+fn stream_on<L: BlockingLink>(c: &mut Client<L>, stream: u8) -> AccelStreamResult
+where
+    L::Error: std::fmt::Debug,
+{
+    let r = AccelStream {
+        accel: 0,
+        on: true,
+        seconds: 60,
+        stream,
+    };
+    c.request::<AccelStreamEp>(&r).unwrap()
+}
+
+/// The accelerometer's batches of the next `ms`.
+fn batches<L: BlockingLink>(c: &mut Client<L>, ms: u64) -> Vec<AccelBatch>
+where
+    L::Error: std::fmt::Debug,
+{
+    // Or the device ends the stream at its host timeout.
+    c.request::<HostAliveEp>(&()).unwrap();
+    let end = c.clock().now() + Duration::from_millis(ms);
+    let mut v = Vec::new();
+    while c.clock().now() < end {
+        c.pump(Duration::from_millis(1)).unwrap();
+        while c.next_event().is_some() {}
+        v.extend(c.take_accel());
+    }
+    v
+}
+
+/// 3200 Hz for 5 s with the probe sampling at 100 kHz: nothing overruns in
+/// the chip, is dropped in the device or lost on the link, and the indices
+/// have no gap. `pace`: the chip's real rate.
+fn full_rate<L: BlockingLink>(c: &mut Client<L>, env: &Shared, pace: f64) -> Vec<AccelBatch>
+where
+    L::Error: std::fmt::Debug,
+{
+    assert!(c.request::<EddyProbeConfigEp>(&config()).unwrap().is_ok());
+    env.lock().unwrap().adxl.pace = pace;
+    let id = c.request::<AccelConfigEp>(&FULL_RATE).unwrap();
+    assert_eq!(id, Ok(AccelChipId { devid: 0xE5 }));
+    assert_eq!(stream_on(c, 9), Ok(()));
+    (0..5).flat_map(|_| batches(c, 1_000)).collect()
+}
+
+fn whole(v: &[AccelBatch], env: &Shared, pace: f64) {
+    let e = env.lock().unwrap();
+    assert_eq!((e.adxl.lost, e.bus_mode.unwrap().khz), (0, 100));
+    for (i, b) in v.iter().enumerate() {
+        assert_eq!((b.status, b.dropped, b.stream), (AccelStatus::Ok, 0, 9));
+        assert_eq!((b.first, b.count), ((i * 8) as u16, 8));
+    }
+    let want = 5.0 * 400.0 * pace;
+    assert!((v.len() as f64 - want).abs() < 6.0, "{} {want}", v.len());
+    println!(
+        "FIFO at most {}, looked at every {} us at most",
+        e.adxl.most,
+        e.service_max / 48
+    );
+    assert!(e.adxl.most <= 16, "{}", e.adxl.most);
+}
+
+#[test]
+fn full_accelerometer_rate_on_usb_beside_the_probe() {
+    let (_, mut c, env) = usb(false);
+    let v = full_rate(&mut c, &env, 1.0);
+    whole(&v, &env, 1.0);
+}
+
+#[test]
+fn full_accelerometer_rate_on_can_beside_the_probe() {
+    let (clock, bus, env) = can_bus(false);
+    let mut c = can_client(&clock, &bus);
+    let v = full_rate(&mut c, &env, 1.0);
+    whole(&v, &env, 1.0);
+}
+
+/// Why the image sends during the probe's transfers: without it CAN falls
+/// behind, and the device says so.
+#[test]
+fn a_link_that_waits_for_the_probe_drops_samples_and_counts_them() {
+    let (clock, bus, env) = can_bus(false);
+    let mut c = can_client(&clock, &bus);
+    env.lock().unwrap().deaf_bus = true;
+    let v = full_rate(&mut c, &env, 1.0);
+    let dropped: u32 = v.iter().map(|b| u32::from(b.dropped)).sum();
+    assert!(dropped > 100, "{dropped}");
+    // Every gap in the indices is counted.
+    for w in v.windows(2) {
+        let gap = w[1].first.wrapping_sub(w[0].first).wrapping_sub(8);
+        assert_eq!(gap, u16::from(w[1].dropped));
+    }
+}
+
+fn faults<L: BlockingLink>(c: &mut Client<L>, env: &Shared)
+where
+    L::Error: std::fmt::Debug,
+{
+    let adxl = |f: fn(&mut Adxl)| f(&mut env.lock().unwrap().adxl);
+    assert!(c.request::<EddyProbeConfigEp>(&config()).unwrap().is_ok());
+    let ask = |c: &mut Client<_>| c.request::<AccelConfigEp>(&FULL_RATE).unwrap();
+    adxl(|a| a.id = None);
+    assert_eq!(ask(c), Err(AccelError::NoChip));
+    adxl(|a| a.id = Some(0x33));
+    assert_eq!(ask(c), Err(AccelError::WrongChip(0x33)));
+    adxl(|a| a.fail = true);
+    assert_eq!(ask(c), Err(AccelError::Bus));
+    assert_eq!(stream_on(c, 1), Err(AccelError::NotConfigured));
+    // The probe went on through all of it.
+    c.request::<EddyProbeStatsEp>(&0).unwrap().unwrap();
+    pump_for(c, 200);
+    let s = c.request::<EddyProbeStatsEp>(&0).unwrap().unwrap();
+    assert!(s.polls > 10 && s.interval_max_us < 3_000, "{s:?}");
+    adxl(|a| *a = Adxl::default());
+
+    // Each ends a running stream, with its reason in the last batch.
+    type Harm = fn(&mut Adxl);
+    let ends: [(Harm, AccelStatus); 4] = [
+        (|a| a.id = None, AccelStatus::Bus),
+        (|a| a.fail = true, AccelStatus::Bus),
+        (Adxl::power_up, AccelStatus::NotConfigured),
+        (|a| a.pace = 0.01, AccelStatus::Bus),
+    ];
+    for (i, (harm, why)) in ends.into_iter().enumerate() {
+        adxl(|a| *a = Adxl::default());
+        assert!(ask(c).is_ok());
+        assert_eq!(stream_on(c, i as u8), Ok(()));
+        assert!(batches(c, 100).iter().all(|b| b.status == AccelStatus::Ok));
+        adxl(harm);
+        let v = batches(c, 100);
+        assert_eq!(v.last().unwrap().status, why, "{i}");
+        assert!(batches(c, 50).is_empty());
+        assert!(c.request::<EddyProbeStatsEp>(&0).unwrap().unwrap().polls > 0);
+    }
+
+    // Arming ends the stream and starts none; the trigger works as without.
+    adxl(|a| *a = Adxl::default());
+    assert!(ask(c).is_ok());
+    assert_eq!(stream_on(c, 7), Ok(()));
+    batches(c, 50);
+    arm(c, 1).unwrap();
+    assert_eq!(stream_on(c, 8), Err(AccelError::TriggerArmed));
+    let v = batches(c, 50);
+    assert_eq!(v.last().unwrap().status, AccelStatus::TriggerArmed);
+    assert!(!env.lock().unwrap().adxl.measuring());
+    // Even a configuration beside the armed trigger holds nothing up: with
+    // the chip dead a pass is one probe poll and one bounded transfer.
+    env.lock().unwrap().armed_pass_max = 0;
+    pump_for(c, 100);
+    let alone = env.lock().unwrap().armed_pass_max / 48;
+    adxl(|a| a.fail = true);
+    assert_eq!(ask(c), Err(AccelError::Bus));
+    adxl(|a| *a = Adxl::default());
+    assert!(ask(c).is_ok());
+    let beside = env.lock().unwrap().armed_pass_max / 48;
+    println!("armed pass: {alone} us, {beside} us with a configuration");
+    assert!(beside <= alone + 150, "{alone} {beside}");
+    env.lock().unwrap().data = NEAR;
+    let (trips, faults, _) = watch(c, 50);
+    // Said again with every keepalive until the host disarms.
+    assert!(
+        !trips.is_empty() && faults.is_empty(),
+        "{trips:?} {faults:?}"
+    );
+}
+
+#[test]
+fn a_bad_accelerometer_on_usb_is_reported_and_harms_nothing() {
+    let (_, mut c, env) = usb(false);
+    faults(&mut c, &env);
+}
+
+#[test]
+fn a_bad_accelerometer_on_can_is_reported_and_harms_nothing() {
+    let (clock, bus, env) = can_bus(false);
+    let mut c = can_client(&clock, &bus);
+    faults(&mut c, &env);
+}
+
+/// The probe's bus failing holds the loop longest. What the FIFO then loses
+/// is flagged, never silent.
+#[test]
+fn a_failing_probe_beside_the_stream() {
+    let (_, mut c, env) = usb(false);
+    full_rate(&mut c, &env, 1.0);
+    env.lock().unwrap().fail = true;
+    let mut v = batches(&mut c, 50);
+    env.lock().unwrap().fail = false;
+    v.extend(batches(&mut c, 500));
+
+    let e = env.lock().unwrap();
+    println!(
+        "lost {}, looked at every {} us",
+        e.adxl.lost,
+        e.service_max / 48
+    );
+    assert_eq!(
+        e.adxl.lost > 0,
+        v.iter().any(|b| b.status == AccelStatus::Overflow)
+    );
+    assert_eq!(v.last().unwrap().status, AccelStatus::Ok);
 }

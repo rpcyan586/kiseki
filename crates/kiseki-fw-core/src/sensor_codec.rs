@@ -41,10 +41,12 @@ macro_rules! sensor_messages {
             requests {
                 GroupJoinEp TriggerArmEp GroupDisarmEp HostTimeoutEp
                 BootloaderEnterEp EddyProbeConfigEp EddyProbeStreamEp
-                EddyProbeStatsEp
+                EddyProbeStatsEp AccelConfigEp AccelStreamEp
             }
             topics_in { GroupStopTopic GroupAliveTopic }
-            topics_out { FaultTopic TriggeredTopic TriggerAliveTopic EddyProbeTopic }
+            topics_out {
+                FaultTopic TriggeredTopic TriggerAliveTopic EddyProbeTopic AccelTopic
+            }
         }
     };
 }
@@ -753,6 +755,89 @@ impl Put for EddyProbeBatch {
                 EddyProbeReading::Bus => w.u8(2),
                 EddyProbeReading::Far(s) => w.vars(&[3, s.into()]),
             }
+        }
+    }
+}
+
+impl Put for AccelError {
+    fn put(&self, w: &mut Writer<'_>) {
+        let index = match *self {
+            AccelError::NoSuchAccel => 0,
+            AccelError::Busy => 1,
+            AccelError::NoChip => 2,
+            AccelError::WrongChip(id) => return w.bytes(&[3, id]),
+            AccelError::Bus => 4,
+            AccelError::NotConfigured => 5,
+            AccelError::Streaming => 6,
+            AccelError::Faulted => 7,
+            AccelError::BusShare => 8,
+            AccelError::NoDuration => 9,
+            AccelError::TriggerArmed => 10,
+            AccelError::EddyProbeActive => 11,
+        };
+        w.u8(index);
+    }
+}
+
+impl Put for AccelChipId {
+    fn put(&self, w: &mut Writer<'_>) {
+        let AccelChipId { devid } = *self;
+        w.u8(devid);
+    }
+}
+
+impl Put for AccelBatch {
+    fn put(&self, w: &mut Writer<'_>) {
+        let AccelBatch {
+            accel,
+            stream,
+            first,
+            dropped,
+            left,
+            status,
+            tick,
+            count,
+            data,
+        } = self;
+        w.bytes(&[*accel, *stream]);
+        w.var((*first).into());
+        w.bytes(&[*dropped, *left, *status as u8]);
+        w.bytes(tick);
+        w.u8(*count);
+        w.bytes(data.as_flattened());
+    }
+}
+
+impl Take for AccelConfig {
+    fn read(r: &mut Reader<'_>) -> Self {
+        AccelConfig {
+            accel: r.u8(),
+            kind: match r.index(2) {
+                0 => AccelKind::Adxl345,
+                _ => AccelKind::Lis2dw12,
+            },
+            rate: match r.index(3) {
+                0 => AccelRate::Hz800,
+                1 => AccelRate::Hz1600,
+                _ => AccelRate::Hz3200,
+            },
+            range: match r.index(4) {
+                0 => AccelRange::G2,
+                1 => AccelRange::G4,
+                2 => AccelRange::G8,
+                _ => AccelRange::G16,
+            },
+        }
+    }
+}
+
+impl Take for AccelStream {
+    fn read(r: &mut Reader<'_>) -> Self {
+        AccelStream {
+            accel: r.u8(),
+            on: r.bool(),
+            seconds: r.u16(),
+            stream: r.u8(),
         }
     }
 }

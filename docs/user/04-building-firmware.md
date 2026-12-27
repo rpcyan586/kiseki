@@ -89,7 +89,7 @@ built the same way in the same directory gives the same image id.
 | Sovol Zero toolhead | STM32F103, built as the STM32F103CB (128 KiB of flash, 20 KiB of RAM) |
 | BTT SKR Pico V1.0 | RP2040; one core, the burst step output |
 | BTT Eddy USB | RP2040; the image only probes |
-| Cartographer V3 | STM32F042G6; the image only probes; linked by USB or CAN |
+| Cartographer V3 | STM32F042G6; the image reads the probe and the accelerometer only; linked by USB or CAN |
 | Mellow Fly SHT36 V3 | RP2040; linked by USB or by the board's CAN port, on CAN without its LED chain |
 
 The Sovol Zero toolhead has no status LED that Kiseki knows of, so its

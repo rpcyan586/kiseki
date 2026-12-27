@@ -953,7 +953,8 @@ fn a_chip_measuring_at_the_reset_rate_mid_stream_is_found() {
             b.core.borrow_mut().start();
             let mut changed = 0;
             b.run(at + 12 * p, |t, b| {
-                if t == at {
+                // Not `==`: a blocking driver's transfer skips over instants.
+                if t >= at && changed == 0 {
                     // Still measuring and streaming, but at the reset
                     // rate and format: no poll need ever be empty.
                     let mut c = b.chip.borrow_mut();

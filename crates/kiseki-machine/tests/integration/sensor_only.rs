@@ -13,7 +13,6 @@
 
 use crate::common::*;
 use kiseki_config::Axis;
-use kiseki_fw_core::sensor_only::SensorDevice;
 use kiseki_host::can_discovery::{DiscoveryOptions, bring_up as discover};
 use kiseki_link::can_discovery::node_ids;
 use kiseki_link::canlink::CanLink;
@@ -72,23 +71,20 @@ struct Rig {
     env: Shared,
 }
 
-/// The simulated printer, Z `above` the bed, with its probe device taken
-/// out and `dev` on a link of its own in its place.
-fn spawn(
+/// The simulated device `i` taken out, and the image's on a link of its own
+/// in its place.
+fn replace(
     cfg: &kiseki_config::PrinterConfig,
-    above: f64,
-    prepare: fn(&mut SensorDevice),
-) -> (SimPrinter, Vec<MachineLink>, Shared) {
-    let i = cfg.eddy_probe.as_ref().unwrap().device;
-    let mut so = sim_opts([30.0, 25.0, BED_Z + above]);
-    so.bed_z = BED_Z;
-    so.drift_ppm = vec![150.0];
-    let (sim, mut links) = SimPrinter::spawn(cfg, &so).unwrap();
+    i: usize,
+    sim: &SimPrinter,
+    links: &mut [MachineLink],
+    prepare: fn(&mut sensor_device::Device),
+) -> Shared {
     let clock = sim.clock().clone();
     let can = cfg.devices[i].link.kind == kiseki_config::LinkClass::Can;
     let mut dev = device(can, "carto", cfg.expected_build(i).hash);
     prepare(&mut dev);
-    let env = if can {
+    if can {
         let bus = MemCanBus::new(&clock, 13);
         bus.set_latency(Duration::from_micros(300), Duration::from_micros(100));
         let env = start_can(&clock, &bus, dev, "carto");
@@ -112,7 +108,22 @@ fn spawn(
         d.delay_handle().set(Duration::from_micros(800));
         links[i] = MachineLink::Virtual(host);
         start(&clock, d, dev, &state())
-    };
+    }
+}
+
+/// The simulated printer, Z `above` the bed, with its probe device taken
+/// out and `dev` on a link of its own in its place.
+fn spawn(
+    cfg: &kiseki_config::PrinterConfig,
+    above: f64,
+    prepare: fn(&mut sensor_device::Device),
+) -> (SimPrinter, Vec<MachineLink>, Shared) {
+    let i = cfg.eddy_probe.as_ref().unwrap().device;
+    let mut so = sim_opts([30.0, 25.0, BED_Z + above]);
+    so.bed_z = BED_Z;
+    so.drift_ppm = vec![150.0];
+    let (sim, mut links) = SimPrinter::spawn(cfg, &so).unwrap();
+    let env = replace(cfg, i, &sim, &mut links, prepare);
     {
         let probe = sim.eddy_probe().unwrap();
         let g = probe.lock().unwrap();
@@ -307,4 +318,90 @@ fn a_failed_crystal_check_refuses_the_start() {
         assert!(e.to_string().contains("crystal"), "{e}");
         sim.stop();
     }
+}
+
+/// The input shaper measurement with the image's accelerometer: a CoreXY
+/// whose toolhead has the Cartographer as well, its ADXL345 on the simulated
+/// frame's true motion.
+fn measures(name: &str, link: &str, rate: u32, axis: Axis, f: f64, z: f64) {
+    use kiseki_machine::sim::plant::SimPlantSpec;
+    use kiseki_sim::accel::{G_MM_S2, SimAccelSpec};
+    let file = |n: &str| std::fs::read_to_string(root().join("configs/sim").join(n)).unwrap();
+    let base = file("corexy-4z-ebb36.kdl").replace("format-version 1\n", "");
+    let new = file("corexy-accel-ebb36.kdl")
+        .replace(
+            "include \"corexy-4z-ebb36.kdl\"",
+            &format!("{base}\ndevice \"carto\" board=\"cartographer-v3\" {{\n    {link}\n}}\n"),
+        )
+        .replace("tool:SPI2-BUS", "carto:ACCEL-SPI-BUS")
+        .replace("tool:ADXL345", "carto:ADXL345")
+        .replace("sample-rate 1600", &format!("sample-rate {rate}"));
+    let cfg = config_text(&format!("sensor-only-shaper-{name}"), &new);
+    let i = cfg.devices.iter().position(|d| d.name == "carto").unwrap();
+    let mut so = sim_opts([150.0, 150.0, 20.0]);
+    so.plant = Some(SimPlantSpec::default());
+    so.accel_spec = Some(SimAccelSpec::default());
+    let (sim, mut links) = SimPrinter::spawn(&cfg, &so).unwrap();
+    let env = replace(&cfg, i, &sim, &mut links, |_| ());
+    let clock = sim.clock().clone();
+    let source = sim.accel().unwrap().lock().unwrap().source.clone().unwrap();
+    let zero = clock.now() - Duration::from_nanos(clock.world().unwrap().now_ns());
+    let per_s = f64::from(sensor_device::HZ);
+    let world = clock.world().unwrap().clone();
+    env.lock().unwrap().adxl.signal = std::sync::Arc::new(move |tick| {
+        // The tick's time, from its distance to now. The frame's motion is
+        // known up to now only and a pass looks ahead by its own length, so
+        // the chip sees all of it 5 ms late.
+        let now = world.now_ns();
+        let here = sensor_device::TICK0.wrapping_add((now * 48 / 1000) as u32);
+        let ahead = f64::from(tick.wrapping_sub(here) as i32) / per_s;
+        let at = now as f64 / 1e9 + ahead - 0.005;
+        let v = |s: f64| {
+            source
+                .velocity(zero + Duration::from_secs_f64(s.max(0.0)))
+                .unwrap_or_default()
+        };
+        let dt = 1.0 / f64::from(rate);
+        let (a, b) = (v(at - dt), v(at));
+        // 3.9 mg a count.
+        [0, 1, 2].map(|k| {
+            let g = (b[k] - a[k]) / dt / G_MM_S2 + f64::from(u8::from(k == 2));
+            (g / 0.0039).round() as i16
+        })
+    });
+    let m = Machine::start(cfg, links, MachineOptions::default()).unwrap();
+    m.enable().unwrap();
+    m.home(&[]).unwrap();
+    m.move_to([Some(150.0), Some(150.0), None], 100.0).unwrap();
+    let q = MeasureRequest {
+        axis: Some(axis),
+        f_min: Some(f - 20.0),
+        f_max: Some(f + 20.0),
+        ..MeasureRequest::default()
+    };
+    let res = m.resonance_measure(&q, &mut |_| {}).unwrap();
+    let mode = res.result.modes[0];
+    println!(
+        "{name} {axis:?}: {:.2} Hz, {:.3}",
+        mode.frequency, mode.damping
+    );
+    assert!((mode.frequency / f - 1.0).abs() < 0.02, "{mode:?}");
+    assert!((mode.damping - z).abs() < 0.03, "{mode:?}");
+    let e = env.lock().unwrap();
+    assert_eq!(e.adxl.lost, 0);
+    assert!(
+        e.adxl.read > 10_000 && !e.adxl.measuring(),
+        "{}",
+        e.adxl.read
+    );
+}
+
+#[test]
+fn measures_the_input_shaper_on_can() {
+    measures("can", CAN, 1600, Axis::X, 48.0, 0.08);
+}
+
+#[test]
+fn measures_the_input_shaper_on_usb_at_the_full_rate() {
+    measures("usb", USB, 3200, Axis::Y, 37.0, 0.12);
 }

@@ -1732,7 +1732,7 @@ fn existing_board_hashes_are_pinned() {
         (boards_dir(), "btt-octopus-v1.1-h723", 0xd9c6_6a12_2434_e986),
         (boards_dir(), "btt-manta-m8p-v2.0", 0x0942_d67e_f2dd_5c06),
         (boards_dir(), "btt-eddy-usb", 0x0078_a7bd_5489_a25a),
-        (boards_dir(), "cartographer-v3", 0x45ca_12c5_1a17_cf8f),
+        (boards_dir(), "cartographer-v3", 0xd09b_db55_5a86_7cc9),
         (boards_dir(), "btt-skr-pico-v1.0", 0xbff3_6260_ead0_101f),
         (boards_dir(), "sovol-zero-main", 0x105c_184d_8492_e7b2),
         (boards_dir(), "sovol-zero-toolhead", 0x1994_8b46_0f9c_1a99),

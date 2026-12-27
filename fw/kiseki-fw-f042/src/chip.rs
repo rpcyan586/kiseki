@@ -407,6 +407,17 @@ pub fn alternate(g: pac::gpio::Gpio, n: usize, af: u8) {
     g.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
 }
 
+/// The GPIO block of a board file's port: 0 is GPIOA, else GPIOB.
+fn port(p: u8) -> pac::gpio::Gpio {
+    if p == 0 { pac::GPIOA } else { pac::GPIOB }
+}
+
+/// A board file's pin as an output at `high`.
+#[cfg(accelerometer)]
+pub fn output_pin((p, n): (u8, u8), high: bool) {
+    output(port(p), usize::from(n), high);
+}
+
 /// Pin `n` as an output at `high`.
 pub fn output(g: pac::gpio::Gpio, n: usize, high: bool) {
     g.bsrr().write(|w| {
@@ -422,9 +433,8 @@ pub fn output(g: pac::gpio::Gpio, n: usize, high: bool) {
 
 /// Drive a board file's `hold` pin at its level.
 pub fn hold(pin: Option<(u8, u8, bool)>) {
-    if let Some((port, n, high)) = pin {
-        let g = if port == 0 { pac::GPIOA } else { pac::GPIOB };
-        output(g, usize::from(n), high);
+    if let Some((p, n, high)) = pin {
+        output(port(p), usize::from(n), high);
     }
 }
 

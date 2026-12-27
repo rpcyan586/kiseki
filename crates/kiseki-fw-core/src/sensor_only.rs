@@ -14,9 +14,14 @@
 //! device with no motors does; requests for motors, drivers, heaters,
 //! outputs, LEDs and the other sensors are unknown keys.
 //!
+//! An accelerometer is an option of the image ([`SensorAccel`]): with it the
+//! stream state and its rules are the full device's ([`crate::accel`]),
+//! without it the device holds nothing of it and its keys are unknown.
+//!
 //! The encoders are the largest part of such an image, so every message
 //! leaves through one non-generic function ([`SensorDevice::put`]).
 
+use crate::accel::{self, AccelState, PendingAccel};
 use crate::eddy_probe::{self, EddyProbeState, PendingEddyProbe};
 use crate::motion::{EddyProbeCheck, MAX_PARAM_TICKS, eddy_probe_check, eddy_probe_past};
 use crate::sensor_codec::{Answers, Body, Publishes, Received, Refusal, heard, request};
@@ -43,6 +48,49 @@ pub struct SensorIdentity {
     pub firmware: FirmwareVersion,
     /// The image's id.
     pub image_id: ImageId,
+}
+
+/// The image's accelerometer: `()` for none, [`SensorAccelPort`] for one.
+pub trait SensorAccel {
+    /// `false` compiles the endpoints and the stream out.
+    const PRESENT: bool;
+    /// Shortest mean interval between two batches, device ticks.
+    const BATCH_MIN_TICKS: u32;
+    /// The rates the link's bus share allows, by [`AccelRate`]'s index.
+    const RATE_FITS: [bool; 3];
+    /// The stream state.
+    fn port(&mut self) -> Option<&mut AccelPort>;
+}
+
+impl SensorAccel for () {
+    const PRESENT: bool = false;
+    const BATCH_MIN_TICKS: u32 = 1;
+    const RATE_FITS: [bool; 3] = [false; 3];
+    fn port(&mut self) -> Option<&mut AccelPort> {
+        None
+    }
+}
+
+/// One accelerometer on a device with `TICK_HZ` ticks a second and a link of
+/// `BIT_RATE` bit/s ([`Accelerometers::accel_bus_bit_rate`]: 0 for USB).
+/// Constants, because the chip this is for has no divider.
+/// The state is lent, so that it is never moved over a small stack.
+#[derive(Debug)]
+pub struct SensorAccelPort<'a, const TICK_HZ: u32, const BIT_RATE: u32>(pub &'a mut AccelPort);
+
+impl<const TICK_HZ: u32, const BIT_RATE: u32> SensorAccel
+    for SensorAccelPort<'_, TICK_HZ, BIT_RATE>
+{
+    const PRESENT: bool = true;
+    const BATCH_MIN_TICKS: u32 = accel::const_batch_min_ticks(TICK_HZ, BIT_RATE);
+    const RATE_FITS: [bool; 3] = [
+        accel_rate_fits(AccelRate::Hz800, BIT_RATE),
+        accel_rate_fits(AccelRate::Hz1600, BIT_RATE),
+        accel_rate_fits(AccelRate::Hz3200, BIT_RATE),
+    ];
+    fn port(&mut self) -> Option<&mut AccelPort> {
+        Some(self.0)
+    }
 }
 
 /// An armed trigger (the only kind this device has).
@@ -74,11 +122,12 @@ const PENDING: usize = MAX_GROUPS + 1;
 
 /// The device state.
 #[derive(Debug)]
-pub struct SensorDevice {
+pub struct SensorDevice<A = ()> {
     cfg: Config,
     id: SensorIdentity,
     eddy: EddyProbeState,
     job: Option<PendingEddyProbe>,
+    accel: A,
     slots: [Option<Slot>; MAX_GROUPS],
     fault: Option<Fault>,
     locked_out: bool,
@@ -130,15 +179,16 @@ fn counts(k: WireKey) -> bool {
     word >> (k.0 % 32) & 1 != 0
 }
 
-impl SensorDevice {
+impl<A: SensorAccel> SensorDevice<A> {
     /// A device at rest, `now` being the tick of the call.
-    pub fn new(cfg: Config, id: SensorIdentity, now: Tick) -> Self {
+    pub fn new(cfg: Config, id: SensorIdentity, accel: A, now: Tick) -> Self {
         Self {
             ms: (cfg.tick_rate_hz / 1000).max(1),
             cfg,
             id,
             eddy: EddyProbeState::new(),
             job: None,
+            accel,
             slots: [None; MAX_GROUPS],
             fault: None,
             locked_out: false,
@@ -266,6 +316,10 @@ impl SensorDevice {
     pub fn host_link_lost(&mut self) {
         self.job = None;
         self.slots = [None; MAX_GROUPS];
+        if let Some(p) = self.accel.port() {
+            p.job = None;
+        }
+        self.accel_stop();
     }
 
     // ------------------------------------------------------------ requests
@@ -340,9 +394,11 @@ impl SensorDevice {
             }
             Received::HaltEp => {
                 self.slots = [None; MAX_GROUPS];
+                self.accel_stop();
                 reply!(HaltEp, &HaltAck { tick: hal.now() });
             }
             Received::ClearFaultEp => {
+                self.accel_stop();
                 let cleared = if self.locked_out {
                     // Said again, ahead of the answer, for a host that missed it.
                     if let Some(f) = self.fault {
@@ -384,6 +440,9 @@ impl SensorDevice {
             }
             Received::TriggerArmEp => {
                 let r = request::<TriggerArmEp>(b)?;
+                // As the full device: whatever the answer, no batch queues
+                // ahead of a trigger's messages.
+                self.accel_armed();
                 let res = self.arm(r, hal.now());
                 reply!(TriggerArmEp, &res);
             }
@@ -447,6 +506,20 @@ impl SensorDevice {
                 };
                 reply!(EddyProbeStatsEp, &res);
             }
+            Received::AccelConfigEp if A::PRESENT => {
+                let r = request::<AccelConfigEp>(b)?;
+                if let Err(e) = self.accel_configure(h.seq_no, r) {
+                    reply!(AccelConfigEp, &Err(e));
+                }
+            }
+            Received::AccelStreamEp if A::PRESENT => {
+                let r = request::<AccelStreamEp>(b)?;
+                let res = self.accel_stream(r, hal.now());
+                reply!(AccelStreamEp, &res);
+            }
+            Received::AccelConfigEp | Received::AccelStreamEp => {
+                return Err(Refusal::UnknownKey);
+            }
             Received::SystemInfoEp => {
                 let info = SystemInfo {
                     bootloader: self.cfg.bootloader,
@@ -466,7 +539,8 @@ impl SensorDevice {
         Ok(writes)
     }
 
-    fn describe(&self) -> DeviceInfo {
+    /// What `kiseki/describe` answers.
+    pub fn describe(&self) -> DeviceInfo {
         DeviceInfo {
             schema_hash: SCHEMA_HASH,
             protocol_version: PROTOCOL_VERSION,
@@ -532,9 +606,7 @@ impl SensorDevice {
             return Err(EddyProbeError::NoSuchEddyProbe);
         }
         eddy_probe::check(&r, self.ms)?;
-        // As the full device: a trigger that has fired no longer watches.
-        let watching = |s: &Slot| s.trigger.is_some_and(|t| t.fired.is_none());
-        if self.slots.iter().flatten().any(watching) {
+        if self.watching() {
             return Err(EddyProbeError::Armed);
         }
         if self.job.is_some() {
@@ -551,6 +623,13 @@ impl SensorDevice {
             taken: false,
         });
         Ok(())
+    }
+
+    /// A trigger is armed. As the full device: one that has fired no longer
+    /// watches.
+    fn watching(&self) -> bool {
+        let watching = |s: &Slot| s.trigger.is_some_and(|t| t.fired.is_none());
+        self.slots.iter().flatten().any(watching)
     }
 
     /// The configuration to write to the chip, once.
@@ -627,6 +706,172 @@ impl SensorDevice {
             self.eddy.fill = 0;
             self.eddy.dropped = 0;
             self.eddy.last_batch = Some(now);
+        }
+    }
+
+    // --------------------------------------------------------- accelerometer
+
+    fn accel_state(&mut self) -> Option<&mut AccelState> {
+        self.accel.port()?.accels.first_mut()
+    }
+
+    fn accel_stop(&mut self) {
+        if let Some(st) = self.accel_state() {
+            st.stop();
+        }
+    }
+
+    /// A trigger is armed: the stream ends and its unsent batches are
+    /// dropped.
+    fn accel_armed(&mut self) {
+        if let Some(st) = self.accel_state() {
+            st.end(AccelStatus::TriggerArmed, true);
+        }
+    }
+
+    fn accel_configure(&mut self, seq: VarSeq, r: AccelConfig) -> Result<(), AccelError> {
+        if self.locked_out {
+            return Err(AccelError::Faulted);
+        }
+        if r.accel != 0 {
+            return Err(AccelError::NoSuchAccel);
+        }
+        if A::RATE_FITS.get(r.rate as usize) != Some(&true) {
+            return Err(AccelError::BusShare);
+        }
+        let port = self.accel.port().ok_or(AccelError::NoSuchAccel)?;
+        if port.job.is_some() {
+            return Err(AccelError::Busy);
+        }
+        let st = port.accels.first_mut().ok_or(AccelError::NoSuchAccel)?;
+        if st.streaming {
+            return Err(AccelError::Streaming);
+        }
+        st.cfg = None;
+        port.job = Some(PendingAccel {
+            seq,
+            job: AccelJob { cfg: r },
+            taken: false,
+        });
+        Ok(())
+    }
+
+    /// The accelerometer configuration to write to the chip, once.
+    pub fn take_accel_job(&mut self) -> Option<AccelConfig> {
+        let j = self.accel.port()?.job.as_mut().filter(|j| !j.taken)?;
+        j.taken = true;
+        Some(j.job.cfg)
+    }
+
+    /// The taken accelerometer job's result: answers the request.
+    pub fn finish_accel_job(&mut self, r: AccelConfigResult, out: &mut dyn Outbox) {
+        let Some(port) = self.accel.port() else {
+            return;
+        };
+        let Some(j) = port.job.filter(|j| j.taken) else {
+            return;
+        };
+        port.job = None;
+        if let Some(st) = port.accels.first_mut() {
+            st.cfg = r.ok().map(|_| j.job.cfg);
+        }
+        let h = Header {
+            key: AccelConfigEp::RESP_ID,
+            seq_no: j.seq,
+        };
+        self.reply::<AccelConfigEp>(out, &h, &r);
+    }
+
+    fn accel_stream(&mut self, r: AccelStream, now: Tick) -> AccelStreamResult {
+        let faulted = self.fault.is_some();
+        let armed = self.watching();
+        let limit = accel::limit_ticks(self.cfg.tick_rate_hz, r.seconds);
+        let st = (if r.accel == 0 {
+            self.accel_state()
+        } else {
+            None
+        })
+        .ok_or(AccelError::NoSuchAccel)?;
+        if !r.on {
+            st.stop();
+            return Ok(());
+        }
+        if faulted {
+            return Err(AccelError::Faulted);
+        }
+        if st.streaming {
+            return Err(AccelError::Streaming);
+        }
+        if st.cfg.is_none() {
+            return Err(AccelError::NotConfigured);
+        }
+        if r.seconds == 0 {
+            return Err(AccelError::NoDuration);
+        }
+        if armed {
+            return Err(AccelError::TriggerArmed);
+        }
+        st.start_in_place(r.stream, A::BATCH_MIN_TICKS, limit, now);
+        Ok(())
+    }
+
+    /// The accelerometer's stream, if it runs.
+    pub fn accel_run(&mut self) -> Option<AccelRun> {
+        let st = self.accel_state().filter(|s| s.streaming)?;
+        Some(AccelRun {
+            cfg: st.cfg?,
+            run: st.run,
+        })
+    }
+
+    /// A stream runs.
+    pub fn accel_streams(&mut self) -> bool {
+        self.accel_state().is_some_and(|s| s.streaming)
+    }
+
+    /// One FIFO entry: the tick at which its read started, the entries left
+    /// after it, the raw X, Y, Z bytes.
+    pub fn accel_push(&mut self, tick: Tick, left: u8, raw: [u8; ACCEL_SAMPLE_BYTES]) {
+        if let Some(st) = self.accel_state() {
+            st.push(tick, left, raw);
+        }
+    }
+
+    /// A FIFO overflow, or the end of the stream.
+    pub fn accel_event(&mut self, status: AccelStatus) {
+        if let Some(st) = self.accel_state() {
+            st.event(status);
+        }
+    }
+
+    /// The stream's part of a pass of the loop, after [`SensorDevice::poll`]:
+    /// ends a stream whose host is gone, after a fault, at its time limit or
+    /// with a trigger armed, and sends at most one batch, only when `quiet`
+    /// (nothing is queued, [`Outbox::grant_stream`]).
+    #[inline(never)]
+    pub fn poll_accel(&mut self, now: Tick, quiet: bool, out: &mut dyn Outbox) {
+        if !A::PRESENT {
+            return;
+        }
+        if self.expired || self.fault.is_some() {
+            self.accel_stop();
+        }
+        // A safeguard only: arming has ended the stream already, and none
+        // starts while a trigger is armed.
+        if self.watching() {
+            self.accel_armed();
+        }
+        let min = A::BATCH_MIN_TICKS;
+        let Some(st) = self.accel_state() else { return };
+        st.advance(now, min);
+        if !quiet {
+            return;
+        }
+        let Some(b) = st.due(0, min) else { return };
+        if self.publish::<AccelTopic>(out, &b)
+            && let Some(st) = self.accel_state()
+        {
+            st.sent(min);
         }
     }
 

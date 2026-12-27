@@ -312,7 +312,7 @@ fn answers<E: EndpointId<Request: Schema, Response: DeserializeOwned>>() {
             firmware: FirmwareVersion::new("1").unwrap(),
             image_id: ImageId::NONE,
         };
-        let mut d = SensorDevice::new(cfg, id, 0);
+        let mut d = SensorDevice::new(cfg, id, accel(), 0);
         let hdr = Header {
             key: E::REQ_ID,
             seq_no: VarSeq::Seq2(0x1234),
@@ -325,7 +325,11 @@ fn answers<E: EndpointId<Request: Schema, Response: DeserializeOwned>>() {
         d.handle(&m, 0, &Board, &mut out);
         if out.1 == 0 {
             // An accepted probe configuration answers when it is done.
-            assert!(d.take_job().is_some(), "{} {c:02x?}: no answer", E::PATH);
+            assert!(
+                d.take_job().is_some() || d.take_accel_job().is_some(),
+                "{} {c:02x?}: no answer",
+                E::PATH
+            );
             continue;
         }
         let (h, b) = split(&out.0[..out.1]).unwrap();
@@ -387,4 +391,10 @@ fn the_identity_reply_is_the_full_devices() {
         }
         encode_one(&id);
     }
+}
+
+fn accel() -> crate::sensor_only::SensorAccelPort<'static, 1_000_000, 0> {
+    crate::sensor_only::SensorAccelPort(std::boxed::Box::leak(std::boxed::Box::new(
+        AccelPort::new(),
+    )))
 }

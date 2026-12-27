@@ -3954,8 +3954,8 @@ unique id. defmt logs go over RTT (SWD debug probe only). Hardware tests
 ## STM32F042 (`kiseki-fw-f042`, Cartographer V3)
 
 A sensor-only image for a chip with 32 KiB of flash and 6 KiB of SRAM. It
-has one LDC1612 eddy probe and one link, and no motors, heaters, inputs or
-other sensors. The device logic is `kiseki_fw_core::sensor_only`
+has one LDC1612 eddy probe, an ADXL345 if the config names it, and one link,
+and no motors, heaters, inputs or other sensors. The device logic is `kiseki_fw_core::sensor_only`
 (`docs/eddy-probe.md` "Sensor-only devices"); the rest is one loop on
 register-level drivers, without Embassy. Its messages go through the
 hand-written codec `kiseki_fw_core::sensor_codec`, not postcard
@@ -3964,12 +3964,25 @@ hand-written codec `kiseki_fw_core::sensor_codec`, not postcard
 ```sh
 cargo fw build --board cartographer-v3 --out /tmp/images                                  # USB
 cargo fw build --board cartographer-v3 --config-node 'link "can" id="carto"' --out /tmp/images   # CAN
-cargo fw build --test-config fw/test-configs/cartographer-v3-can.kdl                      # the checked image
+cargo fw build --test-config fw/test-configs/cartographer-v3-can.kdl                      # with the accelerometer
 ```
 
 USB and CAN use the same two pins of the package, so an image has one of
 them. The image refuses every build option it does not implement, logging
 included, and a config that gives its probe no `i2c-bus`.
+
+**Accelerometer.** `spi-bus` and `accelerometer` in the config put the
+ADXL345 in the image (`docs/user/13e-accelerometer.md`). It is on SPI1 at
+3 MHz, mode 3, with SCK, MISO and MOSI on PA5, PA6 and PA7 (alternate function
+0, datasheet DocID025832 Rev 5, Table 14, p. 37) and its chip select on the
+board file's pin, PA3. The chip select is high before the other three pins are
+switched on. MISO has the internal pull-up, so a missing chip reads as ones and
+is reported as such. The session and what it costs the probe are in
+`docs/eddy-probe.md` "Sensor-only devices".
+
+The accelerometer takes about 4.4 KiB of flash and 0.4 KiB of SRAM. The CAN
+image with it is within 200 bytes of its size budget, so nothing else fits
+beside it there. USB has about 2 KiB left.
 
 **Memory.** Katapult has the first 8 KiB of flash. The image may use 96 % of
 the 24 KiB behind it, and is built with the profile `release-tiny`

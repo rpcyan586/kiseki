@@ -35,6 +35,13 @@ impl TxQueue {
         SLOTS - self.count
     }
 
+    /// Nothing waits: a stream's batch may go in (`Outbox::grant_stream`).
+    /// An image without an accelerometer has no use for it.
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     /// Drop everything (the session ended).
     pub fn clear(&mut self) {
         self.count = 0;

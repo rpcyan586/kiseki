@@ -33,6 +33,10 @@ const TIMING: BitTiming = match nominal_bxcan(crate::chip::TICK_HZ, crate::board
 /// lost frame is counted ([`LOST`]).
 const FRAMES: usize = 32;
 
+/// The bit rate of the bus.
+#[cfg(accelerometer)]
+pub const BIT_RATE: u32 = crate::board::CAN_BITRATE;
+
 /// One received frame.
 struct Slot {
     /// Identifier (31:21) and length (3:0).

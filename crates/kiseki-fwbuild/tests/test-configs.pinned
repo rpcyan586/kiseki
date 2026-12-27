@@ -2,7 +2,17 @@
 # kiseki-fwbuild's test_config_options_are_pinned: review a diff here as a
 # change of what check-fw.sh builds. Paths relative to the repository.
 
-[cartographer-v3-can] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e8523d32b83
+[cartographer-v3-can] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e85208c5a5d
+    board "cartographer-v3"
+    link "can"
+    can-bitrate "1000000"
+    i2c-bus "LDC-I2C-BUS"
+    spi-bus "ACCEL-SPI-BUS"
+    accelerometer "ADXL345"
+    neopixel "off"
+    log "off"
+
+[cartographer-v3-can-probe] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e85e24e7774
     board "cartographer-v3"
     link "can"
     can-bitrate "1000000"
@@ -10,7 +20,16 @@
     neopixel "off"
     log "off"
 
-[cartographer-v3-usb] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e847b84bbf4
+[cartographer-v3-usb] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e848931487f
+    board "cartographer-v3"
+    link "usb"
+    i2c-bus "LDC-I2C-BUS"
+    spi-bus "ACCEL-SPI-BUS"
+    accelerometer "ADXL345"
+    neopixel "off"
+    log "off"
+
+[cartographer-v3-usb-probe] kiseki-fw-f042 thumbv6m-none-eabi release-tiny features=stm32f042g6 hash=0x01602e84dbe5b75b
     board "cartographer-v3"
     link "usb"
     i2c-bus "LDC-I2C-BUS"

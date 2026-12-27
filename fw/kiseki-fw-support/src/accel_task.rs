@@ -66,7 +66,8 @@
 /// (which then need no dependency of their own on it).
 pub use embedded_hal_async::spi;
 
-use crate::accel_chip::{AccelChip, POLL_SAMPLES, Regs, poll_us};
+use crate::accel_chip::{AccelChip, Regs, poll_us};
+pub use crate::accel_chip::{Run, STALL_ENTRIES, STALL_POLLS};
 use core::marker::PhantomData;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 use kiseki_proto::AccelRate;
@@ -78,14 +79,6 @@ pub const TRANSFER_TIMEOUT_US: u64 = 1_000;
 /// While no stream runs: how often the task looks for a job or a start, µs
 /// (the default of [`TaskTime::IDLE_POLL_US`]).
 pub const IDLE_POLL_US: u64 = 1_000;
-/// Polls (four poll periods: 32 sample periods) in which the chip must
-/// deliver [`STALL_ENTRIES`] samples, else it is checked (the ADXL345's
-/// turn-on time of `1/rate + 1.1 ms`, Rev. 0 Table 1 note 5, and the
-/// LIS2DW12's 3 discarded start samples cost under 5 of the 32).
-pub const STALL_POLLS: u8 = 4;
-/// Half the nominal samples of [`STALL_POLLS`] polls.
-pub const STALL_ENTRIES: u8 = STALL_POLLS * (POLL_SAMPLES as u8) / 2;
-
 /// The task's time. Every wait of the task goes through it. By value, and
 /// with futures passed through as they are: [`EmbassyTime`] adds next to
 /// nothing to the task's state (an STM32F103 image has about 100 B to
@@ -141,15 +134,6 @@ impl TaskTime for EmbassyTime {
     ) -> impl Future<Output = Result<F::Output, Self::Late>> {
         embassy_time::with_timeout(embassy_time::Duration::from_micros(us), f)
     }
-}
-
-/// A running stream as the task sees it (fw-core's `AccelRun`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Run {
-    /// The configuration in force.
-    pub cfg: AccelConfig,
-    /// Changes at every stream start: the task empties the FIFO then.
-    pub run: u32,
 }
 
 /// The hand-off to fw-core (the chip crate wraps its device lock).

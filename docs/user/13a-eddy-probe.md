@@ -73,8 +73,8 @@ too high for a reason not yet known, so do not rely on it.
 
 The Cartographer V3 is also a board with Kiseki firmware of its own, on USB
 or on CAN. The firmware reads the coil, so the probe homes Z and measures
-the bed. The board's accelerometer, its thermistor and its status light are
-not available.
+the bed. Its [accelerometer](13e-accelerometer.md#setting-it-up) can measure
+resonances. The board's thermistor and its status light are not available.
 
 > **Warning:** Kiseki's firmware replaces the one the probe came with, and
 > Kiseki cannot supply that one. Read the board's row in

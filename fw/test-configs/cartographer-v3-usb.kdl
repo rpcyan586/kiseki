@@ -2,8 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Cartographer V3 (STM32F042) on USB, with its probe: the sensor-only image.
+// Cartographer V3 (STM32F042) on USB, with its probe and accelerometer.
 test-build board="cartographer-v3" {
     clippy
 }
 link "usb"
+spi-bus "accel" from="main:ACCEL-SPI-BUS"
+accelerometer "a" from="main:ADXL345" bus="accel"

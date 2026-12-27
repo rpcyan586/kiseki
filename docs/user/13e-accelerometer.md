@@ -12,8 +12,8 @@ You need the sensor only for that measurement. Without one, print the
 ## What you need
 
 * An ADXL345 or an ST LIS2DW12.
-* A place for it: on a board with an STM32G0, STM32F103 or RP2040 chip, such
-  as the EBB36, the Mellow Fly SHT36 V3 or the toolheads of the Sovol Zero
+* A place for it: on a board with an STM32G0, STM32F103, STM32F042 or RP2040
+  chip, such as the EBB36, the Cartographer V3, the Mellow Fly SHT36 V3 or the toolheads of the Sovol Zero
   and SV06 ACE, or on the SPI pins
   of the
   [printer's own computer](03e-devices-and-links.md#a-sensor-on-the-printers-own-computer).
@@ -38,6 +38,17 @@ resonance-test {
 | `spi-bus` | The [bus](03e-devices-and-links.md#buses) the sensor is on. |
 | `accelerometer` | The sensor, under a name you choose. `from=` names it as the board file does. |
 | `resonance-test` | Which sensor measures which axis, and the limits of the test. |
+
+The Cartographer V3 has an ADXL345 of its own. With the probe's device named
+`carto`:
+
+```kdl
+spi-bus "accel" from="carto:ACCEL-SPI-BUS"
+accelerometer "toolhead" from="carto:ADXL345" bus="accel"
+```
+
+Build and flash its firmware again after adding these lines. Homing or probing
+ends a running measurement's stream, as on every board.
 
 On a board where an RTD converter shares the sensor's wires, as on the
 SHT36 V3 Plus and Max, declare one `spi-bus` and name it in both the
@@ -107,6 +118,9 @@ Four things to look at:
   `low zero bits` only says how finely the sensor measures.
 * `lost`, `dropped` and `overflows` should be 0. If they are not, use a
   lower `--rate`.
+  On CAN at 3200 Hz, a sensor that runs slightly fast (1 % is enough) shows a
+  small `device dropped` count. A few percent of the samples do not spoil a
+  measurement.
 * The alignment bound should stay below 3 ms. Above it a measurement uses
   only the height of the response, and at 20 ms it is refused.
 

@@ -21,8 +21,11 @@ const AF: u8 = 1;
 const TIMING_400: u32 = 0x5033_0309;
 const TIMING_100: u32 = 0xB042_0F13;
 
-/// The bus.
-pub struct I2c;
+/// The bus. A transfer holds the loop up; what must go on meanwhile is `.0`,
+/// called while it waits. The controller holds the clock low when it is served
+/// late, so a call delays the transfer and loses nothing (RM0091 Rev 10,
+/// 26.4.8, pp. 642 to 643).
+pub struct I2c<F>(pub F);
 
 /// The pins as GPIOs since tick `.0`: times count from there, so that no
 /// wait sees the tick wrap.
@@ -65,7 +68,7 @@ fn mode(m: Moder) {
     });
 }
 
-impl PollBus for I2c {
+impl<F: FnMut()> PollBus for I2c<F> {
     const TICKS_PER_US: u32 = TICKS_PER_US;
 
     fn now(&mut self) -> u32 {
@@ -172,6 +175,8 @@ impl PollBus for I2c {
             } else if s.tc() && !reading {
                 reading = true;
                 start(into.len(), Dir::READ, Autoend::AUTOMATIC);
+            } else {
+                (self.0)();
             }
         }
     }

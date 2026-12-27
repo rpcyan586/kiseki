@@ -5,8 +5,8 @@
 //!
 //! The device logic is `kiseki_fw_core::sensor_only`, the eddy probe's
 //! session `kiseki_fw_support::ldc1612_poll`; this crate is the chip: the
-//! clocks and guards ([`chip`]), the bus ([`i2c`]) and one link (`can` or
-//! `usb`). `docs/eddy-probe.md` "Sensor-only devices" describes the whole.
+//! clocks and guards ([`chip`]), the buses ([`i2c`], and `spi` with an
+//! accelerometer) and one link (`can` or `usb`). `docs/eddy-probe.md` "Sensor-only devices" describes the whole.
 #![no_std]
 #![no_main]
 #![deny(unsafe_code)]
@@ -25,6 +25,8 @@ mod link;
 mod link;
 mod mem;
 mod outbox;
+#[cfg(accelerometer)]
+mod spi;
 
 use chip::{TICK_HZ, TICKS_PER_US, now};
 use core::mem::MaybeUninit;
@@ -95,17 +97,25 @@ impl SensorHal for Hal {
     }
 }
 
+/// The image's accelerometer state.
+#[cfg(accelerometer)]
+type Accel = kiseki_fw_core::sensor_only::SensorAccelPort<'static, TICK_HZ, { link::BIT_RATE }>;
+#[cfg(not(accelerometer))]
+type Accel = ();
+type Device = SensorDevice<Accel>;
+
 struct Eddy<'a> {
-    dev: &'a mut SensorDevice,
-    out: &'a mut TxQueue,
+    dev: &'a mut Device,
+    /// The transmit queue has a slot for a job's answer.
+    room: bool,
+    /// The answer, sent after the step: the queue may be on its way out
+    /// during it.
+    done: Option<EddyProbeConfigResult>,
 }
 
 impl PollLink for Eddy<'_> {
     fn take_job(&mut self) -> Option<EddyProbeConfig> {
-        if self.out.free() == 0 {
-            return None;
-        }
-        self.dev.take_job()
+        self.room.then(|| self.dev.take_job()).flatten()
     }
     fn config(&self) -> Option<EddyProbeConfig> {
         self.dev.config()
@@ -114,7 +124,38 @@ impl PollLink for Eddy<'_> {
         self.dev.sample(now(), reading, poll);
     }
     fn finish(&mut self, r: EddyProbeConfigResult) {
-        self.dev.finish_job(r, self.out);
+        self.done = Some(r);
+    }
+}
+
+#[cfg(accelerometer)]
+struct AccelLink<'a> {
+    dev: &'a mut Device,
+    out: &'a mut TxQueue,
+}
+
+#[cfg(accelerometer)]
+impl kiseki_fw_support::accel_poll::AccelPollLink for AccelLink<'_> {
+    fn take_job(&mut self) -> Option<AccelConfig> {
+        (self.out.free() > 0)
+            .then(|| self.dev.take_accel_job())
+            .flatten()
+    }
+    fn run(&mut self) -> Option<kiseki_fw_support::accel_chip::Run> {
+        let r = self.dev.accel_run()?;
+        Some(kiseki_fw_support::accel_chip::Run {
+            cfg: r.cfg,
+            run: r.run,
+        })
+    }
+    fn push(&mut self, tick: u32, left: u8, raw: [u8; 6]) {
+        self.dev.accel_push(tick, left, raw);
+    }
+    fn event(&mut self, status: AccelStatus) {
+        self.dev.accel_event(status);
+    }
+    fn finish(&mut self, r: AccelConfigResult) {
+        self.dev.finish_accel_job(r, self.out);
     }
 }
 
@@ -122,11 +163,17 @@ impl PollLink for Eddy<'_> {
 fn main() -> ! {
     // The state lives in statics: held by value it would be most of the
     // stack. `start` writes the first two, once.
-    static mut DEVICE: MaybeUninit<SensorDevice> = MaybeUninit::uninit();
+    static mut DEVICE: MaybeUninit<Device> = MaybeUninit::uninit();
     static mut LINK: MaybeUninit<Link> = MaybeUninit::uninit();
     static mut QUEUE: TxQueue = TxQueue::new();
+    #[cfg(accelerometer)]
+    static mut ACCEL: MaybeUninit<kiseki_fw_core::AccelPort> = MaybeUninit::uninit();
 
-    let (dev, link) = start(DEVICE, LINK);
+    #[cfg(accelerometer)]
+    let accel = kiseki_fw_core::sensor_only::SensorAccelPort(new_accel(ACCEL));
+    #[cfg(not(accelerometer))]
+    let accel = ();
+    let (dev, link) = start(DEVICE, LINK, accel);
     run(dev, link, QUEUE)
 }
 
@@ -134,14 +181,17 @@ fn main() -> ! {
 /// that its frame is gone when the loop runs.
 #[inline(never)]
 fn start(
-    dev: &'static mut MaybeUninit<SensorDevice>,
+    dev: &'static mut MaybeUninit<Device>,
     link: &'static mut MaybeUninit<Link>,
-) -> (&'static mut SensorDevice, &'static mut Link) {
+    accel: Accel,
+) -> (&'static mut Device, &'static mut Link) {
     chip::watchdog_start();
     chip::interrupts_off();
     chip::vectors_to_ram();
     let reset_cause = chip::reset_cause();
     let clock = chip::clocks();
+    #[cfg(accelerometer)]
+    spi::deselect();
     // The reference before the chip that needs it.
     chip::reference_clock();
     chip::hold(board::PROBE_HOLD);
@@ -178,7 +228,7 @@ fn start(
         watchdog: true,
         bench: false,
     };
-    let dev = dev.write(SensorDevice::new(cfg, id, now()));
+    let dev = dev.write(SensorDevice::new(cfg, id, accel, now()));
     if let Err(f) = clock {
         dev.lock_out(Fault {
             source: FaultSource::System,
@@ -197,13 +247,17 @@ fn start(
 }
 
 /// The loop.
-fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
+fn run(dev: &mut Device, link: &mut Link, out: &mut TxQueue) -> ! {
     let mut hal = Hal {
         counters: LinkStats::default(),
     };
-    let mut bus = i2c::I2c;
     let mut eddy = EddyPoll::new(now());
     let mut reboot = RebootTimer::default();
+    #[cfg(accelerometer)]
+    let (mut spi, mut accel) = (
+        spi::Spi::new(),
+        kiseki_fw_support::accel_poll::AccelPoll::<kiseki_fw_support::adxl345::Adxl345>::new(),
+    );
 
     loop {
         if !chip::stack_ok() {
@@ -221,13 +275,44 @@ fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
             dev.host_link_lost();
             out.clear();
         }
-        eddy.step(&mut bus, &mut Eddy { dev, out }, &BUILT_BUS);
+        // While the accelerometer streams, the link goes on sending during
+        // the probe's transfers, or CAN would fall behind. No trigger is
+        // armed then.
+        let streams = dev.accel_streams();
+        let mut e = Eddy {
+            room: out.free() > 0,
+            dev,
+            done: None,
+        };
+        let mut bus = i2c::I2c(|| {
+            if streams {
+                link.transmit(out);
+            }
+        });
+        eddy.step(&mut bus, &mut e, &BUILT_BUS);
+        if let Some(r) = e.done {
+            dev.finish_job(r, out);
+        }
         dev.poll(now(), out);
+        #[cfg(accelerometer)]
+        {
+            accel.step(&mut spi, &mut AccelLink { dev, out });
+            dev.poll_accel(now(), out.is_empty(), out);
+        }
         link.transmit(out);
         if reboot.due(dev.bootloader_pending(), now(), TICKS_PER_US * 1000) {
             chip::reboot_to_bootloader();
         }
     }
+}
+
+/// The accelerometer's stream state in its place.
+#[cfg(accelerometer)]
+#[inline(never)]
+fn new_accel(
+    place: &'static mut MaybeUninit<kiseki_fw_core::AccelPort>,
+) -> &'static mut kiseki_fw_core::AccelPort {
+    place.write(kiseki_fw_core::AccelPort::new())
 }
 
 /// The link in its place. Its own function: the state is built on the stack
@@ -236,7 +321,7 @@ fn run(dev: &mut SensorDevice, link: &mut Link, out: &mut TxQueue) -> ! {
 fn new_link(
     place: &'static mut MaybeUninit<Link>,
     uid: &[u8; 12],
-    dev: &SensorDevice,
+    dev: &Device,
 ) -> &'static mut Link {
     place.write(Link::new(uid, &dev.identity().device_id))
 }

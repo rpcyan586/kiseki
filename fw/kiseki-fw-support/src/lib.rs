@@ -65,6 +65,8 @@
 //! * [`i2c`] (no_std): generic I2C bus logic: timing and timeouts, built-bus
 //!   matching, bus health, bus recovery (9 clocks + STOP), register frames.
 //! * [`ldc1612`] (no_std): eddy probe chip registers, STATUS decisions.
+//! * [`accel_poll`] (no_std): the accelerometer session as a step of one loop,
+//!   for the same firmware as [`ldc1612_poll`];
 //! * [`ldc1612_poll`] (no_std): the LDC1612 session as a step of one loop,
 //!   for a firmware without an executor.
 //! * [`neopixel`] (no_std): addressable LED (WS2812B/SK6812) bit timing
@@ -113,6 +115,7 @@
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 pub mod accel_chip;
+pub mod accel_poll;
 // Also with `ldc1612-task` (the same dependencies): the STM32 firmware
 // enables only that one, so adding the task changed no feature set and no
 // image without the accelerometer (their symbol hashes, and so their

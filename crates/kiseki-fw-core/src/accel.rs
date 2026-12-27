@@ -242,6 +242,40 @@ impl AccelState {
         self.last_flush = Some(now);
     }
 
+    /// [`AccelState::start`] without a copy of the state on the stack, for a
+    /// device with 3 KiB of it.
+    #[cfg(any(test, feature = "sensor-only"))]
+    pub(crate) fn start_in_place(&mut self, id: u8, min: u32, max: u64, now: Tick) {
+        let Self {
+            cfg: _,
+            streaming,
+            run,
+            stream,
+            next,
+            bufs,
+            head,
+            ready,
+            dropped,
+            overflow,
+            terminal,
+            credit,
+            last_flush,
+            limit,
+            elapsed,
+        } = self;
+        for b in bufs {
+            *b = Buf::new();
+        }
+        *streaming = true;
+        *run = run.wrapping_add(1);
+        *stream = id;
+        (*next, *head, *ready, *dropped, *overflow) = (0, 0, 0, 0, false);
+        *terminal = None;
+        *credit = min.saturating_mul(ACCEL_BATCH_BURST);
+        *last_flush = Some(now);
+        (*limit, *elapsed) = (max, 0);
+    }
+
     /// End the stream with a terminal `status` sent after the complete
     /// batches, or (`drop`) instead of them: nothing else of it goes out.
     pub(crate) fn end(&mut self, status: AccelStatus, drop: bool) {
@@ -415,6 +449,23 @@ pub(crate) fn batch_min_ticks(tick_rate_hz: u32, link_bit_rate: u32) -> u32 {
         .saturating_mul(u64::from(us))
         .div_ceil(1_000_000);
     u32::try_from(t).unwrap_or(u32::MAX).max(1)
+}
+
+/// [`batch_min_ticks`] at compile time, for a chip without room for a 64-bit
+/// division.
+#[cfg(any(test, feature = "sensor-only"))]
+pub(crate) const fn const_batch_min_ticks(tick_rate_hz: u32, link_bit_rate: u32) -> u32 {
+    let us = kiseki_proto::accel_batch_min_us(link_bit_rate);
+    let t = (tick_rate_hz as u64)
+        .saturating_mul(us as u64)
+        .div_ceil(1_000_000);
+    if t > u32::MAX as u64 {
+        u32::MAX
+    } else if t == 0 {
+        1
+    } else {
+        t as u32
+    }
 }
 
 /// A stream's time limit in device ticks: `seconds` clamped to

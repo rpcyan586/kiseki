@@ -45,7 +45,7 @@ and two Z motors level the gantry. Its config is
 |---|---|---|---|
 | BTT SKR Mini E3 V3.0 | STM32G0B1 | USB | tested |
 | BTT Eddy USB | RP2040 | USB | tested; the image with the motion tick on core 1 built |
-| Cartographer V3 | STM32F042 | USB or CAN | partly built: the eddy probe; not its accelerometer, thermistor and status LED |
+| Cartographer V3 | STM32F042 | USB or CAN | partly built: the eddy probe and the accelerometer; not its thermistor and status LED |
 | Sovol Zero main board | STM32H750 | USB, with a CAN bridge | tested |
 | Sovol Zero toolhead | STM32F103 | CAN | tested |
 | BTT EBB36 CAN V1.2 | STM32G0B1 | CAN or USB | tested |
@@ -129,7 +129,7 @@ Image sizes and their budgets are in "Size" in
 | motors released when the host is lost | tested | `docs/protocol.md` "Host liveness" |
 | overrun guard, lock-outs, panic handling | built | [chapter 5](05-firmware-architecture.md) |
 | one host process per device, by lock file | built | `docs/protocol.md` |
-| ADXL345 accelerometer (STM32G0) | built | `fw/README.md` "Accelerometer" |
+| ADXL345 accelerometer (STM32G0, STM32F042) | built | `fw/README.md` "Accelerometer", "STM32F042" |
 | LIS2DW12 accelerometer (STM32G0, F103, RP2040; on a bit-banged SPI bus on the F103 and the RP2040, and wherever it shares its wires with an RTD converter) | tested on the F103; built on the G0 and the RP2040, and beside a converter | `fw/README.md` "Accelerometer" |
 | ADXL345 or LIS2DW12 on the Linux host's SPI, read by a process the daemon starts | tested | `docs/board-definition.md` "A sensor on the Linux host" |
 | addressable LEDs (STM32G0; RP2040 on a PIO state machine) | built | `docs/thermal.md` "Addressable LEDs" |

@@ -62,11 +62,15 @@ fn main() {
     let t = kiseki_fw_support::f042::f042(&device, &opts)
         .unwrap_or_else(|e| fail(format!("board {}: {e}", board.id)));
 
-    println!("cargo:rustc-check-cfg=cfg(link_can, link_usb)");
+    println!("cargo:rustc-check-cfg=cfg(link_can, link_usb, accelerometer)");
     println!(
         "cargo:rustc-cfg={}",
         if t.can { "link_can" } else { "link_usb" }
     );
+
+    if t.accel_cs.is_some() {
+        println!("cargo:rustc-cfg=accelerometer");
+    }
 
     // The hash `cargo fw` and the host compute.
     let chip: Vec<&str> = chip_features("kiseki-fw-f042").collect();

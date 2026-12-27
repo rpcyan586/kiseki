@@ -6,15 +6,29 @@
 //! the same messages, readings and ticks, and must say the same.
 extern crate std;
 use super::*;
-use crate::sensor_only::{SensorDevice, SensorHal, SensorIdentity};
+use crate::sensor_only::{SensorAccelPort, SensorDevice, SensorHal, SensorIdentity};
+use std::boxed::Box;
 use std::vec::Vec;
 
 /// 1 MHz device clock: a tick is 1 µs, a loop pass 1 ms.
 const HZ: u32 = 1_000_000;
 const MS: u32 = 1_000;
 
+/// The full device's link half.
+type Core = link::LinkCore<0, 2, 0>;
+/// The link's bit rate, for the accelerometer's share of it.
+const BITS: u32 = 1_000_000;
+
 #[derive(Debug)]
-struct Mock(Tick);
+struct Mock(Tick, AccelPort);
+
+fn mock(now: Tick) -> Mock {
+    Mock(now, AccelPort::new())
+}
+
+fn accel_port() -> SensorAccelPort<'static, HZ, BITS> {
+    SensorAccelPort(Box::leak(Box::new(AccelPort::new())))
+}
 impl Clock for Mock {
     fn now(&self) -> Tick {
         self.0
@@ -38,7 +52,18 @@ impl EddyProbes for Mock {
 }
 impl Thermal for Mock {}
 impl crate::Leds for Mock {}
-impl crate::Accelerometers for Mock {}
+impl crate::Accelerometers for Mock {
+    const ACCEL: bool = true;
+    fn accel_count(&self) -> u8 {
+        1
+    }
+    fn accel_port(&mut self) -> Option<&mut AccelPort> {
+        Some(&mut self.1)
+    }
+    fn accel_bus_bit_rate(&self) -> u32 {
+        BITS
+    }
+}
 impl crate::LoadCells for Mock {}
 impl Sensors for Mock {
     fn sensor_count(&self) -> u8 {
@@ -73,6 +98,13 @@ impl Outbox for Out {
             Err(OutboxFull)
         } else {
             self.grant()
+        }
+    }
+    fn grant_stream(&mut self) -> Result<&mut [u8], OutboxFull> {
+        if self.sent.is_empty() {
+            self.grant_topic()
+        } else {
+            Err(OutboxFull)
         }
     }
     fn commit(&mut self, len: usize) {
@@ -125,7 +157,7 @@ fn msg<T: Serialize>(key: WireKey, b: &T) -> Vec<u8> {
 
 struct Pair {
     full: Device<Mock, 0, 2, 0>,
-    small: SensorDevice,
+    small: SensorDevice<SensorAccelPort<'static, HZ, BITS>>,
     now: Tick,
     fo: Out,
     so: Out,
@@ -137,13 +169,13 @@ impl Pair {
     fn new(start: Tick) -> Self {
         let id = SensorIdentity {
             uid: [3; 12],
-            device_id: DeviceIdentity::device_id(&Mock(0)),
-            firmware: DeviceIdentity::firmware_version(&Mock(0)),
-            image_id: DeviceIdentity::image_id(&Mock(0)),
+            device_id: DeviceIdentity::device_id(&mock(0)),
+            firmware: DeviceIdentity::firmware_version(&mock(0)),
+            image_id: DeviceIdentity::image_id(&mock(0)),
         };
         Self {
-            full: Device::new(Mock(start), config()),
-            small: SensorDevice::new(config(), id, start),
+            full: Device::new(mock(start), config()),
+            small: SensorDevice::new(config(), id, accel_port(), start),
             now: start,
             fo: Out::default(),
             so: Out::default(),
@@ -169,7 +201,7 @@ impl Pair {
     fn raw(&mut self, m: &[u8]) -> Vec<(u8, Vec<u8>)> {
         self.full.handle(m, &mut self.fo);
         self.small
-            .handle(m, self.now, &Mock(self.now), &mut self.so);
+            .handle(m, self.now, &mock(self.now), &mut self.so);
         self.same("reply")
     }
 
@@ -198,9 +230,59 @@ impl Pair {
                 .sent
                 .retain(|m| !gone.contains(&split(m).unwrap().0.key));
         }
+        // Nothing else waits when a batch is asked for; the full device may
+        // look for one in its rotation too, at another time.
         self.same("pass");
         assert_eq!(self.full.fault(), self.small.fault());
         assert_eq!(self.full.host_active(), self.small.host_active());
+    }
+
+    /// The accelerometer's part of a pass: `n` entries read, `events`, then
+    /// the batches that go out.
+    /// With `quiet` false something else waits in both queues.
+    fn accel(&mut self, n: u8, event: Option<AccelStatus>, quiet: bool) {
+        let run = self.small.accel_run();
+        assert_eq!(
+            Core::accel_run(&mut self.full.hal, 0),
+            run,
+            "at {}",
+            self.now
+        );
+        if let Some(e) = event {
+            Core::accel_event(&mut self.full.hal, 0, e);
+            self.small.accel_event(e);
+        }
+        for i in 0..n {
+            let raw = [i, n, self.now as u8, 0, 0xFF, 0x80];
+            Core::accel_push(&mut self.full.hal, 0, self.now, n - 1 - i, raw);
+            self.small.accel_push(self.now, n - 1 - i, raw);
+        }
+        if !quiet {
+            self.fo.sent.push(msg(GetClock::REQ_ID, &()));
+            self.so.sent.push(msg(GetClock::REQ_ID, &()));
+        }
+        let lp = self.full.sh.link();
+        self.full
+            .l
+            .flush_accel_batches(&mut self.full.hal, &lp, self.now, &mut self.fo);
+        self.small.poll_accel(self.now, quiet, &mut self.so);
+        self.same("batches");
+        assert_eq!(
+            Core::accel_run(&mut self.full.hal, 0),
+            self.small.accel_run()
+        );
+    }
+
+    fn finish_accel(&mut self, r: AccelConfigResult) {
+        assert_eq!(
+            Core::take_accel_job(&mut self.full.hal).map(|j| j.cfg),
+            self.small.take_accel_job()
+        );
+        self.full
+            .l
+            .finish_accel_job(&mut self.full.hal, r, &mut self.fo);
+        self.small.finish_accel_job(r, &mut self.so);
+        self.same("accelerometer's configuration result");
     }
 
     fn configure(&mut self) {
@@ -283,7 +365,7 @@ fn requests_and_refusals_are_the_full_devices() {
     let caps = |o: &mut Out| decode::<DeviceInfo>(&o.take()[0].1).unwrap().caps;
     let m = msg(Describe::REQ_ID, &());
     p.full.handle(&m, &mut p.fo);
-    p.small.handle(&m, p.now, &Mock(p.now), &mut p.so);
+    p.small.handle(&m, p.now, &mock(p.now), &mut p.so);
     assert_eq!(caps(&mut p.fo), caps(&mut p.so));
     // Truncated bodies.
     for k in [
@@ -464,7 +546,7 @@ fn a_lock_out_refuses_everything_and_is_said_again() {
     p.small.lock_out(f);
     let mut o = Out::default();
     p.small
-        .handle(&msg(GetClock::REQ_ID, &()), 0, &Mock(0), &mut o);
+        .handle(&msg(GetClock::REQ_ID, &()), 0, &mock(0), &mut o);
     p.small.poll(MS, &mut o);
     assert_eq!(
         o.take()
@@ -474,7 +556,7 @@ fn a_lock_out_refuses_everything_and_is_said_again() {
         1
     );
     p.small
-        .handle(&msg(ClearFaultEp::REQ_ID, &()), MS, &Mock(MS), &mut o);
+        .handle(&msg(ClearFaultEp::REQ_ID, &()), MS, &mock(MS), &mut o);
     let r = o.take();
     assert_eq!(r.len(), 2, "the fault again, and the answer");
     let ack = r.iter().find(|m| m.0 == ClearFaultEp::RESP_ID.0).unwrap();
@@ -577,11 +659,15 @@ fn random_operations_on_two_triggers() {
         HostTimeoutEp::REQ_ID,
         EddyProbeStreamEp::REQ_ID,
         EddyProbeStatsEp::REQ_ID,
+        AccelConfigEp::REQ_ID,
+        AccelStreamEp::REQ_ID,
         GroupJoinEp::REQ_ID,
         GroupStopTopic::TOPIC_ID,
         GroupAliveTopic::TOPIC_ID,
     ];
     let (mut trips, mut full_slots) = (0, 0);
+    let mut ended = [0u32; 6];
+    let mut answers = std::collections::BTreeSet::new();
     for case in 0..1500u32 {
         let mut p = Pair::new(rnd(u32::MAX));
         if case % 5 != 0 {
@@ -594,7 +680,7 @@ fn random_operations_on_two_triggers() {
                 group: rnd(3) as u8,
                 seq: rnd(3) as u8,
             };
-            match rnd(34) {
+            match rnd(42) {
                 0..=5 => {
                     let r: ArmResult = p.ask(
                         TriggerArmEp::REQ_ID,
@@ -640,6 +726,7 @@ fn random_operations_on_two_triggers() {
                 16 => p.finish(Err(EddyProbeError::NoChip)),
                 17 => {
                     p.full.cancel_eddy_probe_job();
+                    Core::cancel_accel_job(&mut p.full.hal);
                     p.full.host_link_lost();
                     p.small.host_link_lost();
                 }
@@ -660,11 +747,40 @@ fn random_operations_on_two_triggers() {
                     }
                 }
                 21 => {
-                    let mut m = msg(noise[rnd(8) as usize], &());
+                    let mut m = msg(noise[rnd(10) as usize], &());
                     m.extend((0..rnd(14)).map(|_| rnd(6) as u8));
                     p.raw(&m);
                 }
                 22 => drop(p.send(HostAliveEp::REQ_ID, &())),
+                23..=24 => {
+                    let c = AccelConfig {
+                        accel: u8::from(rnd(12) == 0),
+                        kind: AccelKind::ALL[rnd(2) as usize],
+                        rate: [AccelRate::Hz800, AccelRate::Hz1600, AccelRate::Hz3200]
+                            [rnd(3) as usize],
+                        range: AccelRange::G8,
+                    };
+                    let a = p.send(AccelConfigEp::REQ_ID, &c);
+                    if a.is_empty() && rnd(5) != 0 {
+                        p.finish_accel(if rnd(5) == 0 {
+                            Err(AccelError::NoChip)
+                        } else {
+                            Ok(AccelChipId { devid: 0xE5 })
+                        });
+                    }
+                    answers.extend(a.into_iter().map(|x| x.1));
+                }
+                25 => p.finish_accel(Err(AccelError::WrongChip(3))),
+                26..=29 => {
+                    let r = AccelStream {
+                        accel: u8::from(rnd(12) == 0),
+                        on: rnd(5) != 0,
+                        seconds: rnd(3) as u16,
+                        stream: rnd(256) as u8,
+                    };
+                    let a = p.send(AccelStreamEp::REQ_ID, &r);
+                    answers.extend(a.into_iter().map(|x| x.1));
+                }
                 _ => {}
             }
             let full = rnd(8) == 0;
@@ -677,6 +793,13 @@ fn random_operations_on_two_triggers() {
                 _ => DATA(rnd(1000)),
             };
             p.pass(last);
+            let event = match rnd(60) {
+                0 => Some(AccelStatus::Bus),
+                1 => Some(AccelStatus::NotConfigured),
+                2..=5 => Some(AccelStatus::Overflow),
+                _ => None,
+            };
+            p.accel([0, 0, 3, 8, 32][rnd(5) as usize], event, rnd(6) != 0);
             // Now and then the readings stop for longer than they may.
             if rnd(120) == 0 {
                 for _ in 0..22 {
@@ -684,6 +807,91 @@ fn random_operations_on_two_triggers() {
                 }
             }
         }
+        for (k, b) in &p.log {
+            if *k == AccelTopic::TOPIC_ID.0 {
+                let b: AccelBatch = decode(b).unwrap();
+                ended[b.status as usize] += 1;
+            }
+        }
     }
     assert!(trips > 300 && full_slots > 100, "{trips} {full_slots}");
+    // Every way a stream goes on or ends but its time limit (below), and
+    // every refusal this device has.
+    ended[AccelStatus::TimeLimit as usize] = 99;
+    assert!(ended.iter().all(|n| *n > 20), "{ended:?}");
+    for e in [
+        AccelError::NoSuchAccel,
+        AccelError::Busy,
+        AccelError::NotConfigured,
+        AccelError::Streaming,
+        AccelError::Faulted,
+        AccelError::NoDuration,
+        AccelError::TriggerArmed,
+    ] {
+        let r: Result<(), AccelError> = Err(e);
+        let mut b = [0; 8];
+        let b = postcard::to_slice(&r, &mut b).unwrap().to_vec();
+        assert!(answers.contains(&b), "{e:?} never answered");
+    }
+}
+
+#[test]
+fn a_stream_ends_at_its_time_limit() {
+    let mut p = Pair::new(0u32.wrapping_sub(500 * MS));
+    p.send(
+        AccelConfigEp::REQ_ID,
+        &AccelConfig {
+            accel: 0,
+            kind: AccelKind::Adxl345,
+            rate: AccelRate::Hz3200,
+            range: AccelRange::G16,
+        },
+    );
+    p.finish_accel(Ok(AccelChipId { devid: 0xE5 }));
+    let on = AccelStream {
+        accel: 0,
+        on: true,
+        seconds: 2,
+        stream: 5,
+    };
+    assert_eq!(
+        p.ask::<_, AccelStreamResult>(AccelStreamEp::REQ_ID, &on),
+        Ok(())
+    );
+    let mut ms = 0;
+    while p.small.accel_streams() {
+        if ms % 100 == 0 {
+            p.send(HostAliveEp::REQ_ID, &());
+        }
+        p.pass(None);
+        p.accel(3, None, true);
+        ms += 1;
+        assert!(ms < 3_000);
+    }
+    // The last batches wait for their turn.
+    for _ in 0..50 {
+        p.pass(None);
+        p.accel(0, None, true);
+    }
+    assert_eq!(ms, 2_000);
+    let (_, last) = p
+        .log
+        .iter()
+        .rfind(|(k, _)| *k == AccelTopic::TOPIC_ID.0)
+        .unwrap();
+    let last: AccelBatch = decode(last).unwrap();
+    assert_eq!((last.status, last.stream), (AccelStatus::TimeLimit, 5));
+}
+
+/// The compile-time form gives the full device's pace.
+#[test]
+fn the_batch_pace_is_the_full_devices() {
+    for hz in [1, 48_000_000, 170_000_000, u32::MAX] {
+        for bus in [0, 1, 125_000, 500_000, 1_000_000, u32::MAX] {
+            assert_eq!(
+                crate::accel::const_batch_min_ticks(hz, bus),
+                crate::accel::batch_min_ticks(hz, bus)
+            );
+        }
+    }
 }

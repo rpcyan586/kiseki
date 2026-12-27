@@ -172,6 +172,12 @@ expect_out 'method        katapult' \
     "$KS_FW" flash --board cartographer-v3 --config-node 'link "can" interface="can0" id="carto"' --dry-run
 expect_refusal 'not built for the STM32F042' \
     "$KS_FW" plan --board cartographer-v3 --config-node 'firmware { status-pin "PB8"; }'
+expect_out 'accelerometer "ADXL345"' \
+    "$KS_FW" plan --test-config fw/test-configs/cartographer-v3-can.kdl
+bfw --test-config fw/test-configs/full/cartographer-v3-can-probe.kdl
+bfw --test-config fw/test-configs/full/cartographer-v3-usb-probe.kdl
+expect_refusal 'opens an SPI bus for its accelerometer only' \
+    "$KS_FW" plan --board cartographer-v3 --config-node 'spi-bus "a" from="main:ACCEL-SPI-BUS"'
 expect_refusal 'the STM32F042 image has no logging' \
     "$KS_FW" plan --board cartographer-v3 --config-node 'firmware { log #true; }'
 # Burst on an STM32G0 with STEP on three ports (a build check board):

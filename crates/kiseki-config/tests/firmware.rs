@@ -618,7 +618,7 @@ fn an_accelerometer_on_an_h7_device_is_refused_and_builds_on_an_rp2040() {
         let e = kiseki_config::firmware_options::derive(&v, 0).unwrap_err();
         assert!(
             e.contains(&format!("is on an {chip} device"))
-                && e.contains("STM32G0, STM32F103 and RP2040 firmware only")
+                && e.contains("STM32G0, STM32F103, STM32F042 and RP2040 firmware only")
                 && e.contains("accelerometer \"a\""),
             "{e}"
         );

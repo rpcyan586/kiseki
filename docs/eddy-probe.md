@@ -796,8 +796,9 @@ reads the bed 0.5 ms late.
 ## Sensor-only devices
 
 `kiseki_fw_core::sensor_only::SensorDevice` is the device logic for a chip
-too small for the full device: one eddy probe, no motors, pins, heaters or
-other sensors, all owned by one loop. The STM32F042 image of the
+too small for the full device: one eddy probe and, if the config names one,
+an accelerometer, no motors, pins, heaters or other sensors, all owned by one
+loop. The STM32F042 image of the
 Cartographer V3 runs it (`fw/README.md` "STM32F042").
 
 - The configuration check, the sample and batch state and the trigger rule
@@ -821,6 +822,38 @@ the shared task under "Firmware". An I2C transfer holds the loop up, for at
 most its timeout: 1 ms at 400 kHz, 4 ms at 100 kHz. After a failed transfer
 it reports a bus error, which faults an armed trigger, and writes the whole
 configuration again before the next reading counts.
+
+**The accelerometer.** Its stream state is the full device's
+(`kiseki_fw_core::accel`), its session `kiseki_fw_support::accel_poll`, the
+stepped form of the shared sampling task, with the same SPI transactions and
+the same errors. An image without an accelerometer has none of it.
+
+- The trigger comes first, by the full device's rules. Arming one ends the
+  stream and drops its unsent batches, and no stream starts while one is
+  armed. The two sensors have separate buses, so neither refuses the other's
+  configuration, and the probe goes on sampling during a stream.
+- On CAN, a trigger that fires within about 5 ms of ending a stream can leave
+  about 1 ms later than otherwise, because one batch may already be on its way
+  out. The modelled worst case from the coil's change to the host is 7.8 ms
+  against 6.8 ms, without other traffic on the bus; on USB it is 6.1 ms either
+  way.
+- With a trigger armed the only accelerometer traffic is a configuration that
+  somebody asks for. It takes the loop about 0.1 ms, once. A transfer is given
+  up after 0.1 ms.
+- One pass reads at most 8 of the chip's FIFO entries.
+- At 100 kHz a probe reading holds the loop for 1.35 ms of every 2. While a
+  stream runs, the link goes on sending during those transfers; otherwise CAN
+  would fall behind at 3200 Hz. With no stream, and so with every armed
+  trigger, nothing else runs inside them.
+- The loop looks at the accelerometer every 1.6 ms at most, and the FIFO holds
+  10 ms at 3200 Hz. A failing probe bus can hold the loop for longer. What the
+  FIFO then loses is reported as an overflow, as on every other device.
+- 3200 Hz takes half of a 1 Mbit/s CAN bus. A slower bus refuses rates that
+  would take more.
+- A chip that runs faster than its nominal rate, even by 1.3 %, gives more at
+  3200 Hz than CAN's share takes. The device drops the excess samples and
+  counts them in the batches' `dropped`. With a chip up to 4 % fast, the
+  shaper fit stays good.
 
 The trigger always reaches the motors through the host relay
 ([triggered-stops.md](triggered-stops.md)). What stops Z:

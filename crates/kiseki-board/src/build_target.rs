@@ -23,7 +23,7 @@ pub enum ChipFamily {
     /// STM32F407 clone (Cortex-M4F): `kiseki-fw-stm32`.
     F4,
     /// STM32F042 (Cortex-M0, 32 KiB of flash): `kiseki-fw-f042`, a
-    /// sensor-only image (one eddy probe, one link).
+    /// sensor-only image (one eddy probe, one accelerometer, one link).
     F0,
     /// RP2040 (dual Cortex-M0+): `kiseki-fw-rp`.
     Rp2040,
