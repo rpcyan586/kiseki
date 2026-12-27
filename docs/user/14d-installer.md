@@ -199,11 +199,17 @@ agree, it:
 
 * installs `rustup` with its official installer (from
   `https://sh.rustup.rs`, run with `-y`) when there is none;
-* runs `rustup default stable` when no toolchain is active, and installs
-  the active toolchain when it is named but missing;
+* installs the stable toolchain and makes it the default when no
+  toolchain is active, and installs the active toolchain when it is named
+  but missing;
 * runs `rustup update` on the toolchain only when it is a stable one
   that is too old;
 * adds the missing targets and `llvm-tools` to that toolchain.
+
+A toolchain it installs has rustup's `minimal` profile, which leaves out the
+Rust documentation, `clippy` and `rustfmt`: a firmware build needs none of
+them. A `rustup` it installs keeps that profile for the toolchains you add
+later. `rustup component add rust-docs clippy rustfmt` adds them.
 
 An active toolchain older than 1.95 that an update does not bring
 forward, such as a pinned `1.85.0` or an old dated nightly, is only

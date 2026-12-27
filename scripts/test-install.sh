@@ -588,13 +588,13 @@ rust_all
 : >"$work/rust/active"
 KISEKI_RUST=yes KISEKI_DIR=$work/r5d KISEKI_VERSION=v1 run
 check "Rust: rustup with no active toolchain: rustup default stable, then the rest on it" \
-    'grep -q "^      Rust 1.95 or newer (stable)$" "$work/out" && grep -qx "rustup default stable" "$work/rust.log" && grep -qx "rustup target add --toolchain $STABLE thumbv6m-none-eabi thumbv7em-none-eabihf thumbv7m-none-eabi" "$work/rust.log"'
+    'grep -q "^      Rust 1.95 or newer (stable)$" "$work/out" && grep -qx "rustup toolchain install --profile minimal stable" "$work/rust.log" && grep -qx "rustup default stable" "$work/rust.log" && grep -qx "rustup target add --toolchain $STABLE thumbv6m-none-eabi thumbv7em-none-eabihf thumbv7m-none-eabi" "$work/rust.log"'
 rust_all
 echo beta-x86_64-unknown-linux-gnu >"$work/rust/active"
 : >"$work/rust/version"
 KISEKI_RUST=yes KISEKI_DIR=$work/r5m KISEKI_VERSION=v1 run
 check "Rust: the active toolchain is named but not installed: installed" \
-    'grep -q "^      the toolchain beta-x86_64-unknown-linux-gnu$" "$work/out" && grep -qx "rustup toolchain install beta-x86_64-unknown-linux-gnu" "$work/rust.log" && grep -q "target add --toolchain beta-x86_64-unknown-linux-gnu" "$work/rust.log"'
+    'grep -q "^      the toolchain beta-x86_64-unknown-linux-gnu$" "$work/out" && grep -qx "rustup toolchain install --profile minimal beta-x86_64-unknown-linux-gnu" "$work/rust.log" && grep -q "target add --toolchain beta-x86_64-unknown-linux-gnu" "$work/rust.log"'
 
 # The sources for offline firmware builds, a package of their own.
 rust_all
@@ -687,7 +687,7 @@ check "no rustup, no tty: the note once, no question, exit 0" \
     '[ "$(grep -c "This is optional" "$work/out")" = 1 ] && ! grep -q "\[y/N\]" "$work/out" && ! grep -q "rustup-init" "$work/rust.log"'
 KISEKI_RUST=yes KISEKI_DIR=$work/r8 KISEKI_VERSION=v1 norust run
 check "no rustup, yes: the installer downloaded and run with -y, then the targets and llvm-tools" \
-    'grep -q "curl .*https://sh.rustup.rs" "$work/rust.log" && grep -qx "rustup-init -y --default-toolchain stable" "$work/rust.log" && grep -qx "rustup target add --toolchain $STABLE thumbv6m-none-eabi thumbv7em-none-eabihf thumbv7m-none-eabi" "$work/rust.log" && grep -q "component add" "$work/rust.log" && grep -q "cargo is in $HOME/.cargo/bin, which is not on PATH here" "$work/out" && grep -q "C compiler (cc), not found" "$work/out"'
+    'grep -q "curl .*https://sh.rustup.rs" "$work/rust.log" && grep -qx "rustup-init -y --profile minimal --default-toolchain stable" "$work/rust.log" && grep -qx "rustup target add --toolchain $STABLE thumbv6m-none-eabi thumbv7em-none-eabihf thumbv7m-none-eabi" "$work/rust.log" && grep -q "component add" "$work/rust.log" && grep -q "cargo is in $HOME/.cargo/bin, which is not on PATH here" "$work/out" && grep -q "C compiler (cc), not found" "$work/out"'
 # rustup and cargo in ~/.cargo/bin, not on PATH: found there, and said
 # that cargo is not on PATH though nothing is missing.
 rust_all

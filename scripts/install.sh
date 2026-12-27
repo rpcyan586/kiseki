@@ -384,7 +384,7 @@ rust_note() {
 # rust_manual TC: the commands that finish the Rust step by hand for the
 # toolchain TC.
 rust_manual() {
-    echo "    rustup toolchain install $1   (or: rustup update $1)" >&2
+    echo "    rustup toolchain install --profile minimal $1   (or: rustup update $1)" >&2
     echo "    rustup target add --toolchain $1 $RUST_TARGETS" >&2
     echo "    rustup component add --toolchain $1 llvm-tools" >&2
 }
@@ -394,7 +394,7 @@ rust_manual() {
 rust_failed() {
     warn "$1 failed; Kiseki itself is installed"
     echo "  To finish the Rust step by hand:" >&2
-    [ -n "$2" ] || echo "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" >&2
+    [ -n "$2" ] || echo "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --profile minimal" >&2
     rust_manual "${3:-stable}"
 }
 
@@ -493,23 +493,25 @@ rust_step() {
 }
 
 # rust_install: rust_step's installing part, on its locals. Fails (after
-# saying what and how to finish by hand) when a step fails.
+# saying what and how to finish by hand) when a step fails. Toolchains get
+# rustup's minimal profile: no rust-docs, which is large, clippy or rustfmt.
 rust_install() {
     if [ -z "$rustup" ]; then
         say "Downloading the rustup installer from https://sh.rustup.rs"
         fetch https://sh.rustup.rs "$tmp/rustup-init.sh" || { rust_failed "downloading the rustup installer" ""; return 1; }
-        sh "$tmp/rustup-init.sh" -y --default-toolchain stable || { rust_failed "the rustup installer" ""; return 1; }
+        sh "$tmp/rustup-init.sh" -y --profile minimal --default-toolchain stable || { rust_failed "the rustup installer" ""; return 1; }
         rustup=$home/bin/rustup
         [ -x "$rustup" ] || { rust_failed "the rustup installer (no $rustup after it)" ""; return 1; }
         tc=$(active_toolchain "$rustup" "$fw" "$tmp/toolchain.err") || tc=
         case $tc in '' | *" missing") tc=stable ;; esac
     elif [ -n "$notc" ] && [ -z "$tc" ]; then
-        say "Running rustup default stable"
+        say "Installing the stable toolchain and making it the default"
+        "$rustup" toolchain install --profile minimal stable || { rust_failed "rustup toolchain install stable" "$rustup" stable; return 1; }
         "$rustup" default stable || { rust_failed "rustup default stable" "$rustup" stable; return 1; }
         tc=$(active_toolchain "$rustup" "$fw" "$tmp/toolchain.err") || tc=
         case $tc in '' | *" missing") tc=stable ;; esac
     elif [ -n "$notc" ]; then
-        "$rustup" toolchain install "$tc" || { rust_failed "rustup toolchain install $tc" "$rustup" "$tc"; return 1; }
+        "$rustup" toolchain install --profile minimal "$tc" || { rust_failed "rustup toolchain install $tc" "$rustup" "$tc"; return 1; }
     elif [ -n "$old" ]; then
         say "Running rustup update $tc"
         "$rustup" update "$tc" || { rust_failed "rustup update $tc" "$rustup" "$tc"; return 1; }
