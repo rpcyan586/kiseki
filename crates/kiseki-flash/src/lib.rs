@@ -1254,16 +1254,19 @@ pub fn plan(target: Target, request: Request) -> Result<FlashPlan, Failure> {
     })
 }
 
-/// An RP2040 on a CAN link: its ROM bootloader has USB only, and the image
-/// that comes back is on a bus this program does not look at yet.
+/// An RP2040 on a CAN link whose image starts at the start of flash: its
+/// ROM bootloader has USB only.
 fn rp2040_can(t: &Target) -> Failure {
     Failure::refused(
         Message::error(format!(
-            "{}: an RP2040 is not flashed over CAN",
+            "{}: an RP2040 is not flashed over CAN without Katapult",
             t.device.as_deref().unwrap_or(&t.board)
         ))
         .help(
-            "build the image (`cargo fw build`), hold BOOT while plugging the board into USB, and copy the .uf2 file \
+            "if the board has Katapult, give its device `bootloader \"katapult\" offset=0x4000` and flash it again",
+        )
+        .help(
+            "otherwise build the image (`cargo fw build`), hold BOOT while plugging the board into USB, and copy the .uf2 file \
              to the drive that appears (docs/user/05-flashing.md)",
         ),
     )
@@ -1272,9 +1275,18 @@ fn rp2040_can(t: &Target) -> Failure {
 /// The method for this board and link (proposal section 3), or the user's.
 pub fn choose_method(t: &Target, over: Option<Method>) -> Result<(Method, String), Failure> {
     let bl = t.bootloader.as_str();
-    let no_can = t.rp2040 && t.link == LinkClass::Can;
+    let no_can = t.rp2040 && t.link == LinkClass::Can && bl == "none";
     if no_can && over.is_none_or(|m| m == Method::Rp2040Rom) {
         return Err(rp2040_can(t));
+    }
+    if over == Some(Method::Rp2040Rom) && t.rp2040 && bl != "none" {
+        return Err(Failure::refused(
+            Message::error(format!(
+                "--flash-method rp2040-rom: {}'s image is built to start behind Katapult; the ROM bootloader starts what is at the start of flash",
+                t.device.as_deref().unwrap_or(&t.board)
+            ))
+            .help("leave --flash-method out, or build the device with `bootloader \"none\"` (this replaces Katapult)"),
+        ));
     }
     if let Some(m) = over {
         if m == Method::Katapult && bl == "none" {

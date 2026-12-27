@@ -52,6 +52,7 @@ file yet.
 | flashing through Katapult over USB | tested |
 | flashing through Katapult over CAN, a board already waiting in Katapult | tested |
 | flashing through Katapult over CAN, the reset into Katapult from a running Kiseki image | tested |
+| flashing an RP2040 board through Katapult over CAN | not tested |
 | moving a board that runs Klipper in one run | tested |
 | backing up a board's firmware through Katapult (`ks-fw backup`), and restoring it (`ks-fw restore`) | tested |
 | flashing an RP2040 through its ROM bootloader | tested |

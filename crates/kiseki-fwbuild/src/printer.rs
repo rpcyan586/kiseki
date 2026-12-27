@@ -420,13 +420,20 @@ pub struct EveryDevice {
 }
 
 /// Why `ks-fw flash` cannot reach the device, and how to flash it by hand:
-/// an RP2040 on a CAN link (`kiseki_flash` refuses it by itself).
+/// an RP2040 on a CAN link without Katapult (`kiseki_flash` refuses it by
+/// itself).
 fn by_hand(d: &DeviceConfig) -> Option<String> {
     let rp2040 = kiseki_board::build_target::ChipFamily::of_chip(&d.board.mcu.chip)
         == Some(kiseki_board::build_target::ChipFamily::Rp2040);
-    (rp2040 && matches!(d.link.transport, Transport::Can { .. })).then(|| {
+    // A layout that is not built is refused by the device's own plan.
+    let katapult = d
+        .board
+        .resolve(&d.choices)
+        .is_ok_and(|dev| dev.mcu.bootloader != kiseki_board::model::Bootloader::None);
+    (rp2040 && !katapult && matches!(d.link.transport, Transport::Can { .. })).then(|| {
         format!(
-            "device `{0}` is an RP2040 on CAN, which this program does not reach. To flash it: \
+            "device `{0}` is an RP2040 on CAN without Katapult, which this program does not reach. If the board \
+             has Katapult, give the device `bootloader \"katapult\" offset=0x4000`. Otherwise: \
              `cargo fw build --config <printer config> --device {0}`, hold BOOT while plugging the board into USB, \
              and copy the .uf2 file to the drive that appears (docs/user/05-flashing.md)",
             d.name

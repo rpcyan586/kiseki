@@ -322,8 +322,9 @@ pub fn methods(
         ("none", LinkClass::Can) if rp2040 => {
             out.push(m("uf2-copy", false));
             none = Some(
-                "an RP2040 is not flashed over CAN: hold BOOT while plugging the board into USB and copy \
-                 the .uf2 file to the drive that appears"
+                "an RP2040 is not flashed over CAN without Katapult. If the board has Katapult, give the \
+                 device `bootloader \"katapult\" offset=0x4000`; otherwise hold BOOT while plugging the \
+                 board into USB and copy the .uf2 file to the drive that appears"
                     .to_string(),
             );
         }
@@ -510,6 +511,10 @@ mod tests {
         let (m, none) = methods("none", can, "RP2040", true, false);
         assert_eq!(ids(&m), [("uf2-copy", false)]);
         assert!(none.unwrap().contains("BOOT"));
+        // Behind Katapult: as every other board on CAN.
+        let (m, none) = methods("katapult", can, "RP2040", true, false);
+        assert_eq!(ids(&m), [("katapult-can", true)]);
+        assert!(none.is_none());
         // `bootloader "none"` on an STM32: only a probe.
         let (m, _) = methods("none", usb, "STM32G0B1RE", false, true);
         assert_eq!(ids(&m), [("probe-rs", true)]);

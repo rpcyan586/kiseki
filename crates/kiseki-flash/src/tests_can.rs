@@ -2297,3 +2297,254 @@ fn restore_of_a_klipper_can_node() {
     assert_eq!(o.lock().unwrap().rebooted, 2);
     assert_eq!(e.b.node.lock().unwrap().dev.commands.len(), commands);
 }
+
+// An RP2040 behind Katapult (docs/rp2040.md "Behind Katapult").
+
+/// The SHT36 V3's must-match word on CAN behind Katapult, two config
+/// hashes; and the same board built without Katapult.
+const RP_OLD: u64 = 0x02d0_1449_0bad_0001;
+const RP_NEW: u64 = 0x02d0_1449_600d_0002;
+const RP_NONE: u64 = 0x02d0_1441_600d_0002;
+const RP_START: u32 = 0x1000_4000;
+/// The flash chip's id.
+const RP_UID: [u8; 8] = [0xE4, 0x63, 0x18, 0x25, 0x47, 0x2B, 0x35, 0x2A];
+/// Five sectors and a bit: 21 000 bytes, 329 blocks.
+const RP_LEN: usize = 21_000;
+
+fn rp_flat(hash: u64) -> Vec<u8> {
+    let e = kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, hash);
+    crate::image::flat_binary(&e, RP_START, 0x1020_0000).unwrap()
+}
+
+fn rp_target(iface: &str) -> Target {
+    Target {
+        board: "mellow-fly-sht36-v3".into(),
+        chip: "RP2040".into(),
+        rp2040: true,
+        elf: PathBuf::from("/fw/kiseki-fw-rp"),
+        build_hash: RP_NEW,
+        app_start: RP_START,
+        flash_end: 0x1020_0000,
+        ..target(iface)
+    }
+}
+
+/// The board with an older Kiseki image in flash (`runs`: the hash it
+/// reports, or `None`: it waits in Katapult).
+fn rp_env(runs: Option<u64>) -> CanEnv {
+    let new_id = crate::image::image_id(&kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW))
+        .unwrap()
+        .unwrap();
+    let b = bench_full(
+        &RP_UID,
+        runs.is_some(),
+        Some(RP_NEW),
+        false,
+        false,
+        |c| c.resources.board_hash = runs.unwrap_or_default(),
+        move |c| c.resources.image_id = new_id,
+    );
+    b.node.lock().unwrap().dev = SimKatapult::rp2040(&rp_flat(RP_OLD));
+    let u = b.node.lock().unwrap().uuid;
+    b.node.lock().unwrap().dev.canbus_id = Some(u);
+    let mut e = CanEnv::new(b);
+    e.elf = kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW);
+    e
+}
+
+fn rp_uuid() -> Uuid {
+    katapult_can_uuid(uid_hash(&RP_UID))
+}
+
+fn rp_by_uuid() -> Request {
+    Request {
+        katapult_uuid: Some(rp_uuid()),
+        yes: true,
+        ..Request::default()
+    }
+}
+
+fn rp_flash(e: &CanEnv) -> Vec<u8> {
+    e.b.node.lock().unwrap().dev.flash.clone()
+}
+
+/// From the running image, by the UUID of the flash chip's id; and the first
+/// install, on a board that waits in its factory Katapult.
+#[test]
+fn an_rp2040_is_flashed_from_kiseki_and_from_the_factory_state() {
+    for (iface, runs, r) in [
+        ("vcan-test-rp0", Some(RP_OLD), Request::default()),
+        ("vcan-test-rp1", None, rp_by_uuid()),
+    ] {
+        let mut e = rp_env(runs);
+        let m = run_target(&mut e, rp_target(iface), r);
+        assert!(
+            m.as_ref().is_ok_and(|m| m.contains("ready as 'tool'")),
+            "{m:?}\n{:#?}",
+            e.log
+        );
+        let f = rp_flash(&e);
+        assert_eq!(f[..RP_LEN], rp_flat(RP_NEW));
+        assert!(kiseki_uf2::test_elf::boots(&f));
+        assert!(e.b.node.lock().unwrap().dev.completed);
+    }
+}
+
+/// The bus or the host lost at a block, then the power too: before the
+/// first page is written the old image is whole; later the flash never
+/// passes the boot check, unless the damage is in the first sector's first
+/// pages (docs/rp2040.md "Behind Katapult"). A second run finishes the job.
+#[test]
+fn an_rp2040_write_cut_at_any_block_is_finished_by_a_second_run() {
+    let blocks = RP_LEN.div_ceil(64);
+    let cuts = (1..=12).chain([63, 64, 65, 68, 69, 128, 200, 256, 257, blocks - 1, blocks]);
+    for n in cuts {
+        let mut e = rp_env(Some(RP_OLD));
+        e.interrupt_after_blocks = Some(n);
+        let r = run_target(&mut e, rp_target("vcan-test-rp2"), Request::default()).unwrap_err();
+        assert_eq!(r.kind, ExitKind::InBootloader, "{n}: {}", r.message);
+        assert!(r.message.to_string().contains("--katapult-uuid"), "{n}");
+        let (f, sent) = {
+            let k = e.b.node.lock().unwrap();
+            assert!(!k.dev.completed, "{n}");
+            (k.dev.flash.clone(), k.dev.block_addrs.len())
+        };
+        // What a power cycle would find.
+        if sent <= 4 {
+            assert_eq!(f[..RP_LEN], rp_flat(RP_OLD), "{n}: the old image");
+        } else if sent < blocks {
+            assert!(
+                !kiseki_uf2::test_elf::boots(&f),
+                "{n}: a partly written image"
+            );
+            assert_eq!(f[..256], rp_flat(RP_NEW)[..256], "{n}: its first page");
+        }
+        e.interrupt_after_blocks = None;
+        let r = run_target(&mut e, rp_target("vcan-test-rp2"), rp_by_uuid());
+        assert!(r.is_ok(), "{n}: {r:?}\n{:#?}", e.log);
+        assert_eq!(rp_flash(&e)[..RP_LEN], rp_flat(RP_NEW), "{n}");
+    }
+}
+
+/// A Katapult built for another start, or of another chip: refused, nothing
+/// written.
+#[test]
+fn an_rp2040_katapult_that_reports_something_else_is_not_written() {
+    for (start, mcu) in [
+        (0x1000_2000, "rp2040"),
+        (0x1000_8000, "rp2040"),
+        (0x1000_0100, "rp2040"),
+        (RP_START, "stm32g0b1xx"),
+    ] {
+        let mut e = rp_env(None);
+        {
+            let mut n = e.b.node.lock().unwrap();
+            n.dev.info.app_start = start;
+            n.dev.info.mcu = mcu.into();
+        }
+        let r = run_target(&mut e, rp_target("vcan-test-rp3"), rp_by_uuid()).unwrap_err();
+        let n = e.b.node.lock().unwrap();
+        assert!(
+            n.dev.block_addrs.is_empty(),
+            "{start:#x} {mcu}: {}",
+            r.message
+        );
+        assert_eq!(n.dev.flash[..RP_LEN], rp_flat(RP_OLD));
+    }
+}
+
+/// Images that must not reach the board: linked for the start of flash, or
+/// with a check value that is missing or wrong. The bus is not touched.
+#[test]
+fn an_rp2040_image_for_another_layout_or_damaged_is_refused_before_the_bus() {
+    let good = kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW);
+    let mut damaged = good.clone();
+    damaged[1000] ^= 1;
+    let none = kiseki_uf2::test_elf::firmware_elf(0x1000_0000, &[3; 4096], RP_NEW);
+    let unstamped = kiseki_uf2::test_elf::firmware_elf(RP_START, &[3; 4096], RP_NEW);
+    for (elf, why) in [
+        (none, "it would overwrite the bootloader"),
+        (unstamped, "no check value"),
+        (damaged, "does not match the check value"),
+    ] {
+        for prebuilt in [false, true] {
+            let mut e = rp_env(Some(RP_OLD));
+            e.elf = elf.clone();
+            let mut t = rp_target("vcan-test-rp4");
+            t.prebuilt = prebuilt;
+            let r = run_target(&mut e, t, Request::default()).unwrap_err();
+            assert_eq!(r.kind, ExitKind::Refused, "{}", r.message);
+            assert!(r.message.to_string().contains(why), "{}", r.message);
+            assert!(!e.b.devices.lock().unwrap()[0].is_finished());
+        }
+    }
+}
+
+/// The check of a prebuilt image alone, which `ks-fw` makes before it
+/// touches any device, refuses the same images.
+#[test]
+fn the_prebuilt_check_wants_the_check_value_behind_katapult() {
+    let t = rp_target("vcan-test-rp7");
+    let check = |elf: &[u8]| crate::check_prebuilt(&t, elf, &Request::default());
+    let good = kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW);
+    check(&good).unwrap();
+    let unstamped = kiseki_uf2::test_elf::firmware_elf(RP_START, &[3; 4096], RP_NEW);
+    let r = check(&unstamped).unwrap_err();
+    assert!(
+        r.message.to_string().contains("no check value"),
+        "{}",
+        r.message
+    );
+}
+
+/// A board that runs an image from the start of flash has lost its
+/// Katapult: refused while it runs, by the must-match word.
+#[test]
+fn an_rp2040_that_lost_its_katapult_is_not_asked_to_enter_it() {
+    let mut e = rp_env(Some(RP_NONE));
+    let r = run_target(&mut e, rp_target("vcan-test-rp5"), Request::default()).unwrap_err();
+    assert_eq!(r.kind, ExitKind::Refused, "{}", r.message);
+    assert!(!e.b.devices.lock().unwrap()[0].is_finished());
+    assert!(e.b.node.lock().unwrap().dev.commands.is_empty());
+}
+
+/// The image is written but does not come back (it crashes, or its link
+/// does not work): a failure that says so.
+#[test]
+fn an_rp2040_that_does_not_come_back_is_a_failure() {
+    let b = bench(&RP_UID, false, None);
+    b.node.lock().unwrap().dev = SimKatapult::rp2040(&[]);
+    b.node.lock().unwrap().dev.canbus_id = Some(rp_uuid());
+    let mut e = CanEnv::new(b);
+    e.elf = kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW);
+    let r = run_target(&mut e, rp_target("vcan-test-rp6"), rp_by_uuid()).unwrap_err();
+    assert_eq!(r.kind, ExitKind::Failed, "{}", r.message);
+    assert!(
+        r.message.to_string().contains("did not come back"),
+        "{}",
+        r.message
+    );
+}
+
+/// The ROM's way is not for an image behind Katapult, whatever the link.
+#[test]
+fn an_rp2040_image_behind_katapult_is_not_for_the_rom() {
+    for link in [LinkClass::Can, LinkClass::Usb] {
+        let mut t = rp_target("vcan-test-rp7");
+        t.link = link;
+        let r = Request {
+            method: Some(Method::Rp2040Rom),
+            ..Request::default()
+        };
+        let e = plan(t, r).unwrap_err();
+        assert!(
+            e.message.to_string().contains("behind Katapult"),
+            "{}",
+            e.message
+        );
+    }
+    let e = kiseki_uf2::rp2040_uf2(&kiseki_uf2::test_elf::katapult_rp_elf(RP_LEN, RP_NEW));
+    assert!(e.unwrap_err().contains("does not start at 0x10000000"));
+    let p = plan(rp_target("vcan-test-rp8"), Request::default()).unwrap();
+    assert_eq!(p.timeouts.come_back, Duration::from_secs(15));
+}

@@ -501,7 +501,7 @@ file, plus the socket modules of the printer config. With
 | `pwm INDEX DUTY [--hold SECS]` | Set PWM output `INDEX`, in the board file's order, to a duty given as `0..1`, `N%` or `A/B`. It is a raw setting: no printer config is used and no heater or motor is touched. `--hold` keeps the session open that many seconds. |
 | `led info` | Report the addressable LED chain. |
 | `led HEX...` | Send one frame of raw bytes, in wire order: `led 00ff00 ff0000`. `--repeat N` sends it N times, rotated by 3 bytes each time, `--every MS` apart (default 20). |
-| `bootloader` | Reboot into Katapult (STM32) or the ROM bootloader (RP2040) and print the flashing command. It also works on an image built for another schema. Refused while a motor moves, and for a bootloader that software cannot enter. See [Flashing](05-flashing.md). |
+| `bootloader` | Reboot into Katapult, or an RP2040 without it into its ROM bootloader, and print the flashing command. It also works on an image built for another schema. Refused while a motor moves, and for a bootloader that software cannot enter. See [Flashing](05-flashing.md). |
 | `call PATH [JSON]` | Call a protocol endpoint by name: `call kiseki/motion/pos '{"motor":0}'`. `--schema-dir DIR` holds the schemas of other builds (default `schema-out`). |
 
 ### Commands that need no device

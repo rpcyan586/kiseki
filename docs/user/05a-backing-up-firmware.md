@@ -3,7 +3,7 @@
 Through Katapult, `ks-fw` can read a board's firmware into a file and write
 it back. The usual reason is Klipper: `ks-fw flash` saves it before the
 first Kiseki image replaces it, so that you can return. A board without
-Katapult, an RP2040 included, cannot be backed up.
+Katapult, such as an RP2040 on USB, cannot be backed up.
 
 ## The backup before a flash
 

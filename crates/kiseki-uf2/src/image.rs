@@ -239,7 +239,7 @@ pub const IMAGE_STAMP_SYMBOL: &str = "IMAGE_STAMP";
 /// length, and the CRC-32 (IEEE 802.3) over it without the stamp's own 8
 /// bytes. The boot code computes the same before it starts the image.
 /// `None`: no whole number of words, or `at` outside it.
-fn image_stamp(flat: &[u8], at: usize) -> Option<[u8; 8]> {
+pub(crate) fn image_stamp(flat: &[u8], at: usize) -> Option<[u8; 8]> {
     let before = flat.get(..at)?;
     let after = flat.get(at.checked_add(8)?..)?;
     if !flat.len().is_multiple_of(4) {

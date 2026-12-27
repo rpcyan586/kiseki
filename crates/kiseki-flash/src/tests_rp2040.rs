@@ -1175,8 +1175,8 @@ fn an_interrupt_before_the_confirmation_stops_before_the_reboot_request() {
     assert!(!rom.rebooted && rom.commands.is_empty());
 }
 
-/// On a CAN link nothing is flashed, by whatever name: the message says how
-/// to do it by hand.
+/// On a CAN link without Katapult nothing is flashed, by whatever name: the
+/// message says how to do it by hand, and what to write if there is one.
 #[test]
 fn an_rp2040_on_can_is_refused() {
     for method in [None, Some(Method::Rp2040Rom)] {
@@ -1192,7 +1192,9 @@ fn an_rp2040_on_can_is_refused() {
         };
         let e = format!("{e:?}");
         assert!(
-            e.contains("probe: an RP2040 is not flashed over CAN") && e.contains("BOOT"),
+            e.contains("probe: an RP2040 is not flashed over CAN")
+                && e.contains("BOOT")
+                && e.contains("offset=0x4000"),
             "{e}"
         );
     }

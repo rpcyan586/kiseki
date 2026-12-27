@@ -121,6 +121,7 @@ impl CanKatapult {
         fresh.canbus_id = Some(self.uuid);
         fresh.layout = self.dev.layout.clone();
         fresh.erase_stall = self.dev.erase_stall;
+        fresh.late_pages = self.dev.late_pages;
         self.dev = fresh;
         self.busy_until = None;
         self.held.clear();

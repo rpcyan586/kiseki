@@ -2186,6 +2186,32 @@ fn flash_of_every_device_leaves_out_an_rp2040_on_can() {
         assert!(text.contains(": board mellow-fly-sht36-v3"), "{text}");
         assert!(!text.contains("skipped"), "{text}");
     }
+    // With Katapult it is flashed like every CAN board, before the others.
+    let kat =
+        "device \"rp\" board=\"mellow-fly-sht36-v3\" { link \"can\" interface=\"can0\" id=\"rp\"; \
+               bootloader \"katapult\" offset=0x4000; }\n"
+            .to_string();
+    let c = config("katapult.kdl", &[&manta, &kat, &ebb]);
+    let (code, text, err) = ks_fw(
+        &exe,
+        &root,
+        &cargo,
+        &[
+            "flash",
+            "--config",
+            &c,
+            "--board-dir",
+            &boards,
+            "--out",
+            o,
+            "--dry-run",
+        ],
+    );
+    assert_eq!(code, Some(0), "{text}\n{err}");
+    assert!(text.contains("flash order: rp, tool, main ("), "{text}");
+    assert!(!text.contains("rp: skipped"), "{text}");
+    assert!(text.contains("flash plan for rp"), "{text}");
+    assert!(!err.contains("not flashed"), "{err}");
     let c = config("alone.kdl", &[&rp]);
     let (code, _, err) = ks_fw(
         &exe,

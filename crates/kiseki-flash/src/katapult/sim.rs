@@ -96,6 +96,13 @@ pub struct SimKatapult {
     pub hang_outside: bool,
     /// The bootloader hangs: it reads nothing and answers nothing.
     pub hung: bool,
+    /// An RP2040's way of writing (docs/katapult-interface.md "RP2040"):
+    /// blocks are collected into a 256-byte page, written when a block for
+    /// another page arrives or at EOF; a 4 KiB sector is erased as its
+    /// first page is written; nothing about it is reported.
+    pub late_pages: bool,
+    /// The page being collected: its offset and bytes.
+    collecting: Option<(usize, Vec<u8>)>,
 }
 
 impl SimKatapult {
@@ -134,7 +141,44 @@ impl SimKatapult {
             read_addrs: Vec::new(),
             hang_outside: false,
             hung: false,
+            late_pages: false,
+            collecting: None,
         }
+    }
+
+    /// The Katapult an SHT36 V3 is delivered with, as assumed here: RP2040,
+    /// application at `0x1000_4000`, 64-byte blocks, pages written late.
+    pub fn rp2040(old: &[u8]) -> Self {
+        let mut k = Self::new(
+            ConnectInfo {
+                protocol: 0x0001_0000,
+                app_start: 0x1000_4000,
+                block_size: 64,
+                mcu: "rp2040".into(),
+                version: "sim".into(),
+            },
+            (2048 - 16) * 1024,
+            4096,
+            old,
+        );
+        k.late_pages = true;
+        k
+    }
+
+    /// Write the collected page to flash ([`SimKatapult::late_pages`]).
+    fn write_collected(&mut self) {
+        let Some((o, page)) = self.collecting.take() else {
+            return;
+        };
+        if o.is_multiple_of(4096) {
+            self.flash[o..o + 4096].fill(0xFF);
+            self.erased.insert(o / 4096);
+        }
+        // Programming only clears bits.
+        for (f, b) in self.flash[o..o + 256].iter_mut().zip(&page) {
+            *f &= b;
+        }
+        self.pages_written += 1;
     }
 
     /// The Manta M8P V2.0's Katapult as assumed here: STM32H723,
@@ -228,6 +272,18 @@ impl SimKatapult {
                 if !self.received.insert(addr) && self.refuse_rewrite {
                     return Self::error();
                 }
+                if self.late_pages {
+                    self.started = true;
+                    let at = o - o % 256;
+                    if self.collecting.as_ref().is_none_or(|(p, _)| *p != at) {
+                        self.write_collected();
+                        self.collecting = Some((at, vec![0xFF; 256]));
+                    }
+                    if let Some((_, page)) = &mut self.collecting {
+                        page[o - at..o - at + bs].copy_from_slice(data);
+                    }
+                    return Self::ack(proto::SEND_BLOCK, &addr.to_le_bytes());
+                }
                 // Katapult's rule (docs/katapult-interface.md "Flash erase
                 // and resends"). A block at an erase unit's start: a blank
                 // unit is written; a block identical to the flash with the
@@ -283,6 +339,7 @@ impl SimKatapult {
                 }
             }
             proto::EOF => {
+                self.write_collected();
                 if self.layout.eof_count {
                     Self::ack(proto::EOF, &self.pages_written.to_le_bytes())
                 } else {

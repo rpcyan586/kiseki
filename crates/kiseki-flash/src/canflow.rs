@@ -134,6 +134,12 @@ pub(crate) fn plan(
         )));
     }
     let new_id = target.id.clone();
+    let mut timeouts = crate::Timeouts::default();
+    if target.rp2040 {
+        // Its image is copied to SRAM at boot, possibly on the ring
+        // oscillator (docs/rp2040.md "Boot time"), as over USB.
+        timeouts.come_back = std::time::Duration::from_secs(15);
+    }
     Ok(FlashPlan {
         target,
         request,
@@ -141,7 +147,7 @@ pub(crate) fn plan(
         why,
         finding,
         new_id,
-        timeouts: crate::Timeouts::default(),
+        timeouts,
         image_id: None,
     })
 }

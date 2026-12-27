@@ -22,7 +22,7 @@ receives the new image from the host and writes it.
 
 On STM32 boards the bootloader is *Katapult*, which you install once. It
 speaks over USB, CAN or a UART, whichever the board uses. The RP2040 has a
-bootloader in its ROM. A *debug probe* writes the flash without any
+bootloader in its ROM, for USB; on CAN it can use Katapult too. A *debug probe* writes the flash without any
 bootloader.
 
 `ks-fw flash` finds the board, checks that the image is meant for it, resets
@@ -57,8 +57,9 @@ Without `--device`, the tool first builds every image and checks every
 board. If anything is wrong, it stops there with nothing written. Then it
 flashes the CAN boards, the other boards, and last the mainboard that
 provides the CAN interface. It stops at the first failure and lists the
-boards it did not reach. It skips an RP2040 board on CAN, which you
-[flash by hand](#an-rp2040-board-on-can), and says so at the end.
+boards it did not reach. It skips an RP2040 board on CAN without Katapult,
+which you [flash by hand](#an-rp2040-board-on-can-without-katapult), and says
+so at the end.
 
 Options that say something about one board, such as `--port`, need
 `--device`. [`ks-fw`](14c-other-command-line-tools.md#ks-fw) lists every
@@ -167,7 +168,8 @@ node. `ks-fw` cannot flash through an SD card: build the image and
 | Cartographer V3 | Katapult over USB or CAN, whichever its Katapult uses | none |
 | Sovol SV06 ACE main board | Katapult over a UART | none |
 | Eddy USB, SKR Pico V1.0, Mellow Fly SHT36 V3 on USB | RP2040 ROM bootloader | copying a UF2 file |
-| Mellow Fly SHT36 V3 on CAN | none | copying a UF2 file, over USB |
+| Mellow Fly SHT36 V3 on CAN, with [its Katapult](#an-rp2040-board-on-can) | Katapult over CAN | none |
+| Mellow Fly SHT36 V3 on CAN, without Katapult | none | copying a UF2 file, over USB |
 
 ## First flash from other firmware
 
@@ -269,6 +271,92 @@ The image holds only the prefix, `trident-ebb36`, of at most 15 characters.
 Each board adds `-` and the first four digits of its own Katapult UUID. The
 boards must use the same motors, driver modules and firmware options.
 
+### An RP2040 board on CAN
+
+An RP2040 board such as the Mellow Fly SHT36 V3 is flashed over the bus if
+it has Katapult. Mellow delivers the SHT36 V3 with one, for 1 Mbit/s. Your
+printer config has to say that it is there:
+
+```kdl
+device "toolhead" board="mellow-fly-sht36-v3" {
+    link "can" interface="can0" id="toolhead" bitrate=1000000
+    bootloader "katapult" offset=0x4000
+}
+```
+
+Do not write this for a board whose Katapult is gone. An image copied to the
+board over USB, by Kiseki's older instructions or as described
+[below](#an-rp2040-board-on-can-without-katapult), has replaced it.
+
+Before the first flash of a new board, with the board on your desk or with
+its heater and motor unplugged:
+
+1. Check that you can reach BOOT: switch the board off, hold BOOT and plug
+   its USB port into a computer. A drive appears. This writes nothing.
+2. While it is there, save the whole flash with
+   [`picotool`](https://github.com/raspberrypi/picotool):
+   `picotool save --all sht36-as-delivered.uf2`. This is the only copy of
+   your board's own Katapult.
+
+Then unplug USB, set the jumpers between the chip and the CAN and RS232
+ports to CAN, connect the board to the bus and switch it on. It waits in
+Katapult. List the waiting boards, then name yours:
+
+```sh
+ks-fw flash --device toolhead                          # fails and lists the UUIDs
+ks-fw flash --device toolhead --katapult-uuid <uuid>
+```
+
+From then on `ks-fw flash --device toolhead` is enough.
+
+> **Warning:** Let the hotend cool before you flash its board. The heater is
+> off and the hotend fan stands still for the whole flash, and for as long as
+> the board waits in Katapult.
+
+A flash takes about ten seconds. It takes one to two minutes when the board
+already waits in Katapult with an image on it, as after an interrupted flash
+or repeated crashes, because `ks-fw` first saves the board's whole flash over
+CAN. After an interrupted flash the save holds only a partly written image:
+skip it with `--no-backup`.
+
+If the image crashes three times in a row, before the host has connected or
+within ten seconds of it, the board waits in Katapult by itself. It also
+waits there after a failure so early in the start that no restart would
+follow. Flash another image, naming the board by its UUID.
+
+#### Putting Katapult back
+
+You need the BOOT button and a USB cable if Katapult is gone, or if an image
+starts but never appears on the bus. It has two steps:
+
+1. Get a Katapult for the bit rate of your bus. For the SHT36 V3 use
+   `FLY_SHT36V3_katapult_CAN_1M.uf2` from
+   [Mellow's recovery page](https://mellow.klipper.cn/en/docs/ProductDoc/ToolBoard/fly-sht36/sht36_v3/firmware/bl),
+   or build your own with these settings:
+
+   | setting | value |
+   |---|---|
+   | chip | RP2040 |
+   | application start | 16 KiB (`0x1000_4000`), the only one offered |
+   | communication | CAN |
+   | CAN pins | the board's: on the SHT36 V3 RX `GPIO1`, TX `GPIO0` |
+   | CAN bit rate | the `bitrate` of your config, 1 Mbit/s by default |
+   | double-reset entry | off: the SHT36 V3 has no reset button, and the board would be half a second later on the bus at every start |
+
+2. Switch the printer off, and disconnect the board from its power and the
+   CAN cable. Hold BOOT while you plug its USB port into a computer. Copy the
+   `.uf2` file to the drive that appears, or the file you saved before the
+   first flash, which brings back the whole flash as delivered. Unplug USB
+   and connect the board again.
+
+Then flash it over CAN as a new board. If an image was on the board before,
+that image may start again by itself: then `ks-fw flash --device toolhead`
+is enough.
+
+To go back to an image without Katapult, take the `bootloader` line out of
+the config and follow the
+[steps for a board without Katapult](#an-rp2040-board-on-can-without-katapult).
+
 ## Katapult over a UART
 
 ```sh
@@ -311,10 +399,11 @@ instead.
 On USB power alone, the SKR Pico needs the jumper JP3. Its stepper drivers
 answer only with the motor supply on.
 
-### An RP2040 board on CAN
+### An RP2040 board on CAN without Katapult
 
-An RP2040 board on CAN, such as the Mellow Fly SHT36 V3, cannot be flashed
-over the bus. Copy the image over USB:
+An RP2040 board on CAN without [Katapult](#an-rp2040-board-on-can) cannot be
+flashed over the bus. Copy the image over USB, which also replaces a Katapult
+that is on the board:
 
 1. Run `ks-fw build --device NAME`. The `uf2:` line names the file.
 2. Switch the printer off, and disconnect the board from its power and the
@@ -435,8 +524,10 @@ board, as the error message says:
 | RP2040 | `--usb-path <path>` |
 
 If the board no longer waits in Katapult, press reset twice quickly. For an
-RP2040, hold BOOT while you plug it in. If neither works, install Katapult
-again.
+RP2040 on USB, hold BOOT while you plug it in. An RP2040 on CAN checks its
+image at every start and returns to Katapult by itself; if it does not,
+[put Katapult back](#putting-katapult-back). If nothing else works, install
+Katapult again.
 
 ### Messages
 

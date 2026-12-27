@@ -138,10 +138,13 @@ pub fn stamped_firmware_elf(start: u32, bytes: &[u8], hash: u64) -> Vec<u8> {
 }
 
 /// An RP2040 image behind Katapult, `len` bytes from 0x1000_4000 with
-/// its stamp at 16, its hash at 24 and its id at 32, stamped.
+/// its stamp at 16, its hash at 24 and its id at 32, stamped; the hash's low byte is in
+/// every other byte, so two hashes give images that differ throughout.
 pub fn katapult_rp_elf(len: usize, hash: u64) -> Vec<u8> {
     const START: u32 = 0x1000_4000;
-    let mut b: Vec<u8> = (0..len).map(|i| (i * 7 + i / 256) as u8).collect();
+    let mut b: Vec<u8> = (0..len)
+        .map(|i| (i * 7 + i / 256) as u8 ^ hash as u8)
+        .collect();
     b[16..24].fill(0);
     b[24..32].copy_from_slice(&hash.to_le_bytes());
     b[32..36].fill(0);
@@ -155,4 +158,15 @@ pub fn katapult_rp_elf(len: usize, hash: u64) -> Vec<u8> {
     );
     stamp_image_id(&mut e).unwrap();
     e
+}
+
+/// Whether an RP2040's boot code would start what `flash` (from the
+/// application start) holds: the check of `kiseki-fw-rp/src/katboot.rs`,
+/// for the tests of an interrupted write.
+pub fn boots(flash: &[u8]) -> bool {
+    let word = |o: usize| u32::from_le_bytes([flash[o], flash[o + 1], flash[o + 2], flash[o + 3]]);
+    let len = word(16) as usize;
+    len > 24
+        && len <= flash.len()
+        && image_stamp(&flash[..len], 16).is_some_and(|s| s == flash[16..24])
 }
