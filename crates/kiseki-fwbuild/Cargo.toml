@@ -16,7 +16,6 @@ kiseki-kdl.workspace = true
 # a printer config's `firmware` node are theirs, not copies)
 kiseki-fw-support = { path = "../../fw/kiseki-fw-support", features = ["build"] }
 kiseki-uf2 = { path = "../kiseki-uf2" }
-kiseki-flash = { path = "../kiseki-flash" }
 kiseki-term.workspace = true
 # the firmware source id (`source.rs`)
 sha2 = "0.11.2"
@@ -29,6 +28,11 @@ kiseki-api.workspace = true
 serde_json.workspace = true
 # `build --use-remote-builder` (`listen.rs`): the listener
 kiseki-httpd.workspace = true
+
+# Flashing. On Windows `ks-fw` only builds for a printer (`builder.rs`): the
+# flash step, the device links and their serial ports are Unix code (K-772).
+[target.'cfg(unix)'.dependencies]
+kiseki-flash = { path = "../kiseki-flash" }
 
 [dev-dependencies]
 clap.workspace = true

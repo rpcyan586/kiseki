@@ -189,7 +189,7 @@ fn boot_step<R>(f: impl FnOnce() -> R) -> R {
 /// The board halves get a boot step of their own (inside the second):
 /// the motion half grows with the motor count (on the six-motor SV08
 /// main board the halves and the logging before them take 1.7 KiB in one
-/// frame, over the STM32F103's frame budget, `fw/check-stack-frames.sh`).
+/// frame, over the STM32F103's frame budget, `crates/kiseki-fwbuild/src/frames.rs`).
 /// Not with one motor: the step boundary costs about 350 bytes of flash,
 /// which the one-motor F103 toolhead images at their size budget cannot
 /// spare, and their frame fits without it (fw/README.md "Boot stack").

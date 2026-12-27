@@ -7,8 +7,14 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# The ELF files of `test_elf`, for the tests of other crates.
+test-support = []
+
 [dependencies]
 clap.workspace = true
+# the build hash and the image id in an ELF (`image.rs`)
+kiseki-proto = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

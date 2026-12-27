@@ -82,7 +82,7 @@ stack-overflow-test = []
 # 3 KiB frame, larger than the 2032 reserved bytes below it, whose bottom
 # lies in the system memory: records whether that write faults or is
 # ignored (hwtest 363 step 6). Its large frame is exempt from
-# fw/check-stack-frames.sh by name.
+# crates/kiseki-fwbuild/src/frames.rs by name.
 stack-overflow-large-test = ["stack-overflow-test"]
 # Hardware test only: from 5 s after boot every motion tick body lasts two
 # periods, to check that the overrun guard trips (TickOverrun), USB stays

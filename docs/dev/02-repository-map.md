@@ -230,12 +230,11 @@ out: the daemon uses `kiseki-api`,
 | `fw/step-time-bench` | A standalone benchmark of the timed step placement code ([chapter 6](06-step-output-and-drivers.md)). |
 | `fw/test-configs/` | One image per file, built by the firmware check; variations in `full/`, expected refusals in `refusals/`. |
 | `fw/check-tick-code.sh` | Disassembles an image and fails if the motion tick calls wide-arithmetic helpers or outgrows its bounds ([chapter 10](10-simulator-and-tests.md)). |
-| `fw/check-stack-frames.sh` | Run by `cargo fw` on an STM32F103 or STM32F042 image, whose stack sits below its statics. It fails on a function frame too large for an overflow to be caught, or one it cannot size. `check-stack-frames-test.sh` is its self-test. |
 | `fw/check-boot-stack.sh` | Walks the deepest call chain at boot of an STM32F103 image and fails if it exceeds the stack. |
 | `fw/check-h7-ram.sh` | Checks that an STM32H7 image places in the DTCM only the statics that DMA never touches. |
 | `fw/check-rp-ram.sh` | Checks that an RP2040 image runs from SRAM: only the boot path in flash, the stack at the start of the SRAM; and the step pulse wait's loop. `check-rp-ram-test.sh` is its self-test. |
 | `fw/llvm-tools.sh` | Finds the LLVM tools for these guards, on `PATH` or in the Rust toolchain. |
-| `fw/rustc-remap.sh` | A compiler wrapper that keeps the build machine's paths out of the image, so the image size does not depend on where the tree is. |
+| `fw/rustc-remap.sh` | A compiler wrapper that keeps the build machine's paths out of the image, so the image size does not depend on where the tree is. On Windows `ks-fw` does this itself. |
 | [`fw/README.md`](../../fw/README.md) | The firmware reference: every build option, the images and their size budgets, flashing. |
 
 [Chapter 5](05-firmware-architecture.md) lists the firmware's source
@@ -267,7 +266,7 @@ files.
 | [`kiseki-monitor`](../../crates/kiseki-monitor/src/lib.rs) | The monitor's library: the stream's history within a byte budget, the WebSocket feed and range reply the daemon serves, recordings and replay pacing. It has no binary; the terminal view is `ks-tui`'s Monitor tab. | `lib.rs` |
 | [`kiseki-fwbuild`](../../crates/kiseki-fwbuild/src/main.rs) | `ks-fw`, run as `cargo fw`: resolves a device's build options, picks the crate, target and profile, runs cargo in `fw/`, and flashes. | [chapter 11](11-build-system.md) |
 | [`kiseki-flash`](../../crates/kiseki-flash/src/lib.rs) | The flash step behind `ks-fw flash`: probe-rs, Katapult over USB and CAN, and the RP2040 ROM bootloader. All system access goes through one `Env` trait, so each flow can run against simulated bootloaders. | `lib.rs`, then `flow.rs` |
-| [`kiseki-uf2`](../../crates/kiseki-uf2/src/lib.rs) | `ks-uf2`: converts an ELF file to a UF2 file for the RP2040 ROM bootloader. | `lib.rs` |
+| [`kiseki-uf2`](../../crates/kiseki-uf2/src/lib.rs) | `ks-uf2`: converts an ELF file to a UF2 file for the RP2040 ROM bootloader. Also reads and writes the build hash and the image id in an ELF. | `lib.rs`, `image.rs` |
 | [`kiseki-term`](../../crates/kiseki-term/src/lib.rs) | The terminal output of every program: three styles (bold, a yellow notice, a red failure), `Message` (what happened, details, one `help:` line, a list), and the `Term` trait with `StdTerm`, which strips the styles from a stream that is not a terminal. The rules are in "CLI messages" in [`docs/development.md`](../development.md). | `lib.rs`, `message.rs`, `term.rs` |
 
 ## A device on the Linux host

@@ -33,6 +33,8 @@
 //! former names `print` and `run` are refused with the new one.
 
 use kiseki_board::build_options::OptionKey;
+#[cfg(unix)]
+use kiseki_flash::katapult::can::parse_uuid;
 
 /// The generic firmware-option flags of the first board mode, removed
 /// (user decision 2026-12-02): each
@@ -187,6 +189,7 @@ pub struct FlashArgs {
     /// Where the automatic backup goes, resolved from `--backup-dir`, the
     /// config's directory or the data directory (`None` for `--no-backup`,
     /// `debug-run` and `backup`).
+    #[cfg(unix)]
     pub auto_backup: Option<kiseki_flash::AutoBackup>,
 }
 
@@ -365,6 +368,12 @@ pub enum Command {
     /// out. With --files, one `<sha256> <path>` line per file follows, to
     /// compare two machines with diff.
     SourceId(SourceIdCmd),
+}
+
+/// `--katapult-uuid` where nothing is flashed ([`crate::builder`]).
+#[cfg(not(unix))]
+fn parse_uuid(_: &str) -> Result<[u8; 6], String> {
+    Err("flashing, backup and restore run on the printer's computer".into())
 }
 
 /// `build-request`.
@@ -717,7 +726,7 @@ pub struct BackupCmd {
     pub port: Option<String>,
     /// On CAN: a board waiting in Katapult, or running Klipper with no
     /// host attached, named by its CAN UUID (12 hex digits, wire order).
-    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = kiseki_flash::katapult::can::parse_uuid, help_heading = "Backup")]
+    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = parse_uuid, help_heading = "Backup")]
     pub katapult_uuid: Option<[u8; 6]>,
     /// On CAN: the interface (a board without a printer config; with one
     /// it must be the config's).
@@ -765,7 +774,7 @@ pub struct RestoreCmd {
     pub port: Option<String>,
     /// On CAN: a board waiting in Katapult, or running Klipper with no
     /// host attached, named by its CAN UUID (12 hex digits, wire order).
-    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = kiseki_flash::katapult::can::parse_uuid, help_heading = "Restore")]
+    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = parse_uuid, help_heading = "Restore")]
     pub katapult_uuid: Option<[u8; 6]>,
     /// On CAN: the interface (a board without a printer config; with one
     /// it must be the config's).
@@ -823,7 +832,7 @@ pub struct FlashCmd {
     /// Katapult query is asked to reboot into Katapult first (its state is
     /// unknown: also --accept-unknown-state, or a terminal). Make sure no
     /// Klipper host runs for that board: rebooting it ends what it is doing.
-    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = kiseki_flash::katapult::can::parse_uuid, help_heading = "Flash")]
+    #[arg(long = "katapult-uuid", value_name = "UUID", value_parser = parse_uuid, help_heading = "Flash")]
     pub katapult_uuid: Option<[u8; 6]>,
     /// katapult on CAN: the interface (a board without a printer config; with
     /// one it must be the config's).

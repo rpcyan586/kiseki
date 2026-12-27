@@ -14,7 +14,7 @@ license.workspace = true
 # Second-stage bootloader: `boot2-generic-03h` works with any QSPI flash
 # that answers the 03h read command (slow, uncached-miss reads), until the
 # board's flash part is known (docs/rp2040.md, "Board facts").
-rp2040 = ["dep:embassy-rp", "embassy-rp/rp2040", "embassy-rp/boot2-generic-03h", "rp-pio-can/rp2040"]
+rp2040 = ["dep:embassy-rp", "embassy-rp/rp2040", "embassy-rp/boot2-generic-03h"]
 # Bench measurement image (docs/rp2040.md "Tick statistics and the bench
 # image"; with `motors-only` only): driver ENABLE pins never driven
 # active, no driver register traffic (every motor reports no driver bus),
@@ -24,8 +24,8 @@ rp2040 = ["dep:embassy-rp", "embassy-rp/rp2040", "embassy-rp/boot2-generic-03h",
 bench-stream = ["kiseki-fw-core/bench"]
 
 [dependencies]
-# Optional, switched on by the chip feature: without it the HAL is not
-# built and the build script fails first, naming `cargo fw`.
+# Its chip is chosen by the chip feature: without it the build script fails
+# first, naming `cargo fw`.
 embassy-rp = { version = "0.10.0", optional = true, features = ["defmt", "rt", "unstable-pac", "time-driver", "critical-section-impl"] }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread", "defmt"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-1_000_000"] }
@@ -44,7 +44,10 @@ kiseki-motion-eval = { path = "../../crates/kiseki-motion-eval" }
 kiseki-proto = { path = "../../crates/kiseki-proto", default-features = false, features = ["defmt"] }
 kiseki-link = { path = "../../crates/kiseki-link", default-features = false, features = ["defmt"] }
 # The CAN controller on PIO1 (images with a CAN link).
-rp-pio-can = { path = "../rp-pio-can", features = ["defmt"] }
+# Its driver is asked for here, not by the feature `rp2040` above: that would
+# put it and embassy-rp into the build script too, a program for this computer
+# that not every linker can link.
+rp-pio-can = { path = "../rp-pio-can", features = ["defmt", "rp2040"] }
 # `pinned-core`: the motion state is pinned to core 1, which runs the
 # motion tick (docs/rp2040.md, "Two cores").
 kiseki-fw-support = { path = "../kiseki-fw-support", features = ["defmt", "tx-room", "pinned-core", "ldc1612-task", "pio-line"] }

@@ -165,7 +165,7 @@ pub struct MotionSide {
     /// fw-core's motion context, in [`MOTION_CTX`]: a reference, so that
     /// boot builds it on its own, never together with the rest of this
     /// side (K-615: one frame holding both exceeded the F103's frame
-    /// budget, `fw/check-stack-frames.sh`).
+    /// budget, `crates/kiseki-fwbuild/src/frames.rs`).
     ctx: &'static mut Motion,
     hal: BoardHal,
     /// Overrun guard (`kiseki_fw_support::tick_guard`).

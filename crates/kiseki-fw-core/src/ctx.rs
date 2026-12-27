@@ -66,7 +66,7 @@ pub fn split<'a, H: Hal, const M: usize, const Q: usize, const P: usize>(
 /// bytes a motor), is not in the context: it is a [`MotionStore`] in a
 /// static of its own, built by [`MotionStore::init`] in a frame of its
 /// own, so no frame holds both (the STM32F103 keeps every frame under 1.5
-/// KiB, `fw/check-stack-frames.sh`). [`split`] is these steps, so both
+/// KiB, `crates/kiseki-fwbuild/src/frames.rs`). [`split`] is these steps, so both
 /// paths build the same contexts.
 pub fn split_parts<'a, H: Hal, const M: usize, const Q: usize>(
     sh: &'a mut Shared<M, Q>,

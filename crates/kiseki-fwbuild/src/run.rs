@@ -52,14 +52,29 @@ pub fn write_options_to(plan: &Plan, path: &Path) -> Result<(), String> {
 /// A cargo command run in `fw/` with the caller's build-shaping variables, the
 /// build option ones and the outer `cargo run`'s removed (one source for the
 /// build: `fw/.cargo/config.toml`).
-pub fn cargo_command(repo: &Path) -> Command {
+pub fn cargo_command(repo: &Path) -> Result<Command, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
     cmd.current_dir(repo.join("fw"));
     for k in env_to_remove(std::env::vars().map(|(k, _)| k)) {
         cmd.env_remove(k);
     }
-    cmd
+    // `fw/.cargo/config.toml` names a shell script; Windows cannot start
+    // one, so this program does its work (`windows.rs`).
+    #[cfg(windows)]
+    crate::windows::use_as_rustc_wrapper(&mut cmd, repo)?;
+    Ok(cmd)
+}
+
+/// `path` canonical, on Windows without the `\\?\` form `canonicalize` gives
+/// a path on a drive: cargo reports paths without it, and many programs do
+/// not take it as a working directory.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let p = std::fs::canonicalize(path)?;
+    Ok(p.to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .filter(|s| s.as_bytes().get(1) == Some(&b':'))
+        .map_or(p.clone(), PathBuf::from))
 }
 
 /// Whether this `ks-fw` can run cargo: what [`cargo_command`] runs is a
@@ -87,7 +102,7 @@ pub fn cargo_configs_outside(repo: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = repo.ancestors().skip(1).map(|d| d.join(".cargo")).collect();
     let home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+        .or_else(|| std::env::home_dir().map(|h| h.join(".cargo")));
     dirs.extend(home);
     let mut out: Vec<PathBuf> = Vec::new();
     for d in dirs {
@@ -127,7 +142,7 @@ pub fn target_dir(repo: &Path) -> Result<PathBuf, String> {
 /// `exe` runs from.
 fn packaged(repo: &Path, exe: Option<&Path>) -> bool {
     crate::plan::package_root(exe)
-        .and_then(|p| std::fs::canonicalize(p).ok())
+        .and_then(|p| canonical(&p).ok())
         .is_some_and(|p| p == repo)
 }
 
@@ -145,7 +160,7 @@ pub fn package_target(repo: &Path, reported: PathBuf, packaged: bool, data: &Pat
 
 /// `target_directory` of `cargo metadata` in `fw/`.
 fn cargo_target_dir(repo: &Path) -> Result<PathBuf, String> {
-    let out = cargo_command(repo)
+    let out = cargo_command(repo)?
         .args(["metadata", "--format-version", "1", "--no-deps"])
         .output()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
@@ -164,7 +179,7 @@ fn cargo_target_dir(repo: &Path) -> Result<PathBuf, String> {
 /// Build (or clippy) and write the UF2; `out` copies the results.
 pub fn run(plan: &Plan, repo: &Path, out: Option<&Path>) -> Result<(), String> {
     write_options(plan)?;
-    let mut cmd = cargo_command(repo);
+    let mut cmd = cargo_command(repo)?;
     cmd.args(&plan.cargo_args);
     // The plan's target directory, which a package moves out of the tree
     // ([`target_dir`]); in a checkout the one cargo chose anyway.
@@ -183,7 +198,8 @@ pub fn run(plan: &Plan, repo: &Path, out: Option<&Path>) -> Result<(), String> {
     let id = stamp(&plan.elf)?;
     let _ = writeln!(kiseki_term::stdout(), "image id: {id}");
     if plan.frame_check {
-        check_stack_frames(repo, &plan.elf)?;
+        let exe = std::env::current_exe().ok();
+        check_stack_frames(repo, &plan.elf, packaged(repo, exe.as_deref()))?;
     }
     let mut copies = vec![(plan.elf.clone(), "elf")];
     if let Some(uf2) = &plan.uf2 {
@@ -205,7 +221,7 @@ pub fn run(plan: &Plan, repo: &Path, out: Option<&Path>) -> Result<(), String> {
 }
 
 /// Write the image id into the linked ELF (K-475,
-/// `kiseki_flash::image::stamp_image_id`): after the link, before the UF2
+/// `kiseki_uf2::image::stamp_image_id`): after the link, before the UF2
 /// and every copy, so each carries it. Idempotent, so an ELF cargo did not
 /// relink keeps its id; the file is replaced (atomically, by a rename) only
 /// when it changes.
@@ -213,7 +229,7 @@ pub fn run(plan: &Plan, repo: &Path, out: Option<&Path>) -> Result<(), String> {
 pub fn stamp(elf: &Path) -> Result<String, String> {
     let mut bytes = std::fs::read(elf).map_err(|e| format!("{}: {e}", elf.display()))?;
     let before = bytes.clone();
-    let id = kiseki_flash::image::stamp_image_id(&mut bytes)
+    let id = kiseki_uf2::image::stamp_image_id(&mut bytes)
         .map_err(|e| format!("{}: cannot write the image id: {e}", elf.display()))?;
     if bytes != before {
         // A temporary file beside it, then a rename: another `ks-fw`
@@ -233,45 +249,33 @@ pub fn stamp(elf: &Path) -> Result<String, String> {
     Ok(id.to_string())
 }
 
-/// Exit status of `fw/check-stack-frames.sh` when it cannot find an LLVM
-/// tool (`fw/llvm-tools.sh`).
-const FRAME_CHECK_NO_TOOL: i32 = 3;
-
-/// The command of [`check_stack_frames`] for the binary `exe`.
-fn stack_check(repo: &Path, exe: Option<&Path>, elf: &Path) -> Command {
-    let mut cmd = Command::new("sh");
-    cmd.arg(repo.join("fw/check-stack-frames.sh"))
-        .args(packaged(repo, exe).then_some("--quiet"))
-        .arg(elf)
-        .current_dir(repo.join("fw"));
-    cmd
-}
-
 /// The stack frame check of an image with the stack below the statics
-/// (K-618): `fw/check-stack-frames.sh` on the linked ELF. Its output goes
-/// to the terminal (in a release package only when it fails, K-885); any
-/// failure, a missing tool included, fails the build (and so `flash`): it
-/// is never skipped.
-fn check_stack_frames(repo: &Path, elf: &Path) -> Result<(), String> {
-    let script = repo.join("fw/check-stack-frames.sh");
-    let exe = std::env::current_exe().ok();
-    let status = stack_check(repo, exe.as_deref(), elf)
-        .status()
-        .map_err(|e| format!("cannot run {}: {e}", script.display()))?;
-    match status.code() {
-        Some(0) => Ok(()),
-        Some(FRAME_CHECK_NO_TOOL) => Err(format!(
-            "the stack frame check ({}) needs the LLVM tools of the Rust toolchain: \
-             run `rustup component add llvm-tools` (or put llvm-objdump and llvm-readobj on PATH)",
-            script.display()
-        )),
-        _ => Err(format!(
-            "the stack frame check failed ({}, {status}; its output is above): a frame of this \
-             image could jump the reserved range below the SRAM, so an overflow might not fault \
-             (fw/README.md, \"Sovol Zero toolhead (STM32F103)\")",
-            script.display()
-        )),
+/// (K-618, [`crate::frames`]) on the linked ELF. Its report goes to the
+/// terminal (`quiet`, in a release package, K-885: only when it fails); any
+/// failure, a missing LLVM tool included, fails the build (and so `flash`):
+/// it is never skipped.
+fn check_stack_frames(repo: &Path, elf: &Path, quiet: bool) -> Result<(), String> {
+    use crate::frames::{Verdict, check, dump};
+    let report = check(&dump(&repo.join("fw"), elf)?);
+    let pass = report.verdict == Verdict::Pass;
+    if !(pass && quiet) {
+        for l in &report.lines {
+            let _ = if pass {
+                writeln!(kiseki_term::stdout(), "stack frames: {l}")
+            } else {
+                writeln!(kiseki_term::stderr(), "stack frames: {l}")
+            };
+        }
     }
+    if pass {
+        return Ok(());
+    }
+    Err(format!(
+        "the stack frame check failed on {} (its output is above): a frame of this image could \
+         jump the reserved range below the SRAM, so an overflow might not fault \
+         (fw/README.md, \"Sovol Zero toolhead (STM32F103)\")",
+        elf.display()
+    ))
 }
 
 #[cfg(test)]
@@ -294,14 +298,6 @@ mod tests {
         assert!(!packaged(&root, Some(&dir.join("target/debug/ks-fw"))));
         // Another tree than the package's.
         assert!(!packaged(Path::new("/elsewhere"), Some(&exe)));
-        // And the check is run quiet exactly there.
-        let quiet = |exe: &Path| {
-            stack_check(&root, Some(exe), Path::new("image.elf"))
-                .get_args()
-                .any(|a| a == "--quiet")
-        };
-        assert!(quiet(&exe));
-        assert!(!quiet(&dir.join("target/debug/ks-fw")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

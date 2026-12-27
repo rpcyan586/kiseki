@@ -21,6 +21,10 @@
 //! flash are refused. Written from the
 //! ELF specification and the datasheet; no other tool's code.
 
+pub mod image;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_elf;
+
 use std::collections::BTreeMap;
 
 /// UF2 block size.

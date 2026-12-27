@@ -36,7 +36,6 @@ mod confirm;
 pub mod env;
 mod every;
 mod flow;
-pub mod image;
 pub mod katapult;
 mod katflow;
 pub mod klipper;
@@ -55,6 +54,7 @@ pub use env::{BoardState, Env, ExtCommand, Session, SystemEnv};
 pub use every::{ONE_BOARD_FLAGS, backup_every, flash_every, flash_order, restore_every};
 pub use flow::{flash, precheck};
 pub use katflow::{check_connect, mcu_matches};
+pub use kiseki_uf2::image;
 pub use restore::{RestoreSpec, restore};
 
 use kiseki_term::Message;

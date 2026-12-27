@@ -33,7 +33,7 @@ const FLASH: usize = 2 * 1024 * 1024;
 /// runs ignore it).
 fn elf() -> Vec<u8> {
     let d: Vec<u8> = (0..9000u32).map(|i| (i * 31 % 253) as u8).collect();
-    crate::image::tests::firmware_elf(BASE, &d, HASH)
+    kiseki_uf2::test_elf::firmware_elf(BASE, &d, HASH)
 }
 
 fn ident(id: &str, hash: u64, schema: u64) -> Identity {
@@ -1056,7 +1056,7 @@ fn prebuilt_image_replaced_after_the_check_is_not_what_is_written() {
     kiseki_link::owner::private_lock_dir_for_tests();
     let mut f = RFake::new();
     let d: Vec<u8> = (0..9000u32).map(|i| (i * 7 % 251) as u8).collect();
-    f.elf_later = Some(crate::image::tests::firmware_elf(BASE, &d, HASH));
+    f.elf_later = Some(kiseki_uf2::test_elf::firmware_elf(BASE, &d, HASH));
     let p = plan(
         Target {
             prebuilt: true,

@@ -71,7 +71,7 @@ pub struct Plan {
     pub test: Option<TestInfo>,
     /// The image has its stack below the statics (K-618, the STM32F103:
     /// `kiseki_fw_support::chip::stack_below_statics`): after the link the
-    /// build runs `fw/check-stack-frames.sh` on it and fails when a frame
+    /// build checks its stack frames ([`crate::frames`]) and fails when a frame
     /// could jump the reserved range below the SRAM (`run.rs`).
     pub frame_check: bool,
 }
@@ -164,10 +164,19 @@ pub struct Where {
 /// (`KISEKI_FW_BUILD_OPTIONS`): the tool's own, never the caller's.
 pub const FW_VAR_PREFIX: &str = "KISEKI_FW_";
 
+/// A variable's name as it is compared: Windows takes any case of it.
+fn env_name(k: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        k.to_ascii_uppercase().into()
+    } else {
+        k.into()
+    }
+}
+
 /// Whether a variable is the tool's own: any `KISEKI_FW_*`. Other
 /// `KISEKI_*` variables (`KISEKI_CONFIG`, `KISEKI_VCAN`) are not.
 pub fn is_build_var(k: &str) -> bool {
-    k.starts_with(FW_VAR_PREFIX)
+    env_name(k).starts_with(FW_VAR_PREFIX)
 }
 
 /// A tool variable ([`is_build_var`]) set in the caller's environment is an
@@ -199,6 +208,7 @@ pub fn check_env(vars: impl IntoIterator<Item = (String, String)>) -> Result<(),
 /// `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET_DIR` are kept: the tool asks
 /// cargo where the target directory is (`Where::target_dir`).
 pub fn shapes_build(k: &str) -> bool {
+    let k = &*env_name(k);
     if matches!(k, "CARGO_TARGET_DIR" | "CARGO_BUILD_TARGET_DIR") {
         return false;
     }
@@ -889,7 +899,7 @@ impl Plan {
         }
         if self.frame_check {
             s.push_str(
-                "checks:   stack frames after the link (fw/check-stack-frames.sh: the stack is below the statics; needs the Rust toolchain's llvm-tools)\n",
+                "checks:   stack frames after the link (the stack is below the statics; needs the Rust toolchain's llvm-tools)\n",
             );
         }
         if let Some(n) = self.ram_note() {

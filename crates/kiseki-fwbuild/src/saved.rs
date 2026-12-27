@@ -428,7 +428,7 @@ fn check(elf: &Path, key_path: &Path, want: &str, build_hash: u64) -> Result<(),
         }
         if ext == "elf" {
             has_elf = true;
-            let h = kiseki_flash::image::build_hash(&bytes)
+            let h = kiseki_uf2::image::build_hash(&bytes)
                 .map_err(|e| format!("no build identity: {e}"))?;
             if h != build_hash {
                 return Err(format!("it carries build hash {h:#018x}"));
@@ -494,7 +494,7 @@ pub fn built_files(p: &Plan) -> Result<Files, String> {
         let Some(from) = from else { continue };
         let bytes = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
         if ext == "elf" {
-            let h = kiseki_flash::image::build_hash(&bytes)
+            let h = kiseki_uf2::image::build_hash(&bytes)
                 .map_err(|e| format!("{}: {e}", from.display()))?;
             if h != p.build_hash {
                 return Err(format!(

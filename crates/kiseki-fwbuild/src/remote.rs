@@ -407,7 +407,7 @@ fn check_image(
     if img.uf2.is_some() && !files.iter().any(|f| f.0 == "uf2") {
         return Err("the zip holds a UF2 its key does not name".into());
     }
-    let h = kiseki_flash::image::build_hash(&img.elf)
+    let h = kiseki_uf2::image::build_hash(&img.elf)
         .map_err(|e| format!("the ELF has no build identity: {e}"))?;
     if h != hash {
         return Err(format!(

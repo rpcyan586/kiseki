@@ -598,7 +598,7 @@ fn wrong_image_id_after_is_a_failure() {
     let dir = std::env::temp_dir().join(format!("kiseki-flash-image-id-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fw.elf");
-    let elf = crate::image::tests::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH);
+    let elf = kiseki_uf2::test_elf::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH);
     let want = crate::image::image_id(&elf).unwrap().unwrap();
     std::fs::write(&path, &elf).unwrap();
     let t = Target {
@@ -635,7 +635,7 @@ fn wrong_image_id_after_is_a_failure() {
     // An image from before the image id: not checked.
     std::fs::write(
         &path,
-        crate::image::tests::firmware_elf(0x0800_2000, &[3u8; 256], HASH),
+        kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[3u8; 256], HASH),
     )
     .unwrap();
     run(t.clone(), probe_req(), &mut back(other)).unwrap();
@@ -652,7 +652,7 @@ fn another_schema_is_decided_by_the_image_id() {
     let dir = std::env::temp_dir().join(format!("kiseki-flash-schema-id-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fw.elf");
-    let elf = crate::image::tests::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH);
+    let elf = kiseki_uf2::test_elf::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH);
     let want = crate::image::image_id(&elf).unwrap().unwrap();
     std::fs::write(&path, &elf).unwrap();
     let t = Target {
@@ -727,18 +727,18 @@ fn an_image_without_a_usable_image_id_is_named() {
     code[16..24].copy_from_slice(&HASH.to_le_bytes());
     // As the firmware is built: `ImageId::UNSTAMPED`.
     code[24..28].copy_from_slice(&[0xff; 4]);
-    let unstamped = crate::image::tests::elf_with_symbols(
+    let unstamped = kiseki_uf2::test_elf::elf_with_symbols(
         &[(0x0800_2000, &code)],
         &[hash_sym, ("IMAGE_ID", 0x0800_2018, 4)],
     );
-    let malformed = crate::image::tests::elf_with_symbols(
+    let malformed = kiseki_uf2::test_elf::elf_with_symbols(
         &[(0x0800_2000, &code)],
         &[hash_sym, ("IMAGE_ID", 0x0800_2018, 8)],
     );
     for (what, elf) in [
         (
             "from before the image id",
-            crate::image::tests::firmware_elf(0x0800_2000, &[3u8; 256], HASH),
+            kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[3u8; 256], HASH),
         ),
         ("never stamped", unstamped),
         ("malformed, built here", malformed.clone()),
@@ -757,7 +757,7 @@ fn an_image_without_a_usable_image_id_is_named() {
     // A stamped image: no such line.
     std::fs::write(
         &path,
-        crate::image::tests::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH),
+        kiseki_uf2::test_elf::stamped_firmware_elf(0x0800_2000, &[3u8; 256], HASH),
     )
     .unwrap();
     let mut f = back();
@@ -1655,7 +1655,7 @@ fn prebuilt_image_is_checked_before_probe_rs() {
     let path = dir.join("other.elf");
     std::fs::write(
         &path,
-        crate::image::tests::firmware_elf(0x0800_2000, &[3u8; 256], 0x99),
+        kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[3u8; 256], 0x99),
     )
     .unwrap();
     let t = Target {
@@ -1695,8 +1695,8 @@ fn prebuilt_image_replaced_after_the_check_is_not_what_probe_rs_writes() {
     let dir = std::env::temp_dir().join(format!("kiseki-flash-replaced-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fw.elf");
-    let checked = crate::image::tests::firmware_elf(0x0800_2000, &[3u8; 256], HASH);
-    let other = crate::image::tests::firmware_elf(0x0800_2000, &[4u8; 256], 0x99);
+    let checked = kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[3u8; 256], HASH);
+    let other = kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[4u8; 256], 0x99);
     std::fs::write(&path, &checked).unwrap();
     let t = Target {
         prebuilt: true,
@@ -2230,7 +2230,7 @@ fn prebuilt_with_another_config_hash_comes_back_with_its_own() {
     let elf_hash = word_hash("STM32G0B1RE", LinkCode::Usb, 5);
     std::fs::write(
         &path,
-        crate::image::tests::firmware_elf(0x0800_2000, &[3u8; 256], elf_hash),
+        kiseki_uf2::test_elf::firmware_elf(0x0800_2000, &[3u8; 256], elf_hash),
     )
     .unwrap();
     let mut f = Fake::new("p-1");
@@ -2857,7 +2857,7 @@ fn probe_rs_is_refused_for_an_h750_image_ending_past_its_flash_map() {
         let path = dir.join(name);
         std::fs::write(
             &path,
-            crate::image::tests::firmware_elf(0x0800_0000, &vec![3u8; len], HASH),
+            kiseki_uf2::test_elf::firmware_elf(0x0800_0000, &vec![3u8; len], HASH),
         )
         .unwrap();
         Target {

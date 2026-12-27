@@ -583,8 +583,8 @@ share of its flash region ([chapter 11](11-build-system.md)).
 
 **The stack guards.** On the STM32F103 the stack sits below the statics,
 so an overflow faults instead of corrupting data.
-`fw/check-stack-frames.sh` runs inside `cargo fw build` on those images
-and fails the build when a stack frame is over its budget.
+The stack frame check (`kiseki-fwbuild`'s `frames.rs`) runs inside
+`cargo fw build` on those images and fails the build when a stack frame is over its budget.
 `fw/check-boot-stack.sh` checks the deepest call chain at boot against
 the image's stack.
 

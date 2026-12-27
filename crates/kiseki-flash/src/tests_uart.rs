@@ -148,7 +148,7 @@ impl UFake {
             answer: true,
             open_error: None,
             port_owner: None,
-            image_elf: crate::image::tests::elf(&[(START, &image())]),
+            image_elf: kiseki_uf2::test_elf::elf(&[(START, &image())]),
             klipper: crate::klipper_sim::KlipperBoard::new(
                 crate::klipper_sim::uart_dict(Some("Klipper"), "stm32f407xx", 250_000),
                 5,
@@ -968,7 +968,7 @@ fn a_daemon_holding_the_port_refuses_the_run() {
 
 fn prebuilt(hash: u64) -> (UFake, Target) {
     let mut f = UFake::new();
-    f.image_elf = crate::image::tests::firmware_elf(START, &image(), hash);
+    f.image_elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), hash);
     f.back_hash = hash;
     let t = Target {
         prebuilt: true,

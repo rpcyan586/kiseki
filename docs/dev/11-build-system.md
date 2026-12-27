@@ -60,6 +60,12 @@ of the Cargo registry. Panic locations embed source paths, so without it
 the image's size, and its margin under the size budget, would change with
 the checkout path.
 
+On Windows, where Cargo cannot start a shell script, `ks-fw` is the rustc
+wrapper itself (`crates/kiseki-fwbuild/src/windows.rs`). It also has build
+scripts and proc macros linked with the GNU toolchain's own `rust-lld`, and
+lets `llvm-ar` stand in for the toolchain's `dlltool`, which does not work
+by itself. So a build there needs nothing but Rust.
+
 A bare `cargo build` in `fw/` fails at once. The HAL is an optional
 dependency switched on by the chip feature, so without one only the build
 script's own dependencies compile, and the build script's first statement
@@ -151,8 +157,8 @@ from `kiseki_board::build_target`. Then `kiseki_fwbuild::run`:
    `cargo run`, so that `fw/.cargo/config.toml` is the only source of
    flags. It says so in one line when it removed any;
 3. stamps the image id into the ELF (`run::stamp`);
-4. on the STM32F103, runs the stack frame check
-   (`fw/check-stack-frames.sh`), and fails the build if it fails;
+4. on the STM32F103 and the STM32F042, runs the stack frame check
+   (`frames::check`), and fails the build if it fails;
 5. for the RP2040, writes the UF2 file beside the ELF with `kiseki-uf2`;
 6. prints the ELF's path and copies the image to `--out`.
 

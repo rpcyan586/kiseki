@@ -46,8 +46,8 @@
 # `fw/check-rp-ram.sh <elf>` (before another build overwrites the ELF), then `cargo fw clippy` if it has `clippy`. The stack frame check of the
 # images with the stack below the statics (every STM32F103 image, K-618)
 # is part of `cargo fw build` itself, so the build step fails on it; the
-# fixed steps run its self-test (fw/check-stack-frames-test.sh) and the one of
-# check-rp-ram.sh (fw/check-rp-ram-test.sh). All five
+# fixed steps run the self-test of check-rp-ram.sh
+# (fw/check-rp-ram-test.sh). The four
 # image guards find the LLVM tools on PATH or in the Rust toolchain
 # (fw/llvm-tools.sh).
 #
@@ -127,7 +127,6 @@ capture() {
 if [ ${#names[@]} -eq 0 ] && stage lint; then
     cd "$ROOT/fw"
     step cargo fmt --check
-    step sh "$ROOT/fw/check-stack-frames-test.sh"
     step sh "$ROOT/fw/check-rp-ram-test.sh"
 fi
 cd "$ROOT"

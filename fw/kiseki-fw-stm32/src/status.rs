@@ -572,7 +572,7 @@ fn stack_overflow_test_descend(depth: u32) -> (u32, u32) {
 /// with that address from its lowest word up, `LARGE_TEST_WRITTEN` counted
 /// after each word (checked in the image: the static's store, then an
 /// ascending loop of a word store and the count's store). Exempt from
-/// `fw/check-stack-frames.sh` by name: it exists only in that
+/// `crates/kiseki-fwbuild/src/frames.rs` by name: it exists only in that
 /// hardware-test image.
 #[cfg(feature = "stack-overflow-large-test")]
 #[inline(never)]

@@ -510,7 +510,7 @@ mod tests {
                 at += len as u32 + rnd(700) as u32;
             }
             let refs: Vec<(u32, &[u8])> = segs.iter().map(|(a, d)| (*a, d.as_slice())).collect();
-            let elf = crate::image::tests::elf(&refs);
+            let elf = kiseki_uf2::test_elf::elf(&refs);
             let img = crate::image::flat_binary(&elf, START, flash_end).unwrap();
             // block sizes that divide the simulated 2 KiB page
             let bs = [4u32, 8, 16, 32, 64][rnd(5) as usize];
@@ -566,7 +566,7 @@ mod tests {
                 (flash_end - 64 - tail, vec![rnd(256) as u8; 64]),
             ];
             let refs: Vec<(u32, &[u8])> = segs.iter().map(|(a, d)| (*a, d.as_slice())).collect();
-            let elf = crate::image::tests::elf(&refs);
+            let elf = kiseki_uf2::test_elf::elf(&refs);
             let img = crate::image::flat_binary(&elf, START, flash_end).unwrap();
             let fits = crate::katflow::check_extent(START, bs, img.len(), flash_end);
             let padded =

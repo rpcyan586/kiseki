@@ -21,7 +21,9 @@
 //! another machine and its images back (`build-request`, `build` of a
 //! request zip, `import`); [`daemon`] is the client of a printer daemon
 //! for `build --printer` and of [`listen`], the printer's side of `build
-//! --use-remote-builder`, for `remote-builder`.
+//! --use-remote-builder`, for `remote-builder`; [`builder`] is the building
+//! machine's side of all of them, the part that also runs on Windows.
+//! [`frames`] checks the stack frames of a linked image.
 
 // Output goes through kiseki-term or `write!` to a stream, never `print!`:
 // the macros panic on a closed pipe or a hangup (docs/development.md,
@@ -30,9 +32,12 @@
 
 pub mod args;
 pub mod board;
+pub mod builder;
 pub mod bundle;
 pub mod daemon;
+#[cfg(unix)]
 pub mod flash;
+pub mod frames;
 pub mod listen;
 pub mod plan;
 pub mod printer;
@@ -41,3 +46,5 @@ pub mod run;
 pub mod saved;
 pub mod source;
 pub mod testcfg;
+#[cfg(windows)]
+pub mod windows;

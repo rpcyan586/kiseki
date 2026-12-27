@@ -133,7 +133,7 @@ unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
 // 21, section 3.3, p. 50, and Table 5, p. 55; DS5319 Rev 20, Figure 11,
 // p. 34). Further down are the option bytes and the system memory, where
 // what a data write does is not documented: a frame larger than the gap
-// could write there first and run on. fw/check-stack-frames.sh keeps every
+// could write there first and run on. The stack frame check of `cargo fw` keeps every
 // frame of these images small enough that the first write below the SRAM
 // is in the gap (its header has the arithmetic); hwtest 363 (K-619)
 // measures the gap and the system memory on the part. Entering HardFault for that

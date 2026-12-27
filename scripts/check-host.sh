@@ -47,9 +47,11 @@ if [ "$lint" = 1 ]; then
     step cargo clippy --workspace --all-targets -- -D warnings
     step cargo build --release --target thumbv6m-none-eabi --target thumbv7m-none-eabi \
         -p kiseki-proto -p kiseki-motion-eval -p kiseki-link -p kiseki-fw-core
+    # The code of ks-fw that only Windows compiles (scripts/install.ps1).
+    step cargo clippy --target x86_64-pc-windows-gnu -p kiseki-fwbuild -- -D warnings
 fi
 if [ "$run_tests" = 0 ]; then
-    finish "lint: fmt, clippy, no_std"
+    finish "lint: fmt, clippy, no_std, ks-fw for Windows"
     exit 0
 fi
 

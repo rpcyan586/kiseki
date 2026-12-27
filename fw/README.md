@@ -1034,8 +1034,8 @@ load; their tick code is unchanged).
 
 **Stack frame check** (K-618). For a chip whose image has the stack below
 the statics (`kiseki_fw_support::chip::stack_below_statics`: the
-STM32F103), `cargo fw` runs `fw/check-stack-frames.sh` on the
-linked ELF and fails the build, and so `flash`, when it fails; `plan`
+STM32F103), `cargo fw` checks the stack frames of the
+linked ELF (`crates/kiseki-fwbuild/src/frames.rs`) and fails the build, and so `flash`, when it fails; `plan`
 says `checks: stack frames after the link`. It needs `llvm-objdump`,
 `llvm-nm` and `llvm-readobj`: on PATH or the Rust toolchain's
 (`rustup component add llvm-tools`); without them the build fails with
@@ -1189,7 +1189,7 @@ statics, and an overflow writes over them (K-97: stack paint). The
 STM32F103 links its stack at the bottom of RAM, below the statics (K-618,
 "Sovol Zero toolhead"): an overflow there leaves the SRAM and faults into
 the HardFault handler, as long as no frame jumps the 2032 reserved bytes
-below the SRAM (`cargo fw` runs `fw/check-stack-frames.sh` on every
+below the SRAM (`cargo fw` checks the frames of every
 image it links for those chips). The H7 links its stack in the DTCM,
 from the start of the motion statics (at the top of the DTCM) down to
 0x2000_0000 ("H7 memory", K-665). That is 117 024 B on the Zero main and
@@ -1340,7 +1340,7 @@ A new capture of an array or a struct by value can bring the copy back:
 on the F103 the frame check catches it.
 
 Two guards, neither covering the other's case:
-`fw/check-stack-frames.sh` (K-618, run by `cargo fw` on every F103
+the stack frame check (K-618, run by `cargo fw` on every F103
 image) fails any single frame over 1 536 bytes, so that an overflow
 always faults (the largest is `store`'s 1 232); `fw/check-boot-stack.sh`
 (run by `scripts/check-fw.sh` on every image; it checks the F103 ones)
@@ -3439,14 +3439,14 @@ cargo fw build --board sovol-zero-toolhead
   what a data write there does is not documented: if it is ignored, the
   function runs on with ROM bytes for locals and may write the statics
   through them. A function whose frame is larger than the gap can write
-  there first. So `cargo fw` runs `fw/check-stack-frames.sh` on
-  every image it links for a chip with this layout, and the build (and
+  there first. So `cargo fw` checks the stack frames
+  (`crates/kiseki-fwbuild/src/frames.rs`) of every image it links for a chip with this layout, and the build (and
   `flash`) fails when it fails (see "The build tool"): every frame,
   pushes plus SP adjustments, at most 1536 bytes, and at most 448 for a
   frame with an SP adjustment not preceded by a push (a leaf whose top is
   not written first); 1536 + 448 + 36 (an exception frame with its
-  alignment word) is within 2032, the reasoning is in the script's
-  header. An SP write the script cannot size (`mov sp`, `sub sp` by a
+  alignment word) is within 2032, the reasoning is in that
+  file's header. An SP write the check cannot size (`mov sp`, `sub sp` by a
   register not set right before) fails it, and so does a disassembly it
   cannot make sense of. It sizes frames, not call chains; the chains are
   `fw/check-boot-stack.sh`'s ("Three guards" below). On every F103 image
@@ -3455,9 +3455,8 @@ cargo fw build --board sovol-zero-toolhead
   (`fw/test-configs/f1-usb.kdl`,
   whose main task poll frame was 2 728 bytes until the tasks' future was
   built in place, "The tasks' future" above). The one exemption is the
-  large test frame below, in its own image. Its self-test is
-  `fw/check-stack-frames-test.sh` (run with `scripts/check-fw.sh`'s fixed
-  steps). An image flashed with `flash --elf FILE` is not checked
+  large test frame below, in its own image. Its tests are
+  `tests_frames.rs` beside it. An image flashed with `flash --elf FILE` is not checked
   (nothing is built): build it with
   `cargo fw`.
   **The floor.** The link fails when the statics leave less than 5 KiB of
@@ -3466,7 +3465,7 @@ cargo fw build --board sovol-zero-toolhead
   steady state with logging on, the deepest HAL handler and SysTick
   nested, so 5 KiB keeps about 800 bytes over them; the tightest image,
   the crankyfrank toolhead with logging on, has 5 616 bytes.
-  **Three guards.** `fw/check-stack-frames.sh` (`cargo fw`, F103
+  **Three guards.** The stack frame check (`cargo fw`, F103
   images): any single frame at most 1 536 bytes, so an overflow cannot
   jump the 2 032-byte reserved gap. `fw/check-boot-stack.sh`
   (`scripts/check-fw.sh`, every image, checks the F103 ones): each
@@ -3805,7 +3804,7 @@ cargo fw build --test-config fw/test-configs/sv08-main.kdl   # all six motors (b
   `sv08-main-precise-ring-groups.kdl`; the toolhead's ring image also
   fits (one motor, 16 steps per tick), the printer keeps burst there.
 * **Frames.** That image passes the stack frame check
-  (`check-stack-frames.sh`, budget 1 536 bytes): the largest frame is the
+  (budget 1 536 bytes): the largest frame is the
   boot step of the board halves (1 408 bytes, "Boot stack"). The driver
   lines reach the tasks through a static ("The tasks' future").
 * **The VE build check.** `fw/test-configs/f1-ve-usb-katapult.kdl` on
@@ -3990,8 +3989,8 @@ the 24 KiB behind it, and is built with the profile `release-tiny`
 (`opt-level = "z"`). The SRAM holds, from the bottom, the interrupt vectors'
 copy (the core has no vector offset register), the stack, the statics and
 Katapult's request word. The image sets its stack pointer itself, so a stack
-overflow runs away from the statics. `cargo fw` runs `check-stack-frames.sh`
-on the image, which also fails one that does not set the stack pointer.
+overflow runs away from the statics. `cargo fw` checks the stack frames
+of the image, which also fails one that does not set the stack pointer.
 
 The lowest 8 words of the stack are a guard. The loop checks them in every
 pass and stops when one has changed, and the watchdog then resets the chip.

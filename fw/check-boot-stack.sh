@@ -35,7 +35,7 @@
 # 1 576, rounded up to 1 600. SysTick starts only at the end of `install`,
 # so counting it over the whole boot is conservative. Raise MARGIN, with
 # the reason in the commit message, when the README's analysis shows a
-# deeper handler or SysTick; any single frame is `fw/check-stack-frames.sh`'s
+# deeper handler or SysTick; any single frame is `cargo fw`'s
 # (K-618, run by `cargo fw`), not this script's.
 set -eu
 if [ $# -ne 1 ]; then

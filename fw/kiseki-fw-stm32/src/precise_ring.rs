@@ -683,7 +683,7 @@ pub const LEAD: u32 = LEAD_TICKS * crate::motion::MOTION_TICK_TICKS;
 /// taken once by [`TimedOut::new`]. In `BoardHal` (which the boot builds
 /// on the stack and moves into `motion::MOTION`) it made the SV08 main
 /// board's boot frame 2.3 KiB, over the F103's frame budget
-/// (`fw/check-stack-frames.sh`); the other families keep it in
+/// (`crates/kiseki-fwbuild/src/frames.rs`); the other families keep it in
 /// `BoardHal` (the H7's in the DTCM with `MOTION`).
 #[cfg(chip_family = "f1")]
 static MERGER_CELL: static_cell::ConstStaticCell<RingMerger> =

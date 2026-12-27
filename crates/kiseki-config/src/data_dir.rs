@@ -76,7 +76,8 @@ pub fn candidates() -> Vec<PathBuf> {
 }
 
 /// The data directories of `$KISEKI_DATA`, `$XDG_DATA_HOME/kiseki` and
-/// `$HOME/.local/share/kiseki`, in that order, the unset ones left out and
+/// `$HOME/.local/share/kiseki` (Windows: `%LOCALAPPDATA%\kiseki`), in that
+/// order, the unset ones left out and
 /// each once. The first is the data directory; the others are where a
 /// process with less of this environment (a daemon under the systemd user
 /// manager, which reads no shell profile) would put it. A check that must
@@ -87,7 +88,11 @@ pub fn candidates_from(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     for d in [
         set(ENV),
         set("XDG_DATA_HOME").map(|d| d.join("kiseki")),
-        set("HOME").map(|h| h.join(".local/share/kiseki")),
+        if cfg!(windows) {
+            set("LOCALAPPDATA").map(|d| d.join("kiseki"))
+        } else {
+            set("HOME").map(|h| h.join(".local/share/kiseki"))
+        },
     ]
     .into_iter()
     .flatten()

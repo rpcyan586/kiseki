@@ -36,7 +36,7 @@ mod tests {
 
     fn elf_pages(segs: &[(u32, Vec<u8>)]) -> Vec<Page> {
         let refs: Vec<(u32, &[u8])> = segs.iter().map(|(a, d)| (*a, d.as_slice())).collect();
-        let elf = crate::image::tests::elf(&refs);
+        let elf = kiseki_uf2::test_elf::elf(&refs);
         kiseki_uf2::rp2040_pages(&elf).unwrap()
     }
 
@@ -214,7 +214,7 @@ mod tests {
         let contiguous = vec![(FLASH_BASE, vec![0x42u8; 10_000])];
         for segs in [sparse, contiguous] {
             let refs: Vec<(u32, &[u8])> = segs.iter().map(|(a, d)| (*a, d.as_slice())).collect();
-            let elf = crate::image::tests::elf(&refs);
+            let elf = kiseki_uf2::test_elf::elf(&refs);
             let (uf2, _) = kiseki_uf2::rp2040_uf2(&elf).unwrap();
             let old = vec![0x11u8; 64 * 1024];
             let mut a = SimRom::new(MIB2, &old);

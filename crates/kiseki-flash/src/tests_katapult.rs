@@ -154,7 +154,7 @@ impl KFake {
             extra: None,
             usb: Some("1-1.3".into()),
             back_hash: HASH,
-            image_elf: crate::image::tests::elf(&[(START, &image())]),
+            image_elf: kiseki_uf2::test_elf::elf(&[(START, &image())]),
             image_later: None,
             reads: std::cell::Cell::new(0),
             interactive: false,
@@ -756,7 +756,7 @@ fn connect_facts_mismatch_refuses_before_writing() {
 #[test]
 fn a_last_block_past_the_flash_end_is_refused_after_connect() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::elf(&[(START, &[1; 64]), (0x0807_fff0, &[2; 16])]);
+    f.image_elf = kiseki_uf2::test_elf::elf(&[(START, &[1; 64]), (0x0807_fff0, &[2; 16])]);
     f.s.borrow_mut().port.as_mut().unwrap().dev.info.block_size = 60;
     let e = run(&mut f).unwrap_err();
     assert_eq!(e.kind, ExitKind::Failed);
@@ -774,7 +774,7 @@ fn a_last_block_past_the_flash_end_is_refused_after_connect() {
 #[test]
 fn image_below_the_app_offset_is_refused_before_anything() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::elf(&[(0x0800_0000, &[1, 2, 3, 4])]);
+    f.image_elf = kiseki_uf2::test_elf::elf(&[(0x0800_0000, &[1, 2, 3, 4])]);
     let e = run(&mut f).unwrap_err();
     assert_eq!(e.kind, ExitKind::Refused);
     assert!(
@@ -1205,7 +1205,7 @@ fn an_interrupt_during_the_come_back_wait_ends_it() {
 #[test]
 fn an_image_past_the_window_is_refused_on_the_h723() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::elf(&[(0x0802_0000, &vec![0x5A; 386 * 1024])]);
+    f.image_elf = kiseki_uf2::test_elf::elf(&[(0x0802_0000, &vec![0x5A; 386 * 1024])]);
     kiseki_link::owner::private_lock_dir_for_tests();
     let mut t = target();
     t.chip = "STM32H723ZG".into();
@@ -1227,7 +1227,7 @@ fn an_image_past_the_window_is_refused_on_the_h723() {
 /// Katapult built for the whole chip (user decision 2026-12-05).
 #[test]
 fn an_image_inside_the_chips_flash_is_accepted_on_the_h723() {
-    let elf = crate::image::tests::elf(&[(0x0802_0000, &vec![0x5A; 130 * 1024])]);
+    let elf = kiseki_uf2::test_elf::elf(&[(0x0802_0000, &vec![0x5A; 130 * 1024])]);
     let mut t = target();
     t.chip = "STM32H723ZE".into();
     t.app_start = 0x0802_0000;
@@ -1257,7 +1257,7 @@ fn run_prebuilt(f: &mut KFake) -> Result<String, Failure> {
 #[test]
 fn prebuilt_image_flashes_and_comes_back() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::firmware_elf(START, &image(), HASH);
+    f.image_elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), HASH);
     let ok = run_prebuilt(&mut f).unwrap();
     assert!(ok.contains("ready as 'a'"), "{ok}");
     let mut want = image();
@@ -1269,7 +1269,7 @@ fn prebuilt_image_flashes_and_comes_back() {
 #[test]
 fn prebuilt_image_of_another_build_is_refused_before_anything() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::firmware_elf(START, &image(), 0xdead_beef);
+    f.image_elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), 0xdead_beef);
     let e = run_prebuilt(&mut f).unwrap_err();
     assert_eq!(e.kind, ExitKind::Refused);
     assert!(e.message.to_string().contains("0x00000000deadbeef"), "{e}");
@@ -1293,7 +1293,7 @@ fn prebuilt_image_without_identity_is_refused_before_anything() {
     assert!(f.log().is_empty(), "{:?}", f.log());
     // The right hash at the wrong address (another bootloader offset).
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::firmware_elf(0x0800_0000, &image(), HASH);
+    f.image_elf = kiseki_uf2::test_elf::firmware_elf(0x0800_0000, &image(), HASH);
     let e = run_prebuilt(&mut f).unwrap_err();
     assert_eq!(e.kind, ExitKind::Refused);
     assert!(
@@ -1309,9 +1309,9 @@ fn prebuilt_image_without_identity_is_refused_before_anything() {
 #[test]
 fn prebuilt_image_replaced_after_the_check_is_not_what_is_written() {
     let mut f = KFake::new();
-    f.image_elf = crate::image::tests::firmware_elf(START, &image(), HASH);
+    f.image_elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), HASH);
     let other: Vec<u8> = image().iter().map(|b| b ^ 0x5a).collect();
-    f.image_later = Some(crate::image::tests::firmware_elf(START, &other, HASH));
+    f.image_later = Some(kiseki_uf2::test_elf::firmware_elf(START, &other, HASH));
     let ok = run_prebuilt(&mut f).unwrap();
     assert!(ok.contains("ready as 'a'"), "{ok}");
     assert_eq!(f.reads.get(), 1);
@@ -1329,7 +1329,7 @@ fn prebuilt_image_with_overlapping_segments_is_refused_before_anything() {
     let mut f = KFake::new();
     let mut b = image();
     b[16..24].copy_from_slice(&HASH.to_le_bytes());
-    f.image_elf = crate::image::tests::elf_with_symbol(
+    f.image_elf = kiseki_uf2::test_elf::elf_with_symbol(
         &[(START, &b), (START + 16, &0xbadu64.to_le_bytes())],
         "IMAGE_BUILD_HASH",
         START + 16,
@@ -1348,7 +1348,7 @@ fn prebuilt_image_with_a_far_segment_is_refused_without_a_large_allocation() {
     let mut f = KFake::new();
     let mut b = image();
     b[16..24].copy_from_slice(&HASH.to_le_bytes());
-    f.image_elf = crate::image::tests::elf_with_symbol(
+    f.image_elf = kiseki_uf2::test_elf::elf_with_symbol(
         &[(START, &b), (0xFFFF_0000, &[1u8; 16])],
         "IMAGE_BUILD_HASH",
         START + 16,

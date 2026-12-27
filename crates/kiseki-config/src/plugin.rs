@@ -293,6 +293,19 @@ pub struct PluginConfig {
     pub origin: Origin,
 }
 
+/// Whether the file may be run, where the file system says so.
+fn executable(m: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        m.is_file()
+    }
+}
+
 impl PluginConfig {
     /// Whether `other` is the same plugin with the same options and
     /// manifest, wherever its nodes now stand in their files.
@@ -403,7 +416,6 @@ impl PluginConfig {
     /// tells. Looked at now; the config loads all the same, because it may
     /// be checked on another computer.
     pub fn exec_problem(&self) -> Option<String> {
-        use std::os::unix::fs::PermissionsExt as _;
         let p = self.exec_path()?;
         if !cfg!(target_os = "linux") {
             return Some("plugins run on Linux only".into());
@@ -411,7 +423,7 @@ impl PluginConfig {
         match std::fs::metadata(&p) {
             Err(e) => Some(format!("{}: {e}", p.display())),
             Ok(m) if !m.is_file() => Some(format!("{} is not a file", p.display())),
-            Ok(m) if m.permissions().mode() & 0o111 == 0 => {
+            Ok(m) if !executable(&m) => {
                 Some(format!("{} is not executable (chmod +x)", p.display()))
             }
             Ok(_) => None,

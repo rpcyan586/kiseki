@@ -33,6 +33,7 @@ signal-hook = "0.3.18"
 nusb = { version = "0.2.9", default-features = false }
 
 [dev-dependencies]
+kiseki-uf2 = { workspace = true, features = ["test-support"] }
 kiseki-sim = { workspace = true, features = ["serial"] }
 kiseki-thermal.workspace = true
 

@@ -320,7 +320,7 @@ impl CanEnv {
             interrupt_after_reset: false,
             interrupt_after_reboot: None,
             fail_after_reboot: None,
-            elf: crate::image::tests::elf(&[(START, &image())]),
+            elf: kiseki_uf2::test_elf::elf(&[(START, &image())]),
             elf_later: None,
             reads: std::cell::Cell::new(0),
             on_confirm: None,
@@ -886,7 +886,7 @@ fn image_id_is_checked_at_the_can_come_back() {
     let mut e = CanEnv::new(bench(&UID, true, Some(NEW)));
     let mut code = image();
     code.resize(code.len().max(28), 0x5a);
-    e.elf = crate::image::tests::stamped_firmware_elf(START, &code, NEW);
+    e.elf = kiseki_uf2::test_elf::stamped_firmware_elf(START, &code, NEW);
     let want = crate::image::image_id(&e.elf).unwrap().unwrap();
     let r = run_prebuilt(&mut e).unwrap_err();
     assert_eq!(r.kind, ExitKind::Failed);
@@ -909,7 +909,7 @@ fn image_id_is_checked_at_the_can_come_back() {
 fn another_schema_at_the_can_come_back_is_decided_by_the_image_id() {
     let mut code = image();
     code.resize(code.len().max(28), 0x5a);
-    let stamped = crate::image::tests::stamped_firmware_elf(START, &code, NEW);
+    let stamped = kiseki_uf2::test_elf::stamped_firmware_elf(START, &code, NEW);
     let want = crate::image::image_id(&stamped).unwrap().unwrap();
     let other = kiseki_proto::ImageId::from_u32(want.get() ^ 1);
     let on = |image_id: kiseki_proto::ImageId, elf: &[u8]| {
@@ -949,7 +949,7 @@ fn another_schema_at_the_can_come_back_is_decided_by_the_image_id() {
     // No image id in the image: K-505's message.
     let (r, _) = on(
         other,
-        &crate::image::tests::firmware_elf(START, &image(), NEW),
+        &kiseki_uf2::test_elf::firmware_elf(START, &image(), NEW),
     );
     let m = r.unwrap_err();
     assert_eq!(m.kind, ExitKind::Failed);
@@ -963,7 +963,7 @@ fn another_schema_at_the_can_come_back_is_decided_by_the_image_id() {
 #[test]
 fn prebuilt_image_flashes_by_the_computed_uuid() {
     let mut e = CanEnv::new(bench(&UID, true, Some(NEW)));
-    e.elf = crate::image::tests::firmware_elf(START, &image(), NEW);
+    e.elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), NEW);
     let r = run_prebuilt(&mut e);
     assert!(
         r.as_ref().is_ok_and(|m| m.contains("ready as 'tool'")),
@@ -983,7 +983,7 @@ fn prebuilt_image_of_another_device_is_refused_before_the_bus() {
     let mut e = CanEnv::new(bench(&UID, true, Some(NEW)));
     // The SKR's word (another board, flash size and link kind).
     let main = 0x015c_0944_0bad_0001;
-    e.elf = crate::image::tests::firmware_elf(START, &image(), main);
+    e.elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), main);
     let err = run_prebuilt(&mut e).unwrap_err();
     assert_eq!(err.kind, ExitKind::Refused);
     assert!(
@@ -1015,9 +1015,9 @@ fn prebuilt_image_of_another_device_is_refused_before_the_bus() {
 #[test]
 fn prebuilt_image_replaced_after_the_check_is_not_what_is_written() {
     let mut e = CanEnv::new(bench(&UID, true, Some(NEW)));
-    e.elf = crate::image::tests::firmware_elf(START, &image(), NEW);
+    e.elf = kiseki_uf2::test_elf::firmware_elf(START, &image(), NEW);
     let other: Vec<u8> = image().iter().map(|b| b ^ 0x5a).collect();
-    e.elf_later = Some(crate::image::tests::firmware_elf(START, &other, NEW));
+    e.elf_later = Some(kiseki_uf2::test_elf::firmware_elf(START, &other, NEW));
     let r = run_prebuilt(&mut e);
     assert!(r.is_ok(), "{r:?}");
     assert_eq!(e.reads.get(), 1);
