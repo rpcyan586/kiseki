@@ -1237,7 +1237,10 @@ impl Inner {
         min_us: f64,
         sampler: Option<&mut dyn MoveSampler>,
     ) -> Result<(TriggeredReport, Vec<usize>), TrigErr> {
-        if !matches!(cond, TriggerCondition::EddyProbe { .. }) {
+        if !matches!(
+            cond,
+            TriggerCondition::EddyProbe { .. } | TriggerCondition::EddyContact { .. }
+        ) {
             return self.run_triggered_now(motors, members, sensor, cond, min_us, sampler);
         }
         self.eddy_hold().map_err(TrigErr::Refused)?;
@@ -1329,7 +1332,9 @@ impl Inner {
                     min_ticks: (min_us * 1e-6 * rate).round() as u32,
                 }
             }
-            c @ (TriggerCondition::EddyProbe { .. } | TriggerCondition::LoadCell { .. }) => c,
+            c @ (TriggerCondition::EddyProbe { .. }
+            | TriggerCondition::EddyContact { .. }
+            | TriggerCondition::LoadCell { .. }) => c,
         };
         self.seq = self.seq.wrapping_add(1);
         let mv = TriggeredMove::new(

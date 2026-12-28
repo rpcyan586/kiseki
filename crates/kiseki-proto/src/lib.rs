@@ -1503,6 +1503,7 @@ pub enum TriggerCondition {
         /// Level that fires (true = high/active).
         level: bool,
         /// Minimum duration filter in device ticks.
+        #[serde(deserialize_with = "de_small")]
         min_ticks: u32,
     },
     /// Eddy-current probe threshold (`docs/eddy-probe.md`): `count`
@@ -1519,6 +1520,7 @@ pub enum TriggerCondition {
         /// Fire at or above `threshold` (true) or at or below it.
         above: bool,
         /// Raw 28-bit data threshold (`DATA` of SNOSCY9A Eq. 6).
+        #[serde(deserialize_with = "de_small")]
         threshold: u32,
         /// Consecutive samples needed (1..=16).
         count: u8,
@@ -1540,13 +1542,74 @@ pub enum TriggerCondition {
         /// Sign of the force that counts.
         direction: LoadCellDirection,
         /// Counts from `tare` (1..2^24).
+        #[serde(deserialize_with = "de_small")]
         threshold: u32,
         /// Force limit, counts from `tare` either way (above `threshold`,
         /// below 2^25).
+        #[serde(deserialize_with = "de_small")]
         limit: u32,
         /// Consecutive samples needed (1..=16).
         count: u8,
     },
+    /// The nozzle meets the bed, seen by an eddy probe (`docs/eddy-probe.md`
+    /// "Contact trigger"): the reading stops rising while Z goes on down. The
+    /// trigger tick is the tick of the sample that showed it. A move that
+    /// slows down looks the same: a trigger from then on is no contact, which
+    /// only the host can tell. While armed, any sample without a value
+    /// ([`EddyProbeReading::Far`] too) and no fresh sample within half the
+    /// probe's `stale_ticks` stop the group and latch a `StopMotion` fault,
+    /// as for `EddyProbe`. One can be armed per probe at a time.
+    ///
+    /// The raw 28-bit readings go through a band-pass filter, two sections in
+    /// series, each `y[n] = x[n] - x[n-2] - a1 y[n-1] - a2 y[n-2]`, at rest
+    /// at the latest reading when armed. The coefficients depend on the
+    /// probe's conversion rate, which the host knows; the device does not
+    /// check that they make a stable filter. The filter has no gain of its
+    /// own: its output is larger than its input, and `drop` is in that scale.
+    /// The fields are packed because this is the largest message that waits
+    /// in the motion core's command ring.
+    EddyContact {
+        /// EddyProbe index.
+        eddy_probe: u8,
+        /// The fall of the output from its last peak that triggers, in units
+        /// of 2^[`EDDY_CONTACT_DROP_SHIFT`] (at least 1).
+        #[serde(deserialize_with = "de_small")]
+        drop: u16,
+        /// Only a raw reading of at least this (below 2^28) can trigger:
+        /// before it the filter runs, and settles after the move's start.
+        #[serde(deserialize_with = "de_small")]
+        from: u32,
+        /// `a1` and `a2` of the first section ([`eddy_contact_pack`]).
+        #[serde(deserialize_with = "de_small")]
+        first: u32,
+        /// `a1` and `a2` of the second section.
+        #[serde(deserialize_with = "de_small")]
+        second: u32,
+    },
+}
+
+/// Fractional bits of the coefficients of [`TriggerCondition::EddyContact`].
+pub const EDDY_CONTACT_COEF_BITS: u32 = 14;
+/// The unit of `drop` in [`TriggerCondition::EddyContact`] is 2 to this.
+pub const EDDY_CONTACT_DROP_SHIFT: u32 = 6;
+
+/// A section's `a1` (low half) and `a2` as [`TriggerCondition::EddyContact`]
+/// has them, with [`EDDY_CONTACT_COEF_BITS`] fractional bits each.
+pub const fn eddy_contact_pack(a1: i16, a2: i16) -> u32 {
+    a1 as u16 as u32 | (a2 as u16 as u32) << 16
+}
+
+/// `a1` and `a2` out of [`eddy_contact_pack`].
+pub const fn eddy_contact_unpack(v: u32) -> (i16, i16) {
+    (v as i16, (v >> 16) as i16)
+}
+
+/// A number read out of line. serde reads every field in place, which for
+/// the numbers of [`TriggerCondition`] and the configuration messages costs
+/// several hundred bytes of flash. Not for messages of a running stream.
+#[inline(never)]
+fn de_small<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    T::deserialize(d)
 }
 
 /// Watch a trigger source for a stop group ([`TriggerArmEp`]).
@@ -1999,11 +2062,14 @@ pub struct EddyProbeConfig {
     /// Channel 0 or 1 (`CONFIG.ACTIVE_CHAN`).
     pub channel: u8,
     /// `RCOUNTx` (>= 0x0005, Table 9; > 8, Table 43).
+    #[serde(deserialize_with = "de_small")]
     pub rcount: u16,
     /// `SETTLECOUNTx` (> 3, Table 43).
+    #[serde(deserialize_with = "de_small")]
     pub settlecount: u16,
     /// `CLOCK_DIVIDERSx` (FIN_DIVIDER in 15:12, FREF_DIVIDER in 9:0, both
     /// nonzero, bits 11:10 zero; Table 21).
+    #[serde(deserialize_with = "de_small")]
     pub clock_dividers: u16,
     /// `IDRIVEx` code 0..=31 (`DRIVE_CURRENTx` 15:11, Table 30).
     pub idrive: u8,
@@ -2014,14 +2080,17 @@ pub struct EddyProbeConfig {
     /// Subtracted from the tick at which a conversion was read to give the
     /// sample's tick (the host's estimate of the conversion's mid-point
     /// age: half a conversion plus half a poll period).
+    #[serde(deserialize_with = "de_small")]
     pub sample_offset_ticks: u32,
     /// Largest age of the latest sample while a trigger on this eddy probe is
     /// armed, device ticks (>= 1 ms of ticks, < 2^31).
+    #[serde(deserialize_with = "de_small")]
     pub stale_ticks: u32,
     /// `STATUS` error bits (Table 25) that, alone, mark a conversion as
     /// "far from metal" ([`EddyProbeReading::Far`]) instead of an error. Only
     /// [`EDDY_PROBE_FAR_ALLOWED`] may be set (the device refuses anything else,
     /// [`EddyProbeError::BadParameter`]); 0 = every error bit is fatal.
+    #[serde(deserialize_with = "de_small")]
     pub far_status: u16,
 }
 
@@ -2979,10 +3048,13 @@ pub struct ThermalInfo {
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunawayRule {
     /// Duty (0..=65535) at or above which the window runs.
+    #[serde(deserialize_with = "de_small")]
     pub min_duty: u16,
     /// Window, ms (1 000..=600 000).
+    #[serde(deserialize_with = "de_small")]
     pub window_ms: u32,
     /// Required movement, raw units (>= 1).
+    #[serde(deserialize_with = "de_small")]
     pub min_rise: u16,
 }
 
@@ -3004,20 +3076,27 @@ pub struct HeaterConfig {
     /// for an NTC.
     pub rising: bool,
     /// Below: [`FaultCode::SensorRange`].
+    #[serde(deserialize_with = "de_small")]
     pub raw_min: u16,
     /// Above: [`FaultCode::SensorRange`].
+    #[serde(deserialize_with = "de_small")]
     pub raw_max: u16,
     /// At or hot-ward of it: [`FaultCode::OverTemp`]. Strictly inside
     /// `raw_min..raw_max`.
+    #[serde(deserialize_with = "de_small")]
     pub raw_hot: u16,
     /// Largest duty accepted (0..=65535); higher commands are cut.
+    #[serde(deserialize_with = "de_small")]
     pub max_duty: u16,
     /// Time-proportioning period, ms (10..=10 000).
+    #[serde(deserialize_with = "de_small")]
     pub pwm_period_ms: u16,
     /// Largest change between two reports, raw units (>= 1).
+    #[serde(deserialize_with = "de_small")]
     pub max_jump: u16,
     /// Reports with a bit-identical reading while on before
     /// [`FaultCode::SensorStuck`]; 0 = rule off.
+    #[serde(deserialize_with = "de_small")]
     pub stuck_reports: u16,
     /// Heating runaway rule.
     pub runaway: RunawayRule,
@@ -3097,6 +3176,7 @@ pub struct PwmConfig {
     /// Largest duty the output is ever driven at, 0..=65535 (the fan's or
     /// LED's `max-power`): every [`PwmSet`] and the link's duty are
     /// clamped to it. An output never configured has no cap.
+    #[serde(deserialize_with = "de_small")]
     pub max_duty: u16,
     /// Link. Refused ([`ThermalError::BadLimits`]) when it would hold the
     /// output at duty 0 (`duty` 0, or `max_duty` 0).
@@ -4710,6 +4790,18 @@ mod tests {
             alive_ticks: u32::MAX,
         };
         assert!(encode(&mut buf, TriggerArmEp::REQ_ID, 0, &a).unwrap() <= 20);
+        let a = TriggerArm {
+            condition: TriggerCondition::EddyContact {
+                eddy_probe: 255,
+                drop: u16::MAX,
+                from: u32::MAX,
+                first: u32::MAX,
+                second: u32::MAX,
+            },
+            ..a
+        };
+        // Header 3 + group 2 + condition 1 + 1 + 3 + 3 x 5 + alive 5.
+        assert!(encode(&mut buf, TriggerArmEp::REQ_ID, 0, &a).unwrap() <= 30);
         assert_eq!(
             EddyProbeReading::Data(0x0123_4567).value(),
             Some(0x0123_4567)

@@ -134,7 +134,7 @@ sensor wired to a mainboard input so the stop is local.
 | message | kind | body | worst size |
 |---|---|---|---|
 | `kiseki/group/join` | request -> `Result<(), GroupError>` | `GroupJoin { group: GroupRef { group, seq }, motors: u8 mask, keepalive_ticks: u32 }` | 11 B |
-| `kiseki/trigger/arm` | request -> `Result<ArmAck { tick }, GroupError>` | `TriggerArm { group, condition, alive_ticks: u32 }` | 18 B (20 B with a probe condition) |
+| `kiseki/trigger/arm` | request -> `Result<ArmAck { tick }, GroupError>` | `TriggerArm { group, condition, alive_ticks: u32 }` | 18 B (20 B with an eddy probe threshold, 30 B with a contact) |
 | `kiseki/group/disarm` | request -> `DisarmAck { triggered, stopped, max_lag }` | `GroupRef` | 5 B / 21 B |
 | `kiseki/group/list` | request -> `GroupList` | `()` | |
 | `kiseki/group/stop` | topic host -> device | `GroupRef` | 5 B (one CAN frame) |
@@ -147,11 +147,16 @@ sensor wired to a mainboard input so the stop is local.
   tick is the first tick of the run at `level` that lasted `min_ticks`, so
   debouncing does not move the reference. The trigger is watched from the
   arm on.
-- `TriggerCondition::Probe { probe, above, threshold, count }`: an eddy
+- `TriggerCondition::EddyProbe { eddy_probe, above, threshold, count }`: an eddy
   probe's raw DATA past a threshold for `count` consecutive samples, the
   trigger tick being the run's first sample; an error or stale sample
   while armed stops the group (`StopCause::EddyProbeFault`) and latches a
   `StopMotion` fault ([eddy-probe.md](eddy-probe.md)).
+- `TriggerCondition::EddyContact { eddy_probe, drop, from, first, second }`:
+  the nozzle meets the bed, seen by an eddy probe whose reading stops rising.
+  The trigger tick is that of the sample that showed it. Errors stop and
+  fault as for `EddyProbe`, and so does a "far" reading
+  ([eddy-probe.md](eddy-probe.md) "Contact trigger").
 - `TriggerCondition::LoadCell { load_cell, tare, direction, threshold,
   limit, count }`: the sampled-sensor threshold on a load cell. The
   filtered value (median of the last three readings) minus `tare`, signed

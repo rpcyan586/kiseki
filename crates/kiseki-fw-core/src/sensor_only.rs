@@ -22,8 +22,11 @@
 //! leaves through one non-generic function ([`SensorDevice::put`]).
 
 use crate::accel::{self, AccelState, PendingAccel};
+use crate::contact::ContactFilter;
 use crate::eddy_probe::{self, EddyProbeState, PendingEddyProbe};
-use crate::motion::{EddyProbeCheck, MAX_PARAM_TICKS, eddy_probe_check, eddy_probe_past};
+use crate::motion::{
+    EddyProbeCheck, MAX_PARAM_TICKS, eddy_probe_check, eddy_probe_past, split_contact,
+};
 use crate::sensor_codec::{Answers, Body, Publishes, Received, Refusal, heard, request};
 use crate::shared::EddyProbeSnap;
 use crate::*;
@@ -58,6 +61,10 @@ pub trait SensorAccel {
     const BATCH_MIN_TICKS: u32;
     /// The rates the link's bus share allows, by [`AccelRate`]'s index.
     const RATE_FITS: [bool; 3];
+    /// The image has the contact trigger (`TriggerCondition::EddyContact`);
+    /// one without it answers `NoSuchInput`. Decided here because the CAN
+    /// image with an accelerometer has no flash left for it.
+    const CONTACT: bool;
     /// The stream state.
     fn port(&mut self) -> Option<&mut AccelPort>;
 }
@@ -66,6 +73,7 @@ impl SensorAccel for () {
     const PRESENT: bool = false;
     const BATCH_MIN_TICKS: u32 = 1;
     const RATE_FITS: [bool; 3] = [false; 3];
+    const CONTACT: bool = true;
     fn port(&mut self) -> Option<&mut AccelPort> {
         None
     }
@@ -74,12 +82,15 @@ impl SensorAccel for () {
 /// One accelerometer on a device with `TICK_HZ` ticks a second and a link of
 /// `BIT_RATE` bit/s ([`Accelerometers::accel_bus_bit_rate`]: 0 for USB).
 /// Constants, because the chip this is for has no divider.
+/// `CONTACT`: [`SensorAccel::CONTACT`].
 /// The state is lent, so that it is never moved over a small stack.
 #[derive(Debug)]
-pub struct SensorAccelPort<'a, const TICK_HZ: u32, const BIT_RATE: u32>(pub &'a mut AccelPort);
+pub struct SensorAccelPort<'a, const TICK_HZ: u32, const BIT_RATE: u32, const CONTACT: bool>(
+    pub &'a mut AccelPort,
+);
 
-impl<const TICK_HZ: u32, const BIT_RATE: u32> SensorAccel
-    for SensorAccelPort<'_, TICK_HZ, BIT_RATE>
+impl<const TICK_HZ: u32, const BIT_RATE: u32, const CONTACT: bool> SensorAccel
+    for SensorAccelPort<'_, TICK_HZ, BIT_RATE, CONTACT>
 {
     const PRESENT: bool = true;
     const BATCH_MIN_TICKS: u32 = accel::const_batch_min_ticks(TICK_HZ, BIT_RATE);
@@ -88,14 +99,17 @@ impl<const TICK_HZ: u32, const BIT_RATE: u32> SensorAccel
         accel_rate_fits(AccelRate::Hz1600, BIT_RATE),
         accel_rate_fits(AccelRate::Hz3200, BIT_RATE),
     ];
+    const CONTACT: bool = CONTACT;
     fn port(&mut self) -> Option<&mut AccelPort> {
         Some(self.0)
     }
 }
 
-/// An armed trigger (the only kind this device has).
+/// An armed trigger on the eddy probe.
 #[derive(Debug, Clone, Copy)]
 struct Armed {
+    /// The contact filter judges the samples, not the threshold.
+    contact: bool,
     above: bool,
     threshold: u32,
     count: u8,
@@ -128,6 +142,8 @@ pub struct SensorDevice<A = ()> {
     eddy: EddyProbeState,
     job: Option<PendingEddyProbe>,
     accel: A,
+    /// The filter of the contact trigger.
+    contact: ContactFilter,
     slots: [Option<Slot>; MAX_GROUPS],
     fault: Option<Fault>,
     locked_out: bool,
@@ -189,6 +205,7 @@ impl<A: SensorAccel> SensorDevice<A> {
             eddy: EddyProbeState::new(),
             job: None,
             accel,
+            contact: ContactFilter::IDLE,
             slots: [None; MAX_GROUPS],
             fault: None,
             locked_out: false,
@@ -892,12 +909,17 @@ impl<A: SensorAccel> SensorDevice<A> {
         if r.alive_ticks > MAX_PARAM_TICKS || (r.alive_ticks > 0 && r.alive_ticks < self.ms) {
             return Err(GroupError::BadParameter);
         }
+        let (condition, contact) = if A::CONTACT {
+            split_contact(r.condition)
+        } else {
+            (r.condition, None)
+        };
         let TriggerCondition::EddyProbe {
             eddy_probe: 0,
             above,
             threshold,
             count,
-        } = r.condition
+        } = condition
         else {
             return Err(GroupError::NoSuchInput);
         };
@@ -909,7 +931,7 @@ impl<A: SensorAccel> SensorDevice<A> {
             return Err(GroupError::EddyProbeNotReady);
         };
         let v = match s.reading {
-            EddyProbeReading::Far(_) => None,
+            EddyProbeReading::Far(_) if contact.is_none() => None,
             r => Some(r.value().ok_or(GroupError::EddyProbeNotReady)?),
         };
         let age = tick_diff(now, s.tick);
@@ -918,6 +940,19 @@ impl<A: SensorAccel> SensorDevice<A> {
         }
         if v.is_some_and(|v| eddy_probe_past(v, above, threshold)) {
             return Err(GroupError::AlreadyTriggered);
+        }
+        if let Some(c) = contact {
+            // The probe has one filter. Refused below, the arming leaves one
+            // that nothing runs.
+            if self
+                .slots
+                .iter()
+                .flatten()
+                .any(|g| g.trigger.is_some_and(|t| t.contact && t.fired.is_none()))
+            {
+                return Err(GroupError::AlreadyArmed);
+            }
+            self.contact.start(c, v.unwrap_or(0));
         }
         let i = self
             .slots
@@ -937,6 +972,7 @@ impl<A: SensorAccel> SensorDevice<A> {
         *slot = Some(Slot {
             id: r.group,
             trigger: Some(Armed {
+                contact: contact.is_some(),
                 above,
                 threshold,
                 count,
@@ -974,7 +1010,8 @@ impl<A: SensorAccel> SensorDevice<A> {
         let Some(t) = g.trigger.as_mut() else { return };
         let mut fault = None;
         if t.fired.is_none() {
-            match eddy_probe_check(Some(&st), now, t.above, t.threshold, &mut t.seen) {
+            let filter = (A::CONTACT && t.contact).then_some(&mut self.contact);
+            match eddy_probe_check(Some(&st), now, t.above, t.threshold, filter, &mut t.seen) {
                 EddyProbeCheck::Nothing => {}
                 EddyProbeCheck::Below => t.run = 0,
                 EddyProbeCheck::Past(tick) => {

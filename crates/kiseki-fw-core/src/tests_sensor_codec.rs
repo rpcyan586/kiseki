@@ -393,7 +393,7 @@ fn the_identity_reply_is_the_full_devices() {
     }
 }
 
-fn accel() -> crate::sensor_only::SensorAccelPort<'static, 1_000_000, 0> {
+fn accel() -> crate::sensor_only::SensorAccelPort<'static, 1_000_000, 0, true> {
     crate::sensor_only::SensorAccelPort(std::boxed::Box::leak(std::boxed::Box::new(
         AccelPort::new(),
     )))

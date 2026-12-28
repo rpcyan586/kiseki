@@ -1,6 +1,6 @@
 # Eddy probe: tap
 
-Status: not built. The eddy probe as it is today is described in
+Status: partly built (section 8). The eddy probe as it is today is described in
 [eddy-probe.md](../eddy-probe.md), the load cell, whose contact descents
 this builds on, in [load-cell.md](../load-cell.md), and the triggered
 moves in [triggered-stops.md](../triggered-stops.md).
@@ -82,6 +82,7 @@ eddy-probe "probe" {
         lift-speed 1
         start-height 3
         max-press 0.25
+        sensitivity 800
         samples 3
         max-samples 5
         tolerance 0.02
@@ -91,9 +92,10 @@ eddy-probe "probe" {
 }
 ```
 
-`tap` turns the method on; every setting in it has a default. The
-trigger's sensitivity joins them once its form is chosen (section 5).
+`tap` turns the method on; every setting in it has a default.
 
+* `sensitivity`: the fall of the filtered signal that counts as the
+  contact, in Hz (section 5).
 * `max-press`: how far below the expected contact a tap may go.
 * `tolerance`: how far apart the `samples` taps used may lie. A run takes
   up to `max-samples` taps until that many agree, and uses their mean.
@@ -154,30 +156,15 @@ machine fault leaves Z where it stopped.
 
 ## 5. The contact trigger
 
-A new `TriggerCondition` in `kiseki-proto`, evaluated in `kiseki-fw-core`
-for each new reading. It works on the raw data in integers, because
-neither the RP2040 nor the STM32F103 has a floating-point unit. A sensor
-error or a stale reading stops the group and faults, as with the present
-eddy trigger.
+Built: [eddy-probe.md](../eddy-probe.md) "Contact trigger". The `tap` block
+gains `sensitivity`, the fall in Hz that fires, 800 by default.
 
-There are two candidates:
+The tap has to do two things with it:
 
-* **Filter**: a 5 to 25 Hz band-pass; it fires when the filtered signal
-  has fallen from its last peak by a threshold in Hz.
-* **Slope**: it fires when the signal's rise over a few readings drops
-  below a fraction of its recent largest rise. It adapts to the coil, its
-  mounting height and the speed by itself.
-
-A model with the simulator's coil at 250 readings per second gives a
-press of 0.03 to 0.15 mm when either fires at 3 mm/s, depending on how
-soft the contact is. The host relay adds about 0.06 mm. At 1 mm/s the
-filter with a fixed threshold misses weak or soft contacts, and the slope
-fires early with 30 Hz of noise. The model does not know a real frame's
-vibration, so recordings of real descents decide (section 8).
-
-The wire change alters `SCHEMA_HASH`: every board has to be flashed again.
-The sensor-only STM32F042 firmware has a codec written by hand, which must
-learn the message or refuse it.
+* choose the reading it looks from, `from`: at a height the descent reaches
+  at least 0.3 s after its start, and on the Sovol Zero below the height of
+  its 6 MHz reading;
+* take a trigger that comes while the descent slows down as no contact.
 
 ## 6. The correction after a homing tap
 
@@ -215,10 +202,10 @@ starts in this order: level, tap, mesh.
    flexes, seen by the eddy probe. The lift fit, tested on readings from
    that model. Built: `docs/eddy-probe.md`, "Lift-off fit" and
    "Simulator".
-2. **Recordings.** Bounded touches on the Ender 3 and the Sovol Zero,
-   with descent and lift recorded and somebody watching. They choose the
-   trigger and the defaults.
-3. **Trigger.** Wire, `kiseki-fw-core`, every image.
+2. **Recordings.** Bounded touches on the Sovol Zero, with descent and lift
+   recorded. They chose the trigger and the defaults in section 3. No other
+   printer was recorded, so the 800 Hz are known to fit one coil only.
+3. **Trigger.** Built.
 4. **Homing.** The tap, `HOME_AXIS`, the `tap` block, `random-distance`
    and the reference point that follows the last homing.
 5. **Probing.** `PROBE` with `last`, and `METHOD` on the procedures.

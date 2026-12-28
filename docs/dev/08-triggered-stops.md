@@ -93,6 +93,11 @@ A trigger condition (`TriggerCondition` in `kiseki-proto`) is one of:
   so the debounce filter does not move the reference.
 * `EddyProbe { eddy_probe, above, threshold, count }`: the eddy probe's
   raw reading past a raw threshold for a number of consecutive samples.
+* `EddyContact { eddy_probe, drop, from, first, second }`: the eddy probe's
+  reading stops rising because the nozzle has met the bed. No command uses
+  it yet.
+* `LoadCell { load_cell, tare, direction, threshold, limit, count }`: a load
+  cell's filtered force past a threshold.
 
 ### Three paths to the motors
 

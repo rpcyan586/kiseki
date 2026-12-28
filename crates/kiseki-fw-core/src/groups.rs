@@ -23,8 +23,12 @@ pub(crate) enum Watch {
     },
     /// EddyProbe samples past `threshold`, `count` in a row; `run` = samples
     /// of the current run, `seen` = eddy probe sample counter last evaluated.
+    /// With `contact` the probe's contact filter judges the samples instead
+    /// of the threshold. The filter is in the motion core, not here: a group
+    /// is copied every tick.
     EddyProbe {
         eddy_probe: u8,
+        contact: bool,
         above: bool,
         threshold: u32,
         count: u8,
@@ -104,5 +108,17 @@ impl Group {
             alive_due: false,
             max_lag: 0,
         }
+    }
+
+    /// Its trigger still runs an eddy probe's contact filter.
+    pub(crate) fn runs_contact(&self) -> bool {
+        matches!(
+            self.trigger,
+            Some(Trigger {
+                watch: Watch::EddyProbe { contact: true, .. },
+                fired: None,
+                ..
+            })
+        )
     }
 }

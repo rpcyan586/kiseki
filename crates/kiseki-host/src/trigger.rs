@@ -802,7 +802,9 @@ where
         // the lag at the motion tick that saw it.
         let eddy = matches!(
             mv.trigger.condition,
-            TriggerCondition::EddyProbe { .. } | TriggerCondition::LoadCell { .. }
+            TriggerCondition::EddyProbe { .. }
+                | TriggerCondition::EddyContact { .. }
+                | TriggerCondition::LoadCell { .. }
         );
         // The sensor's own device counts too when other devices carry
         // motors: its stamp is shifted by its own lag, and the on-time

@@ -13,6 +13,7 @@
 //! forwards here are answered here (into the same outbox).
 
 use crate::Queued;
+use crate::contact::{ContactFilter, ContactParams};
 use crate::groups::{Group, Trigger, Watch};
 use crate::load_cell::{
     self, LoadCellCheck, LoadCellSnap, LoadCellTrigger, LoadCells, MAX_LOAD_CELLS,
@@ -220,6 +221,8 @@ pub struct MotionCore<const M: usize, const Q: usize, const P: usize> {
     seen_l: StopSeen,
     /// Last consistent copy of each eddy probe cell.
     eddy_probes: [EddyProbeSnap; MAX_EDDY_PROBES],
+    /// The filter of each eddy probe's contact trigger.
+    contacts: [ContactFilter; MAX_EDDY_PROBES],
     /// Last consistent copy of each load-cell cell.
     load_cells: [LoadCellSnap; MAX_LOAD_CELLS],
     /// Segments started (wrapping; statistics only).
@@ -270,6 +273,7 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
             seen_h: StopSeen::ZERO,
             seen_l: StopSeen::ZERO,
             eddy_probes: const { [EddyProbeSnap::EMPTY; MAX_EDDY_PROBES] },
+            contacts: const { [ContactFilter::IDLE; MAX_EDDY_PROBES] },
             load_cells: const { [LoadCellSnap::EMPTY; MAX_LOAD_CELLS] },
             starts: 0,
             start_pops: 0,
@@ -1321,7 +1325,8 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
             return Err(GroupError::BadParameter);
         }
         let now = hal.now();
-        let watch = match r.condition {
+        let (condition, contact) = split_contact(r.condition);
+        let watch = match condition {
             TriggerCondition::Digital {
                 input,
                 level,
@@ -1363,7 +1368,7 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                 let stale = st.stale_ticks.ok_or(GroupError::EddyProbeNotReady)?;
                 let s = st.latest.ok_or(GroupError::EddyProbeNotReady)?;
                 let v = match s.reading {
-                    EddyProbeReading::Far(_) => None,
+                    EddyProbeReading::Far(_) if contact.is_none() => None,
                     r => Some(r.value().ok_or(GroupError::EddyProbeNotReady)?),
                 };
                 let age = tick_diff(now, s.tick);
@@ -1373,8 +1378,22 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                 if v.is_some_and(|v| eddy_probe_past(v, above, threshold)) {
                     return Err(GroupError::AlreadyTriggered);
                 }
+                if let Some(c) = contact {
+                    // The probe has one filter. Refused below, the arming
+                    // leaves one that nothing runs.
+                    for g in &self.groups {
+                        if g.as_ref().is_some_and(Group::runs_contact) {
+                            return Err(GroupError::AlreadyArmed);
+                        }
+                    }
+                    self.contacts
+                        .get_mut(usize::from(eddy_probe))
+                        .ok_or(GroupError::NoSuchInput)?
+                        .start(c, v.unwrap_or(0));
+                }
                 Watch::EddyProbe {
                     eddy_probe,
+                    contact: contact.is_some(),
                     above,
                     threshold,
                     count,
@@ -1382,6 +1401,8 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                     seen: st.seq,
                 }
             }
+            // `split_contact` leaves none.
+            TriggerCondition::EddyContact { .. } => return Err(GroupError::NoSuchInput),
             TriggerCondition::LoadCell {
                 load_cell,
                 tare,
@@ -1878,6 +1899,7 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                         }
                         Watch::EddyProbe {
                             eddy_probe,
+                            contact,
                             above,
                             threshold,
                             count,
@@ -1896,7 +1918,19 @@ impl<const M: usize, const Q: usize, const P: usize> MotionCore<M, Q, P> {
                                     None => None,
                                 }
                             };
-                            match eddy_probe_check(snap.as_ref(), now, *above, *threshold, seen) {
+                            let filter = if H::EDDY_PROBE && *contact {
+                                self.contacts.get_mut(usize::from(*eddy_probe))
+                            } else {
+                                None
+                            };
+                            match eddy_probe_check(
+                                snap.as_ref(),
+                                now,
+                                *above,
+                                *threshold,
+                                filter,
+                                seen,
+                            ) {
                                 EddyProbeCheck::Nothing => {}
                                 EddyProbeCheck::Below => {
                                     *run = 0;
@@ -2288,6 +2322,36 @@ pub(crate) fn eddy_probe_past(v: u32, above: bool, threshold: u32) -> bool {
     }
 }
 
+/// The contact trigger is an eddy probe trigger whose threshold is the
+/// reading it looks from: armed by the same checks, watched by the same code.
+/// Only a new sample is judged by the filter, whose parameters are the second
+/// value.
+pub(crate) fn split_contact(c: TriggerCondition) -> (TriggerCondition, Option<ContactParams>) {
+    match c {
+        TriggerCondition::EddyContact {
+            eddy_probe,
+            drop,
+            from,
+            first,
+            second,
+        } => (
+            TriggerCondition::EddyProbe {
+                eddy_probe,
+                above: true,
+                threshold: from,
+                // 0 is refused, as is a fall of 0.
+                count: u8::from(drop != 0),
+            },
+            Some(ContactParams {
+                drop,
+                first,
+                second,
+            }),
+        ),
+        c => (c, None),
+    }
+}
+
 pub(crate) enum EddyProbeCheck {
     Nothing,
     Below,
@@ -2300,6 +2364,7 @@ pub(crate) fn eddy_probe_check(
     now: Tick,
     above: bool,
     threshold: u32,
+    filter: Option<&mut ContactFilter>,
     seen: &mut u32,
 ) -> EddyProbeCheck {
     let Some(st) = st else {
@@ -2308,13 +2373,26 @@ pub(crate) fn eddy_probe_check(
     let (Some(stale), Some(s)) = (st.stale_ticks, st.latest) else {
         return EddyProbeCheck::Fault(FaultCode::EddyProbeError, u32::MAX);
     };
+    // A gap in the readings can hide a contact from the filter, or look like
+    // one, so the contact trigger allows half the time: at 250 conversions a
+    // second one missed reading, not two.
+    let stale = if filter.is_some() { stale / 2 } else { stale };
     if st.seq != *seen {
         *seen = st.seq;
-        if let EddyProbeReading::Far(_) = s.reading {
+        // "Far" is an error to the contact trigger: the coil is within a few
+        // mm of the bed.
+        if let (EddyProbeReading::Far(_), None) = (s.reading, &filter) {
             return EddyProbeCheck::Below;
         }
         return match s.reading.value() {
-            Some(v) if eddy_probe_past(v, above, threshold) => EddyProbeCheck::Past(s.tick),
+            Some(v)
+                if match filter {
+                    Some(f) => f.step(v, threshold),
+                    None => eddy_probe_past(v, above, threshold),
+                } =>
+            {
+                EddyProbeCheck::Past(s.tick)
+            }
             Some(_) => EddyProbeCheck::Below,
             None => EddyProbeCheck::Fault(FaultCode::EddyProbeError, s.reading.code()),
         };

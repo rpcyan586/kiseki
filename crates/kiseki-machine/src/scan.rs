@@ -647,15 +647,9 @@ mod lift_tests {
 
     const BED_Z: f64 = 0.37;
 
-    /// Lower the nozzle to `press` mm below the bed (negative: above it),
-    /// lift it by 1 mm at 1 mm/s with the eddy stream on, and fit. The coil
-    /// sits 20 mm beside the nozzle over a bed that falls away towards it.
-    /// The fit, the toolhead Z at which the nozzle met the bed, and the
-    /// lowest nozzle gap recorded.
-    fn lift(
-        contact: SimNozzleContact,
-        press: f64,
-    ) -> (Result<LiftContact, LiftFitError>, f64, f64) {
+    /// A printer over a bed at [`BED_Z`]. The coil sits 20 mm beside the
+    /// nozzle over a bed that falls away towards it.
+    fn printer(contact: SimNozzleContact) -> (SimPrinter, Machine) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut cfg = with_model_calibration(
             PrinterConfig::load(
@@ -680,6 +674,18 @@ mod lift_tests {
         let (sim, links) = SimPrinter::spawn(&cfg, &so).unwrap();
         let m = Machine::start(cfg, links, Default::default()).unwrap();
         m.enable().unwrap();
+        (sim, m)
+    }
+
+    /// Lower the nozzle to `press` mm below the bed (negative: above it),
+    /// lift it by 1 mm at 1 mm/s with the eddy stream on, and fit.
+    /// The fit, the toolhead Z at which the nozzle met the bed, and the
+    /// lowest nozzle gap recorded.
+    fn lift(
+        contact: SimNozzleContact,
+        press: f64,
+    ) -> (Result<LiftContact, LiftFitError>, f64, f64) {
+        let (sim, m) = printer(contact);
         let down = sim.nozzle_gap().unwrap() + press;
         m.force_move([None, None, Some(-down)], None).unwrap();
 
@@ -735,6 +741,57 @@ mod lift_tests {
             // The crash check sees the commanded press.
             assert!((lowest + 0.15).abs() < 0.005, "{lowest}");
         }
+    }
+
+    /// The contact trigger stops Z at the bed: a descent at 3 mm/s from 2 mm
+    /// above it, planned to end `beyond` mm below it. The outcome, and how
+    /// deep the nozzle got (negative: it stayed above).
+    fn descend(contact: SimNozzleContact, beyond: f64) -> (Outcome, f64) {
+        let (sim, m) = printer(contact);
+        let gap = sim.nozzle_gap().unwrap();
+        m.force_move([None, None, Some(2.0 - gap)], None).unwrap();
+        let mut g = lock(&m.inner);
+        let from = g.toolhead().unwrap();
+        let (sensor, look_from, drop, rate) = {
+            let p = g.eddy_probe.as_ref().unwrap();
+            let f = p.map.as_ref().unwrap().freq_at(1.0).unwrap();
+            let hz = p.cfg.freq_of_data(1 << 27) / f64::from(1u32 << 27);
+            (
+                p.cfg.device,
+                p.cfg.data_of_freq(f),
+                (800.0 / hz).round() as u32,
+                1.0 / p.cfg.conversion_s(),
+            )
+        };
+        let plan = g
+            .plan_guarded([from[0], from[1], from[2] - 2.0 - beyond], 3.0, None)
+            .unwrap()
+            .unwrap();
+        let cond = kiseki_host::contact::contact_trigger(0, rate, look_from, drop).unwrap();
+        let mut scan = RowScan::new(sensor);
+        let Ok((rep, _)) = g.run_scanned(&plan, sensor, cond, &mut scan) else {
+            panic!("the descent failed");
+        };
+        (rep.outcome, -sim.min_nozzle_gap())
+    }
+
+    #[test]
+    fn the_contact_trigger_stops_a_descent_at_the_bed() {
+        let soft = |share, knee_mm| SimNozzleContact { share, knee_mm };
+        for contact in [SimNozzleContact::default(), soft(0.2, 0.05)] {
+            let (outcome, pressed) = descend(contact, 0.4);
+            println!("{contact:?}: {outcome:?}, pressed {pressed:.3} mm");
+            assert!(matches!(outcome, Outcome::Triggered), "{outcome:?}");
+            assert!((0.0..0.25).contains(&pressed), "{contact:?}: {pressed}");
+        }
+        // It ends above the bed. Coming to rest looks like a contact too, so
+        // the trigger may fire then, but not before: the nozzle gets there.
+        let (outcome, pressed) = descend(SimNozzleContact::default(), -0.1);
+        assert!(
+            matches!(outcome, Outcome::NotTriggered | Outcome::Triggered),
+            "{outcome:?}"
+        );
+        assert!((-0.115..-0.09).contains(&pressed), "{pressed}");
     }
 
     #[test]

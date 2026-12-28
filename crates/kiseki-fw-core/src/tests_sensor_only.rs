@@ -26,7 +26,7 @@ fn mock(now: Tick) -> Mock {
     Mock(now, AccelPort::new())
 }
 
-fn accel_port() -> SensorAccelPort<'static, HZ, BITS> {
+fn accel_port() -> SensorAccelPort<'static, HZ, BITS, true> {
     SensorAccelPort(Box::leak(Box::new(AccelPort::new())))
 }
 impl Clock for Mock {
@@ -157,7 +157,7 @@ fn msg<T: Serialize>(key: WireKey, b: &T) -> Vec<u8> {
 
 struct Pair {
     full: Device<Mock, 0, 2, 0>,
-    small: SensorDevice<SensorAccelPort<'static, HZ, BITS>>,
+    small: SensorDevice<SensorAccelPort<'static, HZ, BITS, true>>,
     now: Tick,
     fo: Out,
     so: Out,
@@ -317,6 +317,25 @@ impl Pair {
                 alive_ticks,
             },
         )
+    }
+
+    fn arm_contact(&mut self, group: u8, seq: u8, condition: TriggerCondition) -> ArmResult {
+        self.ask(
+            TriggerArmEp::REQ_ID,
+            &TriggerArm {
+                group: GroupRef { group, seq },
+                condition,
+                alive_ticks: 0,
+            },
+        )
+    }
+
+    /// A reading every 4 ms.
+    fn reading(&mut self, v: u32) {
+        for _ in 0..3 {
+            self.pass(None);
+        }
+        self.pass(DATA(v));
     }
 
     fn sent(&self, key: WireKey) -> usize {
@@ -564,6 +583,211 @@ fn a_lock_out_refuses_everything_and_is_said_again() {
     assert_eq!(p.small.fault(), Some(f));
 }
 
+/// The contact trigger at 249.98 readings a second (`kiseki_host::contact`
+/// pins the same coefficients) and a fall of 800 Hz on a probe with a 12 MHz
+/// reference and a FIN divider of 4.
+fn contact(from: u32, drop: u16) -> TriggerCondition {
+    TriggerCondition::EddyContact {
+        eddy_probe: 0,
+        drop,
+        from,
+        first: eddy_contact_pack(-30228, 14152),
+        second: eddy_contact_pack(-21786, 9328),
+    }
+}
+const HZ_800: u16 = 1515;
+
+/// Descents recorded on a Sovol Zero, cold and with a hot bed, at 1, 3 and 5
+/// mm/s, with and without a contact. One crosses the readings around 6 MHz,
+/// where the probe stands still for a moment (docs/eddy-probe.md, "Contact
+/// trigger"). Whatever the reading it looks from, the trigger fires pressed
+/// by less than 0.1 mm, and never above the bed.
+#[test]
+fn recorded_descents_fire_at_the_contact_and_not_above_the_bed() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../data/test-data/eddy-descents"
+    );
+    let (mut touched, mut free) = (0, 0);
+    for f in std::fs::read_dir(dir).unwrap() {
+        let f = f.unwrap().path();
+        let text = std::fs::read_to_string(&f).unwrap();
+        let head = |k: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix("# ")?.strip_prefix(k)?.strip_prefix('='))
+                .unwrap()
+        };
+        let bed: Option<f64> = head("contact").parse().ok();
+        let rows: Vec<(f64, u32)> = text
+            .lines()
+            .filter_map(|l| l.split_once(','))
+            .filter_map(|(z, v)| Some((z.parse().ok()?, v.parse().ok()?)))
+            .collect();
+        for from_z in [1.4, 0.5] {
+            let from = rows.iter().find(|r| r.0 <= from_z).unwrap().1;
+            let mut p = Pair::new(0);
+            p.configure();
+            p.reading(rows[0].1);
+            p.arm_contact(1, 1, contact(from, HZ_800)).unwrap();
+            let fired = rows[1..].iter().find(|r| {
+                p.reading(r.1);
+                p.sent(TriggeredTopic::TOPIC_ID) > 0
+            });
+            let pressed = fired.map(|r| bed.unwrap_or(f64::NAN) - r.0);
+            std::println!("{:?} from {from_z}: {pressed:?}", f.file_name().unwrap());
+            assert_eq!(p.sent(FaultTopic::TOPIC_ID), 0);
+            match bed {
+                Some(_) => {
+                    assert!((0.0..0.1).contains(&pressed.unwrap()), "{f:?} {pressed:?}");
+                    touched += 1;
+                }
+                None => {
+                    assert!(fired.is_none(), "{f:?} {fired:?}");
+                    free += 1;
+                }
+            }
+        }
+    }
+    assert!(touched >= 8 && free >= 4, "{touched} {free}");
+}
+
+#[test]
+fn the_contact_trigger_looks_from_its_reading_on() {
+    // Rises by 1000 a reading, stands still from `stop` on.
+    let run = |from: u32, stop: u32| {
+        let mut p = Pair::new(0);
+        p.configure();
+        let at = |i: u32| DATA(100_000 + 1000 * i.min(stop));
+        p.pass(at(0));
+        p.arm_contact(1, 1, contact(from, 271)).unwrap();
+        (1..400).find(|&i| {
+            let EddyProbeReading::Data(v) = at(i).unwrap() else {
+                unreachable!()
+            };
+            p.reading(v);
+            p.sent(TriggeredTopic::TOPIC_ID) > 0
+        })
+    };
+    let n = run(200_000, 200).unwrap();
+    assert!((201..220).contains(&n), "{n}");
+    // It stands still before the reading it looks from: never.
+    assert_eq!(run(320_000, 200), None);
+    // The filter still answers to the start of the move.
+    assert!(run(110_000, 200).unwrap() < 200);
+}
+
+/// The output peaks when the rise grows and falls when it shrinks again. Each
+/// is less than the trigger's fall, the two together are more: the peak does
+/// not outlast the output's next rise through zero.
+#[test]
+fn the_contact_trigger_forgets_an_earlier_peak() {
+    let mut p = Pair::new(0);
+    p.configure();
+    let mut v = 100_000;
+    p.pass(DATA(v));
+    p.arm_contact(1, 1, contact(200_000, 900)).unwrap();
+    for (n, rise) in [(200, 1000), (100, 1500), (200, 1000)] {
+        for _ in 0..n {
+            v += rise;
+            p.reading(v);
+        }
+    }
+    assert_eq!(p.sent(TriggeredTopic::TOPIC_ID), 0);
+    assert_eq!(p.sent(FaultTopic::TOPIC_ID), 0);
+}
+
+/// Readings missed in a row reach the filter as a jump. At 250 a second one
+/// passes and two fault: the limit is half the threshold trigger's.
+#[test]
+fn the_contact_trigger_faults_on_two_missed_readings() {
+    let run = |missed: u32, c: TriggerCondition| {
+        let mut p = Pair::new(0);
+        p.configure();
+        p.pass(DATA(100_000));
+        p.arm_contact(1, 1, c).unwrap();
+        for i in 1..200 {
+            if (150..150 + missed).contains(&i) {
+                for _ in 0..4 {
+                    p.pass(None);
+                }
+            } else {
+                p.reading(100_000 + 1000 * i);
+            }
+        }
+        assert_eq!(p.sent(TriggeredTopic::TOPIC_ID), 0);
+        p.sent(FaultTopic::TOPIC_ID)
+    };
+    // The full scale of `drop`: this is about the readings, not the filter.
+    let c = contact(400_000, u16::MAX);
+    assert_eq!((run(0, c), run(1, c), run(2, c)), (0, 0, 1));
+    let threshold = TriggerCondition::EddyProbe {
+        eddy_probe: 0,
+        above: true,
+        threshold: 400_000,
+        count: 1,
+    };
+    assert_eq!(run(2, threshold), 0);
+}
+
+#[test]
+fn the_contact_trigger_is_refused_and_faults_as_the_threshold() {
+    let mut p = Pair::new(0);
+    p.configure();
+    let c = contact(1000, HZ_800);
+    assert_eq!(p.arm_contact(1, 1, c), Err(GroupError::EddyProbeNotReady));
+    // "Far" is no reading to it.
+    p.pass(Some(EddyProbeReading::Far(EDDY_PROBE_STATUS_AHE)));
+    assert_eq!(p.arm_contact(1, 1, c), Err(GroupError::EddyProbeNotReady));
+    p.pass(DATA(1000));
+    assert_eq!(p.arm_contact(1, 1, c), Err(GroupError::AlreadyTriggered));
+    p.pass(DATA(10));
+    for bad in [contact(1000, 0), contact(1 << 28, HZ_800)] {
+        assert_eq!(p.arm_contact(1, 1, bad), Err(GroupError::BadParameter));
+    }
+    p.arm_contact(1, 1, c).unwrap();
+    // One filter: refused in either group, and the first one runs on.
+    assert_eq!(p.arm_contact(1, 1, c), Err(GroupError::AlreadyArmed));
+    assert_eq!(p.arm_contact(2, 1, c), Err(GroupError::AlreadyArmed));
+    p.send(GroupDisarmEp::REQ_ID, &GroupRef { group: 1, seq: 1 });
+    p.arm_contact(2, 1, c).unwrap();
+    p.send(GroupDisarmEp::REQ_ID, &GroupRef { group: 2, seq: 1 });
+    for (i, bad) in [
+        None,
+        Some(EddyProbeReading::Bus),
+        Some(EddyProbeReading::Status(0x2000)),
+        Some(EddyProbeReading::Far(EDDY_PROBE_STATUS_AHE)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        p.pass(DATA(10));
+        p.arm_contact(1, 2 + i as u8, c).unwrap();
+        p.pass(bad);
+        for _ in 0..25 {
+            p.pass(None);
+        }
+        assert_eq!(p.sent(FaultTopic::TOPIC_ID), i + 1, "{bad:?}");
+        // The reading itself faults, not the silence after it.
+        let code = if bad.is_some() {
+            FaultCode::EddyProbeError
+        } else {
+            FaultCode::EddyProbeStale
+        };
+        assert_eq!(p.small.fault().unwrap().code, code, "{bad:?}");
+        assert_eq!(p.sent(TriggeredTopic::TOPIC_ID), 0);
+        p.pass(DATA(10));
+        assert_eq!(p.arm_contact(1, 99, c), Err(GroupError::Faulted));
+        p.send(ClearFaultEp::REQ_ID, &());
+        p.send(
+            GroupDisarmEp::REQ_ID,
+            &GroupRef {
+                group: 1,
+                seq: 2 + i as u8,
+            },
+        );
+    }
+}
+
 /// Random readings, gaps, thresholds, refused topics and streams.
 #[test]
 fn random_reading_sequences_decide_alike() {
@@ -596,11 +820,22 @@ fn random_reading_sequences_decide_alike() {
                     TriggerArmEp::REQ_ID,
                     &TriggerArm {
                         group: g,
-                        condition: TriggerCondition::EddyProbe {
-                            eddy_probe: 0,
-                            above,
-                            threshold: if above { 700 + rnd(300) } else { rnd(300) },
-                            count: 1 + rnd(4) as u8,
+                        condition: if rnd(2) == 0 {
+                            // Any coefficients: they need not make sense.
+                            TriggerCondition::EddyContact {
+                                eddy_probe: 0,
+                                drop: 1 << rnd(16),
+                                from: 500 + rnd(500),
+                                first: rnd(u32::MAX),
+                                second: rnd(u32::MAX),
+                            }
+                        } else {
+                            TriggerCondition::EddyProbe {
+                                eddy_probe: 0,
+                                above,
+                                threshold: if above { 700 + rnd(300) } else { rnd(300) },
+                                count: 1 + rnd(4) as u8,
+                            }
                         },
                         alive_ticks: rnd(3) * 4 * MS,
                     },
@@ -686,11 +921,15 @@ fn random_operations_on_two_triggers() {
                         TriggerArmEp::REQ_ID,
                         &TriggerArm {
                             group: g,
-                            condition: TriggerCondition::EddyProbe {
-                                eddy_probe: 0,
-                                above: rnd(2) == 0,
-                                threshold: rnd(1000),
-                                count: 1 + rnd(3) as u8,
+                            condition: if rnd(3) == 0 {
+                                contact(rnd(1000), 1 + rnd(20) as u16)
+                            } else {
+                                TriggerCondition::EddyProbe {
+                                    eddy_probe: 0,
+                                    above: rnd(2) == 0,
+                                    threshold: rnd(1000),
+                                    count: 1 + rnd(3) as u8,
+                                }
                             },
                             alive_ticks: rnd(3) * 3 * MS,
                         },

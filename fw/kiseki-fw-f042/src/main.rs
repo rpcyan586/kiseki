@@ -99,7 +99,13 @@ impl SensorHal for Hal {
 
 /// The image's accelerometer state.
 #[cfg(accelerometer)]
-type Accel = kiseki_fw_core::sensor_only::SensorAccelPort<'static, TICK_HZ, { link::BIT_RATE }>;
+// On CAN the accelerometer leaves no flash for the contact trigger.
+type Accel = kiseki_fw_core::sensor_only::SensorAccelPort<
+    'static,
+    TICK_HZ,
+    { link::BIT_RATE },
+    { link::BIT_RATE == 0 },
+>;
 #[cfg(not(accelerometer))]
 type Accel = ();
 type Device = SensorDevice<Accel>;

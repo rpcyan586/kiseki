@@ -3981,8 +3981,9 @@ is reported as such. The session and what it costs the probe are in
 `docs/eddy-probe.md` "Sensor-only devices".
 
 The accelerometer takes about 4.4 KiB of flash and 0.4 KiB of SRAM. The CAN
-image with it is within 200 bytes of its size budget, so nothing else fits
-beside it there. USB has about 2 KiB left.
+image with it is within 50 bytes of its size budget: it goes without the
+contact trigger (`docs/eddy-probe.md` "Contact trigger"), and nothing else
+fits. USB has about 1.4 KiB left.
 
 **Memory.** Katapult has the first 8 KiB of flash. The image may use 96 % of
 the 24 KiB behind it, and is built with the profile `release-tiny`

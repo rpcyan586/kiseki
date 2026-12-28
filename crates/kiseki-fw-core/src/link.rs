@@ -511,6 +511,19 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
         self.bad_messages = self.bad_messages.saturating_add(1);
     }
 
+    /// [`Self::forward_m`] for the largest of the commands. Out of line and by
+    /// reference: moved about in the dispatch it takes 200 bytes of flash.
+    #[inline(never)]
+    fn forward_arm(
+        &mut self,
+        p: &mut LinkPort<'_, M, Q>,
+        out: &mut impl Outbox,
+        hdr: Header,
+        r: &TriggerArm,
+    ) {
+        self.forward_m(p, out, Some(&hdr), MotionCmd::Arm(hdr, *r));
+    }
+
     /// Forward a request to M; a full queue (never under the step-2
     /// lock) answers `FailedToSpawn`.
     fn forward_m(
@@ -962,7 +975,7 @@ impl<const M: usize, const Q: usize, const P: usize> LinkCore<M, Q, P> {
                 if H::ACCEL {
                     Self::end_accels(hal, AccelStatus::TriggerArmed);
                 }
-                self.forward_m(p, out, Some(&hdr), MotionCmd::Arm(hdr, r))
+                self.forward_arm(p, out, hdr, &r)
             });
         } else if *k == GroupListEp::REQ_ID {
             self.forward_m(p, out, Some(&hdr), MotionCmd::List(hdr));

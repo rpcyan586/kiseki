@@ -128,7 +128,7 @@ Keys and the general rules: [protocol.md](protocol.md) "Eddy probe".
 | `kiseki/eddy-probe/stream` (0x31) | request -> `Result<(), EddyProbeError>` | `EddyProbeStream { probe, decimate }` (0 = off; boots off) |
 | `kiseki/eddy-probe/stats` (0x32) | request `u8` -> `Result<EddyProbeStats, EddyProbeError>` | `EddyProbeStats { polls, poll_min_us, poll_typical_us, poll_max_us, interval_max_us }` |
 | `kiseki/eddy-probe/batch` (0x4c) | topic device -> host | `EddyProbeBatch { probe, dropped, count, samples: [EddyProbeSample { tick, reading }; 4] }` |
-| `kiseki/trigger/arm` | | `TriggerCondition::Probe { probe, above, threshold, count }` |
+| `kiseki/trigger/arm` | | `TriggerCondition::EddyProbe { eddy_probe, above, threshold, count }`, or `EddyContact { eddy_probe, drop, from, first, second }` ("Contact trigger") |
 
 - `bus` = `EddyProbeBus::Board(n)` (the board file's n-th `i2c-bus`) or
   `EddyProbeBus::Pins { scl, sda }` (pin codes `(port << 4) | number`, PB8
@@ -391,7 +391,8 @@ edges (internal pull-ups, worst case about 16 µs per bit) a poll is about
 2.4 ms and the poll rule spaces STATUS reads by 2.9 ms: about 12 ms. A bus
 slow enough that each read takes just under the 4 ms timeout still works
 and stretches the firmware share to about 25 ms, still inside the 26 ms
-stale bound; `ks eddy status` shows the poll maximum, and the hardware
+stale bound (but not inside the contact trigger's, which is half of it);
+`ks eddy status` shows the poll maximum, and the hardware
 tests fail a bus whose maximum poll exceeds about 3 ms. Through the host
 relay the latency adds the relay path ([rp2040.md](rp2040.md)).
 
@@ -580,6 +581,58 @@ first lifts Z by the homing lift (blind when Z is not homed) and must then
 read farther. With Z not homed the guard lifts Z blind at most once until
 Z homes; after that a homing that would need the lift is refused before
 it moves, and a stop leaves Z where it stopped.
+
+## Contact trigger
+
+`TriggerCondition::EddyContact` stops the motors when the nozzle meets the
+bed. While Z sinks at a constant speed the reading rises steadily; once the
+nozzle rests on the bed the rise stops. No command uses it yet
+([proposals/eddy-tap-proposal.md](proposals/eddy-tap-proposal.md)).
+
+The device runs each reading through a band-pass filter (5 to 25 Hz,
+Butterworth, two second-order sections) in integers. A steady rise gives an
+output near zero, a contact makes it fall. The trigger fires when the output
+is `drop` below its last peak, the highest value since it last rose through
+zero. Its tick is that of the reading that showed it.
+
+- **Parameters.** `kiseki_host::contact::contact_trigger` makes the message
+  for a fall given in raw counts and the probe's conversion rate, from 60 to
+  1000 a second. The device does not check that the filter is stable:
+  arithmetic saturates, and a wrong filter fires early or not at all, as a
+  wrong threshold does.
+- **From where it looks.** Readings below `from` pass through the filter but
+  cannot fire. This gives the filter time to settle after the start of the
+  move (about 0.3 s), and skips readings known to stand still in free air. On
+  the Sovol Zero the reading sticks for about 0.02 mm of travel at exactly
+  6 MHz, half the chip's reference, about 1 mm above the bed.
+- **Arming** has the checks of the threshold trigger with `from` as the
+  threshold, so a reading already past it is `AlreadyTriggered`. A "far"
+  reading is `EddyProbeNotReady`, and a `drop` of 0 is `BadParameter`. The
+  probe has one filter: a second contact trigger is refused `AlreadyArmed`
+  while one runs.
+- **Errors.** As for the threshold trigger, but a "far" reading faults too,
+  because the coil is within a few mm of the bed. The time limit for a fresh
+  sample is half of `stale_ticks`, two conversions plus 5 ms, because a longer
+  gap could hide the contact from the filter. At 250 conversions a second that
+  is 13 ms: one missed reading passes and two in a row fault. Below about 150
+  a second one missed reading faults, and at 1000 a second up to five pass. A
+  gap that passes can make the trigger fire early, above the bed.
+- **Conversions must not outrun the polls.** A probe that converts faster than
+  the device polls it loses readings all the time, and the trigger can then
+  miss the contact. The device does not check this.
+- **The end of a move looks like a contact**, because the rise stops when Z
+  does. A move that reaches its planned end can report a trigger. The host has
+  to take a trigger tick after the move began to slow down as no contact.
+
+A fall of 800 Hz fits the Sovol Zero from 1 to 5 mm/s. On its recorded
+descents, a selection of which is in `data/test-data/eddy-descents`, the
+device's filter fires with the nozzle pressed 0.04 mm at 1 mm/s, 0.06 mm at
+3 mm/s and 0.08 to 0.09 mm at 5 mm/s. The stop's delay comes on top. The margin
+is smallest at 1 mm/s: there 500 Hz fires at the 6 MHz spot, and 1200 Hz
+misses the contact.
+
+The STM32F042 image for CAN with an accelerometer has no flash left for this
+trigger and refuses it with `NoSuchInput`.
 
 ## Bed mesh by static readings, probe-at and Z tilt
 

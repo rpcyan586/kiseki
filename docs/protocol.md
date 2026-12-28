@@ -440,8 +440,10 @@ arrives as `EddyProbeReading::Far(bits)` with no value. Batches: 4
 samples, worst 52 B, at most one per 15 ms. `kiseki/eddy-probe/stats`
 returns the sampling task's poll duration min/typical/max and longest poll
 interval since the previous read (each read starts a new window).
-`TriggerCondition::Probe { probe, above, threshold, count }` arms a probe
-threshold. With `sensor_dma_shared` the configuration and a stream start
+`TriggerCondition::EddyProbe { eddy_probe, above, threshold, count }` arms a
+threshold, `EddyContact { eddy_probe, drop, from, first, second }` the
+contact trigger, whose filter coefficients the host computes.
+With `sensor_dma_shared` the configuration and a stream start
 are refused `AccelActive` while the accelerometer's job or stream runs, the
 probe is sampled only while its job runs, its stream is on or an eddy
 trigger is armed, and host link loss or host-loss expiry ends its stream.

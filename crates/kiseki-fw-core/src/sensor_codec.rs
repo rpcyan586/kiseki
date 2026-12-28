@@ -325,6 +325,11 @@ impl<'a> Reader<'a> {
         self.var(u32::MAX)
     }
 
+    /// Zigzag.
+    fn i32(&mut self) -> i32 {
+        let z = self.u32();
+        (z >> 1) as i32 ^ 0i32.wrapping_sub((z & 1) as i32)
+    }
     fn u16(&mut self) -> u16 {
         self.var(u32::from(u16::MAX)) as u16
     }
@@ -862,7 +867,7 @@ impl Take for TriggerArm {
     fn read(r: &mut Reader<'_>) -> Self {
         TriggerArm {
             group: Take::read(r),
-            condition: match r.index(3) {
+            condition: match r.index(4) {
                 0 => TriggerCondition::Digital {
                     input: r.u8(),
                     level: r.bool(),
@@ -874,12 +879,9 @@ impl Take for TriggerArm {
                     threshold: r.u32(),
                     count: r.u8(),
                 },
-                _ => TriggerCondition::LoadCell {
+                2 => TriggerCondition::LoadCell {
                     load_cell: r.u8(),
-                    tare: {
-                        let z = r.u32();
-                        (z >> 1) as i32 ^ 0i32.wrapping_sub((z & 1) as i32)
-                    },
+                    tare: r.i32(),
                     direction: match r.index(3) {
                         0 => LoadCellDirection::Positive,
                         1 => LoadCellDirection::Negative,
@@ -888,6 +890,13 @@ impl Take for TriggerArm {
                     threshold: r.u32(),
                     limit: r.u32(),
                     count: r.u8(),
+                },
+                _ => TriggerCondition::EddyContact {
+                    eddy_probe: r.u8(),
+                    drop: r.u16(),
+                    from: r.u32(),
+                    first: r.u32(),
+                    second: r.u32(),
                 },
             },
             alive_ticks: r.u32(),
