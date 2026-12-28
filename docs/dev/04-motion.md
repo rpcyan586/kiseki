@@ -201,7 +201,8 @@ a linear kinematics.
 The path is not rounded. The speed is that of circular motion on an arc
 tangent to both lines, deviating from the corner by a fixed distance
 derived from the config's `square-corner-velocity`. Further rules limit
-the change in extruder speed and in Z speed at a junction.
+the change at a junction of the extruder's speed, and of the speed of any
+axis whose `max-accel` is below the toolhead's.
 
 `lookahead::plan` then runs a backward pass from rest at the end of the
 window and a forward pass from the current speed. Each move gets a

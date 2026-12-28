@@ -265,7 +265,7 @@ axis "z" {
 Here X and Y move at up to 200 mm/s and Z at up to 5 mm/s. An axis
 without limits of its own has the kinematics' limits. Set an axis's
 limits below those: the kinematics' limits always apply as well, so a
-higher value does not make the axis faster on a straight move.
+higher value has no effect on a move.
 
 A move in several axes at once stays on its straight line. The whole move
 slows down until each axis is within its limits, so a move that rises

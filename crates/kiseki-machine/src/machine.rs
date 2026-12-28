@@ -1245,16 +1245,15 @@ impl ToolheadLimits {
         c
     }
 
-    /// [`Cornering::axis_jump`] under these limits: `v_sc sqrt(a_i / a)`.
-    /// X and Y have one only when the config gives them less acceleration
-    /// than the toolhead; without that the vector cornering limit is
-    /// theirs too.
+    /// [`Cornering::axis_jump`] under these limits: `sqrt(8 a_i δ)`, for
+    /// an axis the config gives less acceleration than the toolhead. For
+    /// any other the vector cornering limit is at least as strict.
     fn axis_jump(&self, cfg: &PrinterConfig) -> [f64; 3] {
+        let k = Cornering::from_square_corner(self.square_corner_velocity, self.accel, 0.0);
         Axis::ALL.map(|ax| {
             let ai = cfg.axis(ax).max_accel;
-            let limited = ax == Axis::Z || ai < cfg.kinematics.max_accel;
-            if limited && self.accel > 0.0 && ai.is_finite() && ai > 0.0 {
-                self.square_corner_velocity * (ai / self.accel).sqrt()
+            if self.accel > 0.0 && ai > 0.0 && ai < cfg.kinematics.max_accel {
+                (8.0 * ai * k.deviation).sqrt()
             } else {
                 f64::INFINITY
             }
@@ -9122,6 +9121,7 @@ mod range_tests {
 #[allow(clippy::unwrap_used)]
 mod axis_jump_tests {
     use super::*;
+    use crate::lookahead::junction_speed;
 
     /// The Ender 3 fixture (toolhead 2000 mm/s², Z 100), with `y_accel` as
     /// Y's own limit.
@@ -9150,19 +9150,57 @@ mod axis_jump_tests {
     }
 
     #[test]
-    fn x_and_y_have_a_jump_limit_only_below_the_toolheads_acceleration() {
+    fn an_axis_has_a_jump_limit_only_below_the_toolheads_acceleration() {
         let cfg = config(None);
         let k = cfg.kinematics;
-        let jump = |a: f64| k.square_corner_velocity * (a / k.max_accel).sqrt();
+        // sqrt(8 δ a_i) with δ = v_sc² (√2 - 1) / a.
+        let jump = |a: f64| {
+            let shallow = (8.0 * (2f64.sqrt() - 1.0)).sqrt();
+            shallow * k.square_corner_velocity * (a / k.max_accel).sqrt()
+        };
         let z = jump(cfg.axis(Axis::Z).max_accel);
         let inf = f64::INFINITY;
-        assert_eq!(cornering(&cfg).axis_jump, [inf, inf, z]);
-        // Above the toolhead's: no effect.
-        let above = config(Some(k.max_accel * 2.0));
-        assert_eq!(cornering(&above).axis_jump, [inf, inf, z]);
+        let check = |cfg: &PrinterConfig, want: [f64; 3]| {
+            let got = cornering(cfg).axis_jump;
+            for (g, w) in got.iter().zip(want) {
+                assert!(*g == w || (g - w).abs() < 1e-9, "{got:?}, not {want:?}");
+            }
+        };
+        check(&cfg, [inf, inf, z]);
+        // At the toolhead's or above: no effect, for Z too.
+        let mut above = config(Some(k.max_accel * 2.0));
+        above.axes[Axis::Z.index()].max_accel = k.max_accel;
+        check(&above, [inf; 3]);
         let quarter = config(Some(k.max_accel / 4.0));
-        let y = k.square_corner_velocity / 2.0;
-        assert_eq!(cornering(&quarter).axis_jump, [inf, y, z]);
+        check(&quarter, [inf, jump(k.max_accel / 4.0), z]);
+    }
+
+    /// The limit an axis would have at the toolhead's own acceleration
+    /// never slows a corner, at any angle: an axis just below it corners
+    /// as one at it.
+    #[test]
+    fn the_jump_limit_starts_where_the_vector_limit_ends() {
+        let cfg = config(None);
+        let k = cfg.kinematics;
+        let free = Cornering::from_square_corner(k.square_corner_velocity, k.max_accel, 1.0);
+        let mut c = free;
+        c.axis_jump = [(8.0 * k.max_accel * free.deviation).sqrt(); 3];
+        let line = |a: [f64; 2], b: [f64; 2]| {
+            let at = |p: [f64; 2]| [p[0], p[1], 0.0, 0.0];
+            MoveSpec::line(at(a), at(b), 1e4, k.max_accel).unwrap()
+        };
+        let mut least = f64::INFINITY;
+        for i in 1..1800 {
+            let t = (f64::from(i) * 0.1).to_radians();
+            let a = line([0.0, 0.0], [10.0, 0.0]);
+            let b = line([10.0, 0.0], [10.0 + 10.0 * t.cos(), 10.0 * t.sin()]);
+            let v = junction_speed(&a, &b, &free);
+            assert!((junction_speed(&a, &b, &c) - v).abs() < 1e-9 * v, "{i}");
+            let step = v * (b.dir[1] - a.dir[1]).abs();
+            least = least.min(c.axis_jump[1] / step);
+        }
+        // And it is no looser than that: a shallow corner reaches it.
+        assert!((1.0..1.001).contains(&least), "{least}");
     }
 
     /// Limits changed at run time never raise an axis' jump above the

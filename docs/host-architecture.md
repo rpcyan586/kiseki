@@ -1294,8 +1294,8 @@ overshoots the measured values (so `max-range` bounds the compensation),
 along a line inside a cell it is a quadratic with constant second
 derivative `2 k u_x u_y` (an exact subdivision bound), and its kinks at
 cell edges are corners. The junction speed also keeps the Z velocity step
-within `square-corner-velocity sqrt(a_z / a)`
-(`Cornering::axis_jump`).
+within `sqrt(8 a_z δ)` (`Cornering::axis_jump`, [motion.md](motion.md)
+"Cornering model").
 
 **Applying it in motion.** `Machine::queue_move` builds the logical target
 (limits and homing checks unchanged), then `Inner::compensated_specs`

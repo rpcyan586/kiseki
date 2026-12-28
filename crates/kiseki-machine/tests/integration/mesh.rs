@@ -544,8 +544,9 @@ fn split_points_do_not_slow_a_long_move() {
 /// Junctions of a compensated line through the lookahead (the pieces with
 /// the per-axis limits of the machine's move planning): the least
 /// junction speed and the largest Z velocity step, on a sane mesh (0.002
-/// slope changes, no slowdown) and on a steep, fine one (5 mm cells,
-/// +-0.05 mm roughness), where the Z step is held to the Z axis'
+/// slope changes) and a steep, fine one (5 mm cells, a sawtooth of
+/// +-0.05 mm with slope changes up to 0.02), both without a slowdown, and
+/// on one twice as steep (0.04), where the Z step is held to the Z axis'
 /// allowance.
 #[test]
 fn mesh_kinks_hold_the_z_velocity_step_to_the_z_axis() {
@@ -554,7 +555,7 @@ fn mesh_kinks_hold_the_z_velocity_step_to_the_z_axis() {
     let k = &cfg.kinematics;
     let z = cfg.axis(Axis::Z);
     let mut c = Cornering::from_square_corner(k.square_corner_velocity, k.max_accel, 1.0);
-    let z_jump = k.square_corner_velocity * (z.max_accel / k.max_accel).sqrt();
+    let z_jump = (8.0 * z.max_accel * c.deviation).sqrt();
     let spec = |a: [f64; 4], b: [f64; 4], feed: f64| {
         let mut m = MoveSpec::line(a, b, feed, k.max_accel)?;
         m.v_max = m.v_max.min(k.max_velocity);
@@ -616,13 +617,17 @@ fn mesh_kinks_hold_the_z_velocity_step_to_the_z_axis() {
     // Sane: 60 mm cells, slope +-0.001 alternating (a 0.002 change at
     // every grid line).
     let sane = grid(5, &|i, _| if i % 2 == 1 { 0.06 } else { 0.0 });
-    // Steep: 49 x 49 points (5 mm cells), pseudo-random +-0.05 mm.
-    let steep = grid(49, &|i, j| {
-        let h = (i * 7919 + j * 104_729) % 1000;
-        0.05 * (h as f64 / 500.0 - 1.0)
-    });
+    // 49 x 49 points (5 mm cells), a sawtooth of +-`mm`: slope changes up
+    // to 0.02 for 0.05 mm.
+    let rough = |mm: f64| {
+        grid(49, &|i, j| {
+            let h = (i * 7919 + j * 104_729) % 1000;
+            mm * (h as f64 / 500.0 - 1.0)
+        })
+    };
+    let (steep, rough) = (rough(0.05), rough(0.1));
     let feed = 150.0;
-    for (name, mesh) in [("sane", &sane), ("steep", &steep)] {
+    for (name, mesh) in [("sane", &sane), ("steep", &steep), ("rough", &rough)] {
         let mut free = c;
         free.axis_jump[2] = f64::INFINITY;
         let (_, lo0, st0) = junctions(mesh, &free, feed);
@@ -632,10 +637,10 @@ fn mesh_kinks_hold_the_z_velocity_step_to_the_z_axis() {
             "{name}: {n} pieces at {feed} mm/s; vector cornering only: least junction {lo0:.1} mm/s, largest Z step {st0:.3} mm/s; with the Z limit {z_jump:.3} mm/s: least junction {lo:.1}, largest Z step {st:.3}"
         );
         assert!(st <= z_jump + 1e-9, "{name}: {st}");
-        if name == "sane" {
-            assert!((lo - feed).abs() < 1e-6, "sane mesh slowed: {lo}");
+        if name == "rough" {
+            assert!(st0 > z_jump, "the rough mesh should need the limit: {st0}");
         } else {
-            assert!(st0 > z_jump, "the steep mesh should need the limit: {st0}");
+            assert!((lo - feed).abs() < 1e-6, "{name} mesh slowed: {lo}");
         }
     }
 }

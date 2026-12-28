@@ -165,11 +165,13 @@ pub struct Cornering {
     /// (`docs/host-architecture.md`, "Limits: the proofs").
     pub e_window: f64,
     /// Largest instantaneous change of each axis' velocity (X, Y, Z) at a
-    /// junction, mm/s (`f64::INFINITY`: no own limit). The machine sets
-    /// it to the square-corner velocity the same deviation gives at the
-    /// axis' own acceleration, `v_sc sqrt(a_i / a)` (`v² = a R`, same
-    /// `R`): always for Z, for X and Y only when their acceleration limit
-    /// is below the toolhead's. Without it a shallow corner of a fast
+    /// junction, mm/s (`f64::INFINITY`: no own limit). The vector
+    /// cornering limit lets the velocity step by `2 v_j sin(φ/2) =
+    /// sqrt(4 A δ s (1 + s))`, at most `sqrt(8 A δ)` (a shallow corner,
+    /// `s` near 1). The machine sets the same bound at the axis' own
+    /// acceleration, `sqrt(8 a_i δ)`, for an axis whose limit is below the
+    /// toolhead's (for any other it could never bind). It is
+    /// `1.82 v_sc sqrt(a_i / a)`. Without it a shallow corner of a fast
     /// move (a bed-mesh kink for Z, a slight bend of a line along X for
     /// Y) could step the axis by `v` times the change of its share of the
     /// direction, which the vector cornering limit alone allows up to
