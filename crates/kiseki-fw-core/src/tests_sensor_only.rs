@@ -26,7 +26,7 @@ fn mock(now: Tick) -> Mock {
     Mock(now, AccelPort::new())
 }
 
-fn accel_port() -> SensorAccelPort<'static, HZ, BITS, true> {
+fn accel_port() -> SensorAccelPort<'static, HZ, BITS> {
     SensorAccelPort(Box::leak(Box::new(AccelPort::new())))
 }
 impl Clock for Mock {
@@ -157,7 +157,7 @@ fn msg<T: Serialize>(key: WireKey, b: &T) -> Vec<u8> {
 
 struct Pair {
     full: Device<Mock, 0, 2, 0>,
-    small: SensorDevice<SensorAccelPort<'static, HZ, BITS, true>>,
+    small: SensorDevice<SensorAccelPort<'static, HZ, BITS>>,
     now: Tick,
     fo: Out,
     so: Out,

@@ -50,7 +50,7 @@ const BUILT: BuiltBus = BuiltBus {
 
 /// The device logic with its accelerometer. The stream's pace is that of a
 /// 1 Mbit/s CAN bus on both links here; the USB image allows more.
-pub type Device = SensorDevice<SensorAccelPort<'static, HZ, 1_000_000, true>>;
+pub type Device = SensorDevice<SensorAccelPort<'static, HZ, 1_000_000>>;
 
 /// One CAN frame of a batch on the bus at 1 Mbit/s, with its stuff bits
 /// (`ACCEL_CAN_BATCH_BITS` for ten), and one 64-byte USB packet, µs.

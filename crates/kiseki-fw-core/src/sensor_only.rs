@@ -61,10 +61,6 @@ pub trait SensorAccel {
     const BATCH_MIN_TICKS: u32;
     /// The rates the link's bus share allows, by [`AccelRate`]'s index.
     const RATE_FITS: [bool; 3];
-    /// The image has the contact trigger (`TriggerCondition::EddyContact`);
-    /// one without it answers `NoSuchInput`. Decided here because the CAN
-    /// image with an accelerometer has no flash left for it.
-    const CONTACT: bool;
     /// The stream state.
     fn port(&mut self) -> Option<&mut AccelPort>;
 }
@@ -73,7 +69,6 @@ impl SensorAccel for () {
     const PRESENT: bool = false;
     const BATCH_MIN_TICKS: u32 = 1;
     const RATE_FITS: [bool; 3] = [false; 3];
-    const CONTACT: bool = true;
     fn port(&mut self) -> Option<&mut AccelPort> {
         None
     }
@@ -82,15 +77,12 @@ impl SensorAccel for () {
 /// One accelerometer on a device with `TICK_HZ` ticks a second and a link of
 /// `BIT_RATE` bit/s ([`Accelerometers::accel_bus_bit_rate`]: 0 for USB).
 /// Constants, because the chip this is for has no divider.
-/// `CONTACT`: [`SensorAccel::CONTACT`].
 /// The state is lent, so that it is never moved over a small stack.
 #[derive(Debug)]
-pub struct SensorAccelPort<'a, const TICK_HZ: u32, const BIT_RATE: u32, const CONTACT: bool>(
-    pub &'a mut AccelPort,
-);
+pub struct SensorAccelPort<'a, const TICK_HZ: u32, const BIT_RATE: u32>(pub &'a mut AccelPort);
 
-impl<const TICK_HZ: u32, const BIT_RATE: u32, const CONTACT: bool> SensorAccel
-    for SensorAccelPort<'_, TICK_HZ, BIT_RATE, CONTACT>
+impl<const TICK_HZ: u32, const BIT_RATE: u32> SensorAccel
+    for SensorAccelPort<'_, TICK_HZ, BIT_RATE>
 {
     const PRESENT: bool = true;
     const BATCH_MIN_TICKS: u32 = accel::const_batch_min_ticks(TICK_HZ, BIT_RATE);
@@ -99,7 +91,6 @@ impl<const TICK_HZ: u32, const BIT_RATE: u32, const CONTACT: bool> SensorAccel
         accel_rate_fits(AccelRate::Hz1600, BIT_RATE),
         accel_rate_fits(AccelRate::Hz3200, BIT_RATE),
     ];
-    const CONTACT: bool = CONTACT;
     fn port(&mut self) -> Option<&mut AccelPort> {
         Some(self.0)
     }
@@ -909,11 +900,7 @@ impl<A: SensorAccel> SensorDevice<A> {
         if r.alive_ticks > MAX_PARAM_TICKS || (r.alive_ticks > 0 && r.alive_ticks < self.ms) {
             return Err(GroupError::BadParameter);
         }
-        let (condition, contact) = if A::CONTACT {
-            split_contact(r.condition)
-        } else {
-            (r.condition, None)
-        };
+        let (condition, contact) = split_contact(r.condition);
         let TriggerCondition::EddyProbe {
             eddy_probe: 0,
             above,
@@ -1010,7 +997,7 @@ impl<A: SensorAccel> SensorDevice<A> {
         let Some(t) = g.trigger.as_mut() else { return };
         let mut fault = None;
         if t.fired.is_none() {
-            let filter = (A::CONTACT && t.contact).then_some(&mut self.contact);
+            let filter = t.contact.then_some(&mut self.contact);
             match eddy_probe_check(Some(&st), now, t.above, t.threshold, filter, &mut t.seen) {
                 EddyProbeCheck::Nothing => {}
                 EddyProbeCheck::Below => t.run = 0,

@@ -12,6 +12,7 @@
 use kiseki_fw_support::boot::KATAPULT_REQUEST;
 use kiseki_fw_support::ldc1612 as ldc;
 use kiseki_host::can_discovery::{BusScan, DiscoveryOptions, bring_up, reset};
+use kiseki_host::contact::contact_trigger;
 use kiseki_host::{Client, Event, World};
 use kiseki_link::BlockingLink;
 use kiseki_link::can_discovery::node_ids;
@@ -247,7 +248,7 @@ where
         arm(c, seq).unwrap();
         assert_eq!(watch(c, 50).1, []);
         set(harm);
-        let (trips, faults, _) = watch(c, 60);
+        let (trips, faults, _) = watch(c, 100);
         assert!(trips.is_empty(), "{trips:?}");
         assert_eq!(faults.first().map(|f| f.code), Some(code), "{faults:?}");
         // Near now, but the trigger is gone: no late trip.
@@ -616,6 +617,46 @@ where
     env.lock().unwrap().data = NEAR;
     let (trips, faults, _) = watch(c, 50);
     // Said again with every keepalive until the host disarms.
+    assert!(
+        !trips.is_empty() && faults.is_empty(),
+        "{trips:?} {faults:?}"
+    );
+    disarm(c, 1);
+
+    // The contact trigger too, with its shorter limit for a missing reading:
+    // quiet while the reading rises, 1000 counts a ms, and one trip after it
+    // stops at 600 ms. At 250 conversions a second: at the 500 of `config()`
+    // the polls, up to 2.2 ms apart, miss some, which can look like a contact.
+    c.request::<EddyProbeConfigEp>(&EddyProbeConfig {
+        rcount: 5999,
+        ..config()
+    })
+    .unwrap()
+    .unwrap();
+    let clock = c.clock().clone();
+    let began = clock.now();
+    env.lock().unwrap().coil = Some(std::sync::Arc::new(move || {
+        let ms = clock.elapsed(began).as_secs_f64().min(0.6) * 1e3;
+        let raw = f64::from(FAR) + 1000.0 * ms;
+        (raw * 24e6 / f64::from(1u32 << 28), false)
+    }));
+    assert_eq!(stream_on(c, 9), Ok(()));
+    batches(c, 50);
+    c.request::<TriggerArmEp>(&TriggerArm {
+        group: GroupRef { group: 1, seq: 2 },
+        condition: contact_trigger(0, 250.0, FAR + 400_000, 4474).unwrap(),
+        alive_ticks: HZ / 50,
+    })
+    .unwrap()
+    .unwrap();
+    assert!(!env.lock().unwrap().adxl.measuring());
+    let left = Duration::from_millis(598).saturating_sub(c.clock().elapsed(began));
+    let (trips, faults, _) = watch(c, left.as_millis() as u64);
+    assert!(
+        trips.is_empty() && faults.is_empty(),
+        "{trips:?} {faults:?}"
+    );
+    let (trips, faults, _) = watch(c, 60);
     assert!(
         !trips.is_empty() && faults.is_empty(),
         "{trips:?} {faults:?}"

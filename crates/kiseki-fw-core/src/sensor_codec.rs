@@ -241,9 +241,9 @@ impl<'a> Writer<'a> {
     }
 
     #[inline(never)]
-    fn str(&mut self, s: &str) {
+    fn str(&mut self, s: &[u8]) {
         self.var(s.len() as u32);
-        self.bytes(s.as_bytes());
+        self.bytes(s);
     }
 }
 
@@ -453,8 +453,8 @@ impl Put for Identity {
         w.var((*protocol_version).into());
         w.var64(*schema_hash);
         w.var64(*build_hash);
-        w.str(device_id.as_str());
-        w.str(firmware.as_str());
+        w.str(device_id.as_bytes());
+        w.str(firmware.as_bytes());
         w.bytes(image);
     }
 }

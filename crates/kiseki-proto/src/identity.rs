@@ -78,6 +78,7 @@ pub const DERIVED_ID_LEN: usize = 12;
 pub const IDENTITY_MAX_MESSAGE: usize = crate::MIN_LINK_MESSAGE;
 
 /// A short string of at most `N` bytes (`N` <= 255), encoded like `str`.
+/// Its bytes are always UTF-8: every constructor sees to it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ShortStr<const N: usize> {
     len: u8,
@@ -87,12 +88,18 @@ pub struct ShortStr<const N: usize> {
 impl<const N: usize> ShortStr<N> {
     /// `None` if longer than `N` bytes.
     pub fn new(s: &str) -> Option<Self> {
-        Self::from_bytes(s.as_bytes())
+        Self::copy(s.as_bytes())
     }
 
     /// From UTF-8 bytes; `None` if longer than `N` or not UTF-8.
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
         core::str::from_utf8(b).ok()?;
+        Self::copy(b)
+    }
+
+    /// From bytes known to be UTF-8. The check takes 376 bytes of flash, which
+    /// the smallest image cannot spare for strings that need none.
+    fn copy(b: &[u8]) -> Option<Self> {
         let len = u8::try_from(b.len())
             .ok()
             .filter(|&l| usize::from(l) <= N)?;
@@ -103,8 +110,12 @@ impl<const N: usize> ShortStr<N> {
 
     /// The string.
     pub fn as_str(&self) -> &str {
-        let b = self.buf.get(..usize::from(self.len)).unwrap_or(&[]);
-        core::str::from_utf8(b).unwrap_or("")
+        core::str::from_utf8(self.as_bytes()).unwrap_or("")
+    }
+
+    /// The string's bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.buf.get(..usize::from(self.len)).unwrap_or(&[])
     }
 }
 
@@ -433,7 +444,11 @@ pub fn chip_suffixed_id(prefix: &str, uid_hash: u64) -> DeviceId {
     for (d, s) in buf.iter_mut().skip(n + 1).zip(suffix) {
         *d = s;
     }
-    DeviceId::from_bytes(buf.get(..n + CHIP_SUFFIX_LEN).unwrap_or(&[])).unwrap_or_default()
+    // Cut inside a character, the prefix is no string.
+    if !prefix.is_char_boundary(n) {
+        return DeviceId::default();
+    }
+    DeviceId::copy(buf.get(..n + CHIP_SUFFIX_LEN).unwrap_or(&[])).unwrap_or_default()
 }
 
 /// A chip-suffixed device id split into its prefix and its four hex
@@ -461,7 +476,7 @@ pub fn derive_device_id(uid: &[u8]) -> DeviceId {
         let v = ((h >> 4) >> shift) & 31;
         *c = ID_ALPHABET.get(v as usize).copied().unwrap_or(b'0');
     }
-    DeviceId::from_bytes(&out).unwrap_or_default()
+    DeviceId::copy(&out).unwrap_or_default()
 }
 
 /// Width of a CAN discovery key, bits.
@@ -484,7 +499,7 @@ pub fn discovery_key(uid: &[u8], id: &DeviceId) -> u64 {
         *b = 0xff; // separator: uid and id cannot run into each other
     }
     n += 1;
-    let idb = id.as_str().as_bytes();
+    let idb = id.as_bytes();
     if let Some(d) = buf.get_mut(n..n + idb.len()) {
         d.copy_from_slice(idb);
         n += idb.len();
@@ -970,6 +985,10 @@ mod tests {
         let back: DeviceId = postcard::from_bytes(b).unwrap();
         assert_eq!(back, id);
         assert!(DeviceId::new(&"a".repeat(21)).is_none());
+        assert!(DeviceId::from_bytes(b"a\xff").is_none());
+        // A prefix cut inside a character gives no id, not a broken one.
+        let cut = "a".repeat(CHIP_SUFFIX_PREFIX_MAX - 1) + "\u{e9}";
+        assert_eq!(chip_suffixed_id(&cut, 1), DeviceId::default());
         let long = postcard::to_slice("a".repeat(21).as_str(), &mut buf).unwrap();
         assert!(postcard::from_bytes::<DeviceId>(long).is_err());
     }

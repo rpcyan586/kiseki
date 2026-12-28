@@ -619,7 +619,9 @@ zero. Its tick is that of the reading that showed it.
   gap that passes can make the trigger fire early, above the bed.
 - **Conversions must not outrun the polls.** A probe that converts faster than
   the device polls it loses readings all the time, and the trigger can then
-  miss the contact. The device does not check this.
+  miss the contact or fire above the bed. On a 100 kHz bus the polls are up to
+  2.2 ms apart, so 500 conversions a second are already too many. The device
+  does not check this.
 - **The end of a move looks like a contact**, because the rise stops when Z
   does. A move that reaches its planned end can report a trigger. The host has
   to take a trigger tick after the move began to slow down as no contact.
@@ -630,9 +632,6 @@ device's filter fires with the nozzle pressed 0.04 mm at 1 mm/s, 0.06 mm at
 3 mm/s and 0.08 to 0.09 mm at 5 mm/s. The stop's delay comes on top. The margin
 is smallest at 1 mm/s: there 500 Hz fires at the 6 MHz spot, and 1200 Hz
 misses the contact.
-
-The STM32F042 image for CAN with an accelerometer has no flash left for this
-trigger and refuses it with `NoSuchInput`.
 
 ## Bed mesh by static readings, probe-at and Z tilt
 
