@@ -231,9 +231,62 @@ axis "x" {
 ```
 
 A printer has three `axis` nodes, named `x`, `y` and `z`.
-`position-min` and `position-max` are the axis's travel limits. An axis
-can also have its own `max-velocity` and `max-accel` below the
-kinematics' limits; the example's Z axis has `max-velocity 5`.
+`position-min` and `position-max` are the axis's travel limits.
+
+### Speed limits of one axis
+
+`max-velocity` and `max-accel` in `kinematics` limit the toolhead in
+every direction. An axis that cannot keep up gets limits of its own. Z
+nearly always needs them, because a leadscrew is much slower than a belt:
+
+```kdl
+kinematics "cartesian" {
+    max-velocity 200
+    max-accel 2000
+    x "stepper-x"
+    y "stepper-y"
+    z "stepper-z"
+}
+
+axis "z" {
+    position-min 0
+    position-max 250
+    endstop "main:Z-STOP" trigger="high"
+    max-velocity 5      // mm/s
+    max-accel 100       // mm/s²
+    homing {
+        direction "min"
+        speed 5
+        retract 2
+    }
+}
+```
+
+Here X and Y move at up to 200 mm/s and Z at up to 5 mm/s. An axis
+without limits of its own has the kinematics' limits. Set an axis's
+limits below those: the kinematics' limits always apply as well, so a
+higher value does not make the axis faster on a straight move.
+
+A move in several axes at once stays on its straight line. The whole move
+slows down until each axis is within its limits, so a move that rises
+1 mm for every 10 mm across runs at about 50 mm/s in this example. The
+lower `max-accel` also makes the toolhead take corners more slowly where
+the corner changes the speed of that axis.
+
+X and Y accept the same two settings. A printer whose bed moves in Y, for
+example, can give the heavy bed a lower `max-accel` than the light
+toolhead:
+
+```kdl
+axis "y" {
+    // position-min, position-max, endstop and homing as usual
+    max-accel 1000
+}
+```
+
+These are limits of the toolhead's motion along X, Y and Z, also on a
+CoreXY printer, where two motors share X and Y. To limit a motor, set
+`max-accel` in its `stepper`.
 
 ## Bed bounds
 

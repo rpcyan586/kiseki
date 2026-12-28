@@ -164,14 +164,18 @@ pub struct Cornering {
     /// times add up to at most `τ`. The advance limits rest on this bound
     /// (`docs/host-architecture.md`, "Limits: the proofs").
     pub e_window: f64,
-    /// Largest instantaneous change of the Z axis' velocity at a
+    /// Largest instantaneous change of each axis' velocity (X, Y, Z) at a
     /// junction, mm/s (`f64::INFINITY`: no own limit). The machine sets
-    /// it to the square-corner velocity the same deviation gives at the Z
-    /// axis' acceleration, `v_sc sqrt(a_z / a)` (`v² = a R`, same `R`):
-    /// without it a shallow corner of a fast move (a bed-mesh kink) could
-    /// step Z by `v` times the slope change, which the vector cornering
-    /// limit alone allows up to about `sqrt(8 a δ)`.
-    pub z_jump: f64,
+    /// it to the square-corner velocity the same deviation gives at the
+    /// axis' own acceleration, `v_sc sqrt(a_i / a)` (`v² = a R`, same
+    /// `R`): always for Z, for X and Y only when their acceleration limit
+    /// is below the toolhead's. Without it a shallow corner of a fast
+    /// move (a bed-mesh kink for Z, a slight bend of a line along X for
+    /// Y) could step the axis by `v` times the change of its share of the
+    /// direction, which the vector cornering limit alone allows up to
+    /// about `sqrt(8 a δ)`: the two moves run mostly along the other axes,
+    /// so their accelerations say little about this one.
+    pub axis_jump: [f64; 3],
     /// Stop at every junction (milestone-1 behaviour and the reference plan
     /// of the property tests).
     pub stop_at_corners: bool,
@@ -192,7 +196,7 @@ impl Cornering {
             },
             e_jump,
             e_window: 0.0,
-            z_jump: f64::INFINITY,
+            axis_jump: [f64::INFINITY; 3],
             stop_at_corners: false,
         }
     }
@@ -218,8 +222,9 @@ impl Cornering {
 /// Further limits: both moves' cruise limits; the extruder's filament
 /// speed may jump by at most `e_jump` (`v |r_b - r_a| <= e_jump`, `r` =
 /// filament per mm of path; less into a short move while pressure advance
-/// is on, [`Cornering::e_window`]); the Z velocity likewise by `z_jump`; a
-/// dwell, an extrude-only move on either side or a reversal is a stop (0).
+/// is on, [`Cornering::e_window`]); each axis' velocity likewise by its
+/// `axis_jump`; a dwell, an extrude-only move on either side or a reversal
+/// is a stop (0).
 pub fn junction_speed(a: &MoveSpec, b: &MoveSpec, c: &Cornering) -> f64 {
     if c.stop_at_corners
         || a.kind != Kind::Move
@@ -248,9 +253,11 @@ pub fn junction_speed(a: &MoveSpec, b: &MoveSpec, c: &Cornering) -> f64 {
         }
         v = v.min(jump / de);
     }
-    let dz = (b.dir[2] - a.dir[2]).abs();
-    if dz > EPS {
-        v = v.min(c.z_jump / dz);
+    for (i, jump) in c.axis_jump.iter().enumerate() {
+        let d = (b.dir[i] - a.dir[i]).abs();
+        if d > EPS {
+            v = v.min(jump / d);
+        }
     }
     v.max(0.0)
 }
@@ -501,6 +508,26 @@ mod tests {
         let sh = mv([10.0, 0.0], [10.0 + 10.0 * t.cos(), 10.0 * t.sin()]);
         let vs = junction_speed(&a, &sh, &c);
         assert!(vs > 50.0 && vs <= 100.0, "{vs}");
+    }
+
+    /// Two shallow bends, one between moves along X (the step is in Y), one
+    /// between moves along Y (the step is in X): a limit on Y slows only
+    /// the first, to exactly its allowance.
+    #[test]
+    fn an_axis_jump_limits_the_step_of_its_own_axis() {
+        let free = Cornering::from_square_corner(5.0, 1000.0, 1.0);
+        let mut c = free;
+        c.axis_jump[1] = 1.0;
+        let t = 2f64.to_radians();
+        let (l, s) = (10.0 * t.cos(), 10.0 * t.sin());
+        let a = mv([0.0, 0.0], [10.0, 0.0]);
+        let b = mv([10.0, 0.0], [10.0 + l, s]);
+        let v = junction_speed(&a, &b, &c);
+        assert!((v * (b.dir[1] - a.dir[1]).abs() - 1.0).abs() < 1e-9, "{v}");
+        assert!(v < junction_speed(&a, &b, &free));
+        let a = mv([0.0, 0.0], [0.0, 10.0]);
+        let b = mv([0.0, 10.0], [s, 10.0 + l]);
+        assert_eq!(junction_speed(&a, &b, &c), junction_speed(&a, &b, &free));
     }
 
     #[test]

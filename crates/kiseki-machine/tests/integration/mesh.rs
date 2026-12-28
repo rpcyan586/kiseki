@@ -624,9 +624,9 @@ fn mesh_kinks_hold_the_z_velocity_step_to_the_z_axis() {
     let feed = 150.0;
     for (name, mesh) in [("sane", &sane), ("steep", &steep)] {
         let mut free = c;
-        free.z_jump = f64::INFINITY;
+        free.axis_jump[2] = f64::INFINITY;
         let (_, lo0, st0) = junctions(mesh, &free, feed);
-        c.z_jump = z_jump;
+        c.axis_jump[2] = z_jump;
         let (n, lo, st) = junctions(mesh, &c, feed);
         println!(
             "{name}: {n} pieces at {feed} mm/s; vector cornering only: least junction {lo0:.1} mm/s, largest Z step {st0:.3} mm/s; with the Z limit {z_jump:.3} mm/s: least junction {lo:.1}, largest Z step {st:.3}"

@@ -136,9 +136,13 @@ horizon and threads: [host-architecture.md](host-architecture.md)
   toolhead `max-accel`: `δ = v_sc² (1 - √½) / (A √½)` (0.0035 mm for
   5 mm/s at 3000 mm/s²). For small angles the per-axis velocity step is at
   most `sqrt(8Aδ)`. Further caps: the extruder's speed may step by at most
-  `instantaneous-velocity` (default 1 mm/s), the Z axis' by `z_jump = v_sc
-  sqrt(a_z / A)` (bed-mesh kinks and Z hops); a reversal, a dwell or an
-  extrude-only move on either side is a stop. Test
+  `instantaneous-velocity` (default 1 mm/s), and an axis' by
+  `axis_jump = v_sc sqrt(a_i / a)`, with `a_i` the axis' own `max-accel`
+  and `a` the toolhead's: for Z always (bed-mesh kinks and Z hops), for X
+  and Y only when their `max-accel` is below the toolhead's (a slight bend
+  in a line along X steps Y, and neither move's acceleration says what Y
+  can take); a reversal, a dwell or an extrude-only move on either side
+  is a stop. Test
   `junction_speed_follows_the_circular_arc_model`.
 - **Passes.** Backward from rest at the end of the window
   (`entry_max = min(v_junction, v_max, sqrt(exit² + 2aL))`), forward from

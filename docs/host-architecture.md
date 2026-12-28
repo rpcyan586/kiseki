@@ -1294,8 +1294,8 @@ overshoots the measured values (so `max-range` bounds the compensation),
 along a line inside a cell it is a quadratic with constant second
 derivative `2 k u_x u_y` (an exact subdivision bound), and its kinks at
 cell edges are corners. The junction speed also keeps the Z velocity step
-within `z_jump = square-corner-velocity sqrt(a_z / a)`
-(`Cornering::z_jump`).
+within `square-corner-velocity sqrt(a_z / a)`
+(`Cornering::axis_jump`).
 
 **Applying it in motion.** `Machine::queue_move` builds the logical target
 (limits and homing checks unchanged), then `Inner::compensated_specs`
@@ -2178,8 +2178,11 @@ The proofs above still hold: every bound there is a cap from config
 ceilings applied per move as a `min`; none assumes a move reaches the
 toolhead limit. Cornering: the deviation is recomputed from the override,
 `δ' = v_sc'² (1 - √½) / (a' √½)` (`ToolheadLimits::cornering`), so the
-junction speed is at most what the config allows; `z_jump`, `e_jump` and
-the advance window are unchanged.
+junction speed is at most what the config's `square-corner-velocity`
+allows at that angle to moves at the full toolhead acceleration (moves
+held lower by an axis's own limit may take a corner faster under an
+override than without it, still within that bound); `axis_jump` is at most
+the config's, and `e_jump` and the advance window are unchanged.
 
 **Telemetry.** `print_time_s` in the telemetry tap is the planner's print
 time; with shaping on the devices run `D` behind it. A consumer that

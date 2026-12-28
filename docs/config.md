@@ -609,7 +609,7 @@ without homing is a warning. Mechanism: [host-architecture.md](host-architecture
 | axis key | default | meaning |
 |---|---|---|
 | `position-min`, `position-max` | required | soft limits, within ±100000 |
-| `max-velocity`, `max-accel` | the kinematics' | per-axis limits |
+| `max-velocity`, `max-accel` | the kinematics' | the axis's own limits (mm/s, mm/s^2), on top of the toolhead's: a move slows until every axis is within its share. `max-accel` also limits the axis's velocity step at corners ([motion.md](motion.md) "Cornering model") |
 | `endstop "<pin ref>" trigger="low\|high" [pull=] [min-duration-us=]` | | a switch input |
 | `endstop stall="<stepper>" threshold=N [current=A]` | | sensorless homing (below) |
 | `endstop eddy-probe="<name>"` | | Z only ("Eddy-current probe") |

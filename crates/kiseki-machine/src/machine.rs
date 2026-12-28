@@ -1226,10 +1226,11 @@ impl ToolheadLimits {
 
     /// The cornering parameters for moves planned under these limits:
     /// `base` (the config's) with the deviation of this square-corner
-    /// velocity at this accel, and the Z velocity step never above
+    /// velocity at this accel, and each axis' velocity step never above
     /// `base`'s. A junction's speed `sqrt(A R)` with `A` at most this
     /// accel is then at every angle at most what the config's values
-    /// allow (`v² <= v_sc² k(θ)` with `v_sc` at most the config's).
+    /// allow to moves at the full toolhead accel (`v² <= v_sc² k(θ)` with
+    /// `v_sc` at most the config's).
     pub fn cornering(&self, cfg: &PrinterConfig, base: Cornering) -> Cornering {
         if *self == Self::of_config(cfg) {
             return base;
@@ -1237,13 +1238,27 @@ impl ToolheadLimits {
         let mut c = base;
         let k = Cornering::from_square_corner(self.square_corner_velocity, self.accel, base.e_jump);
         c.deviation = k.deviation;
-        let az = cfg.axis(Axis::Z).max_accel;
-        if self.accel > 0.0 && az.is_finite() && az > 0.0 {
-            c.z_jump = base
-                .z_jump
-                .min(self.square_corner_velocity * (az / self.accel).sqrt());
+        let own = self.axis_jump(cfg);
+        for (jump, own) in c.axis_jump.iter_mut().zip(own) {
+            *jump = jump.min(own);
         }
         c
+    }
+
+    /// [`Cornering::axis_jump`] under these limits: `v_sc sqrt(a_i / a)`.
+    /// X and Y have one only when the config gives them less acceleration
+    /// than the toolhead; without that the vector cornering limit is
+    /// theirs too.
+    fn axis_jump(&self, cfg: &PrinterConfig) -> [f64; 3] {
+        Axis::ALL.map(|ax| {
+            let ai = cfg.axis(ax).max_accel;
+            let limited = ax == Axis::Z || ai < cfg.kinematics.max_accel;
+            if limited && self.accel > 0.0 && ai.is_finite() && ai > 0.0 {
+                self.square_corner_velocity * (ai / self.accel).sqrt()
+            } else {
+                f64::INFINITY
+            }
+        })
     }
 }
 
@@ -1991,10 +2006,7 @@ impl Machine {
                     .map_or(1.0, |x| x.e_jump),
             );
             c.stop_at_corners = opts.queue.stop_at_corners;
-            let az = cfg.axis(Axis::Z).max_accel;
-            if k.max_accel > 0.0 && az.is_finite() && az > 0.0 {
-                c.z_jump = k.square_corner_velocity * (az / k.max_accel).sqrt();
-            }
+            c.axis_jump = ToolheadLimits::of_config(&cfg).axis_jump(&cfg);
             c
         };
         let inner = Arc::new(Lock::new(
@@ -9103,5 +9115,70 @@ mod range_tests {
         assert!(!in_range(19.999, 20.0, Some(30.0)));
         assert!(!in_range(30.001, 20.0, Some(30.0)));
         assert!(in_range(1e6, 0.0, None));
+    }
+}
+
+#[cfg(all(test, feature = "sim"))]
+#[allow(clippy::unwrap_used)]
+mod axis_jump_tests {
+    use super::*;
+
+    /// The Ender 3 fixture (toolhead 2000 mm/s², Z 100), with `y_accel` as
+    /// Y's own limit.
+    fn config(y_accel: Option<f64>) -> PrinterConfig {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut cfg = PrinterConfig::load(
+            root.join("configs/printers/ender3-skr-mini-test-fixture.kdl"),
+            &kiseki_config::LoadOptions::default(),
+        )
+        .unwrap();
+        if let Some(a) = y_accel {
+            cfg.axes[Axis::Y.index()].max_accel = a;
+        }
+        crate::sim::with_model_calibration(cfg)
+    }
+
+    /// The cornering a machine with this config plans with.
+    fn cornering(cfg: &PrinterConfig) -> Cornering {
+        let so = crate::sim::SimOptions {
+            clock: Some(kiseki_time::World::new(5)),
+            ..Default::default()
+        };
+        let (_sim, links) = crate::sim::SimPrinter::spawn(cfg, &so).unwrap();
+        let m = Machine::start(cfg.clone(), links, Default::default()).unwrap();
+        m.cornering
+    }
+
+    #[test]
+    fn x_and_y_have_a_jump_limit_only_below_the_toolheads_acceleration() {
+        let cfg = config(None);
+        let k = cfg.kinematics;
+        let jump = |a: f64| k.square_corner_velocity * (a / k.max_accel).sqrt();
+        let z = jump(cfg.axis(Axis::Z).max_accel);
+        let inf = f64::INFINITY;
+        assert_eq!(cornering(&cfg).axis_jump, [inf, inf, z]);
+        // Above the toolhead's: no effect.
+        let above = config(Some(k.max_accel * 2.0));
+        assert_eq!(cornering(&above).axis_jump, [inf, inf, z]);
+        let quarter = config(Some(k.max_accel / 4.0));
+        let y = k.square_corner_velocity / 2.0;
+        assert_eq!(cornering(&quarter).axis_jump, [inf, y, z]);
+    }
+
+    /// Limits changed at run time never raise an axis' jump above the
+    /// config's, and give none to an axis without one.
+    #[test]
+    fn run_time_limits_only_lower_the_jump() {
+        let cfg = config(Some(500.0));
+        let base = cornering(&cfg);
+        let mut slow = ToolheadLimits::of_config(&cfg);
+        slow.accel = 200.0;
+        assert_eq!(slow.cornering(&cfg, base).axis_jump, base.axis_jump);
+        let mut gentle = ToolheadLimits::of_config(&cfg);
+        gentle.square_corner_velocity /= 2.0;
+        assert_eq!(
+            gentle.cornering(&cfg, base).axis_jump,
+            base.axis_jump.map(|j| j / 2.0)
+        );
     }
 }
