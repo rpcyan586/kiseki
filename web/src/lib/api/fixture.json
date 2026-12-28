@@ -1752,6 +1752,7 @@
         "dead_time": 4.5,
         "fan_loss": 0.15,
         "gain": 300.0,
+        "power_fall": 0.4,
         "time_constant": 120.0
       },
       "not_saved": "cannot write",
@@ -1792,6 +1793,7 @@
               "dead_time": 4.5,
               "fan_loss": 0.15,
               "gain": 300.0,
+              "power_fall": 0.4,
               "time_constant": 120.0
             },
             "not_saved": "cannot write",

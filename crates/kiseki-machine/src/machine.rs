@@ -7526,6 +7526,9 @@ pub struct Calibration {
     pub samples: usize,
     /// The fan it was measured with.
     pub fan: Option<String>,
+    /// The config text names `power-fall`: a PTC heater, or one whose
+    /// earlier model has a fall that must not stay.
+    pub ptc: bool,
     /// The saved data file that holds it, and it is in force; or why it is
     /// neither saved nor in force.
     pub saved: Result<std::path::PathBuf, String>,
@@ -7534,15 +7537,24 @@ pub struct Calibration {
 impl Calibration {
     /// The `control "model"` node of the config that says this.
     pub fn config_text(&self) -> String {
-        model_config_text(&self.model, self.fan.as_deref())
+        model_config_text(&self.model, self.fan.as_deref(), self.ptc)
     }
 }
 
 /// The `control "model"` node of model `m`, measured with `fan`. Without
 /// one it says `fan-loss 0`, so that no loss of an earlier model stays.
-fn model_config_text(m: &kiseki_thermal::model::ThermalModel, fan: Option<&str>) -> String {
+fn model_config_text(
+    m: &kiseki_thermal::model::ThermalModel,
+    fan: Option<&str>,
+    ptc: bool,
+) -> String {
+    let fall = if ptc {
+        format!(" power-fall {:.3};", m.power_fall)
+    } else {
+        String::new()
+    };
     format!(
-        "control \"model\" {{ gain {:.0}; time-constant {:.0}; dead-time {:.1}; fan-loss {:.2}; ambient {:.0};{} }}",
+        "control \"model\" {{ gain {:.0}; time-constant {:.0}; dead-time {:.1}; fan-loss {:.2};{fall} ambient {:.0};{} }}",
         m.gain,
         m.time_constant,
         m.dead_time,
@@ -8453,9 +8465,25 @@ impl Machine {
             time_constant: 200.0,
             dead_time: 0.0,
             fan_loss: 0.0,
+            power_fall: 0.0,
             ambient: 22.0,
         };
-        self.calibration_check(heater, target, fan, &model_config_text(&any, fan))?;
+        let ptc = lock(&self.inner).peripherals.heaters.iter().any(|h| {
+            h.cfg.name == heater
+                && (h.cfg.ptc
+                    || matches!(h.cfg.control, kiseki_config::ControlConfig::Model { power_fall, .. } if power_fall > 0.0))
+        });
+        // A `power-fall` in the config's own file shows through a text that
+        // leaves it out: such a text would be refused.
+        let ptc = ptc || {
+            let cfg = self.config();
+            let takes = |ptc| {
+                cfg.with_saved_control(heater, &model_config_text(&any, fan, ptc), fan)
+                    .is_ok()
+            };
+            !takes(false) && takes(true)
+        };
+        self.calibration_check(heater, target, fan, &model_config_text(&any, fan, ptc))?;
         let (i, fan_before) = self.calibration_begin(heater, target, fan)?;
         let r = self.calibrate_run(i, target, fan, progress, stop);
         self.calibration_end(i, fan, fan_before);
@@ -8467,7 +8495,8 @@ impl Machine {
                 seconds,
                 samples,
                 fan: fan.map(String::from),
-                saved: self.save_control(i, heater, &model_config_text(&fit.model, fan), fan),
+                ptc,
+                saved: self.save_control(i, heater, &model_config_text(&fit.model, fan, ptc), fan),
             })
         });
         self.calibration_release();
@@ -8823,6 +8852,7 @@ impl Machine {
                 amb,
                 h.cfg.max_power,
                 fan.is_some(),
+                h.cfg.ptc,
                 crate::heater::monitor_params(&h.cfg),
             )
         };

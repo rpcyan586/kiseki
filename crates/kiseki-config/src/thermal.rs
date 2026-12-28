@@ -22,14 +22,15 @@ pub const CHECK_OVERSAMPLE: u8 = 16;
 pub const RESOLUTION_WARN_C: f64 = 1.0;
 
 const HEATER_CHILDREN: &str = "kind, sensor-type, min-temp, max-temp, max-target, max-power, wattage, \
-     pwm-period-ms, control, runaway";
+     ptc, pwm-period-ms, control, runaway";
 const FAN_CHILDREN: &str = "max-power, heater, on-above, on-duty, with-motors, cool";
 const COOL_CHILDREN: &str =
     "target, min-temp, min-duty, max-duty, hysteresis, kick, fault-duty, max-temp";
 const SENSOR_CHILDREN: &str = "sensor-type, min-temp, max-temp";
 const LED_CHILDREN: &str = "default, max-power";
 const BANG_BANG_CHILDREN: &str = "hysteresis, lead";
-const MODEL_CHILDREN: &str = "gain, time-constant, dead-time, fan-loss, fan, response, ambient";
+const MODEL_CHILDREN: &str =
+    "gain, time-constant, dead-time, fan-loss, power-fall, fan, response, ambient";
 const PID_CHILDREN: &str = "kp, ki, kd";
 /// Largest `kp`, `ki` and `kd`. The relay calibration gives at most
 /// about 0.6, and small ki and kd; gains for a duty of 0..255 are far above and
@@ -283,6 +284,9 @@ pub enum ControlConfig {
         dead_time: f64,
         /// Fraction of extra loss at full fan.
         fan_loss: f64,
+        /// How a PTC heater's power falls: at 100 °C above ambient it is
+        /// `1 / (1 + power_fall)` of that at ambient, which `gain` is for.
+        power_fall: f64,
         /// The fan whose duty enters the model.
         fan: Option<String>,
         /// Closed-loop time constant, s.
@@ -569,6 +573,9 @@ pub struct HeaterConfig {
     /// What it draws at duty 1, W (`wattage`): how much duty the filament
     /// takes in the runaway rules that use the model.
     pub wattage: f64,
+    /// A PTC heater: its power falls as it warms, and its calibration
+    /// measures by how much.
+    pub ptc: bool,
     /// Time-proportioning period, ms.
     pub pwm_period_ms: u16,
     /// Extrusion allowed from this temperature: the `min-extrude-temp`
@@ -822,6 +829,7 @@ pub(crate) struct RawHeater {
     max_target: Option<f64>,
     max_power: f64,
     wattage: f64,
+    ptc: bool,
     pwm_period_ms: u16,
     control: Option<ControlConfig>,
     runaway: Vec<(String, f64, Origin)>,
@@ -1259,16 +1267,17 @@ fn control(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<ControlConfig> {
         "model" => {
             let (mut g, mut tau, mut dead, mut fl, mut fan, mut resp) =
                 (None, None, None, 0.0, None, None);
-            let mut ambient = 22.0;
+            let (mut ambient, mut fall) = (22.0, 0.0);
             for k in children(c) {
                 if !once(ctx, &mut seen, k) {
                     continue;
                 }
                 match k.name().value() {
-                    "gain" => g = Some(ranged(ctx, k, 1.0, 5000.0)?),
+                    "gain" => g = Some(ranged(ctx, k, 1.0, 20_000.0)?),
                     "time-constant" => tau = Some(ranged(ctx, k, 1.0, 100_000.0)?),
                     "dead-time" => dead = Some(ranged(ctx, k, 0.0, 600.0)?),
                     "fan-loss" => fl = ranged(ctx, k, 0.0, 10.0)?,
+                    "power-fall" => fall = ranged(ctx, k, 0.0, 10.0)?,
                     "response" => resp = Some(ranged(ctx, k, 1.0, 10_000.0)?),
                     "ambient" => ambient = ranged(ctx, k, -20.0, 100.0)?,
                     "fan" => {
@@ -1296,6 +1305,7 @@ fn control(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<ControlConfig> {
                 time_constant,
                 dead_time,
                 fan_loss: fl,
+                power_fall: fall,
                 fan,
                 response: resp.unwrap_or((time_constant / 20.0).max(3.0 * dead_time)),
                 ambient,
@@ -1356,6 +1366,7 @@ pub(crate) fn heater(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<
         max_target: None,
         max_power: 1.0,
         wattage: DEFAULT_WATTAGE,
+        ptc: false,
         pwm_period_ms: 100,
         control: None,
         runaway: Vec::new(),
@@ -1413,6 +1424,10 @@ pub(crate) fn heater(ctx: &mut Ctx<'_>, node: &KdlNode, name: String) -> Option<
             },
             "wattage" => match ranged(ctx, c, 10.0, 5000.0) {
                 Some(v) => h.wattage = v,
+                None => ok = false,
+            },
+            "ptc" => match parse::child_bool(ctx, c) {
+                Some(v) => h.ptc = v,
                 None => ok = false,
             },
             "pwm-period-ms" => match ranged(ctx, c, 10.0, 10_000.0) {
@@ -2247,6 +2262,7 @@ pub(crate) fn resolve(
             max_target,
             max_power: h.max_power,
             wattage: h.wattage,
+            ptc: h.ptc,
             pwm_period_ms: h.pwm_period_ms,
             min_extrude_temp: None,
             control: h.control.clone().unwrap_or(ControlConfig::BangBang {

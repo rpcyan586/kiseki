@@ -802,9 +802,14 @@ impl ModelsPanel {
                 w,
                 "",
                 &format!(
-                    "time constant {} s, dead time {} s",
+                    "time constant {} s, dead time {} s{}",
                     num(Some(m.time_constant), 0),
-                    num(Some(m.dead_time), 1)
+                    num(Some(m.dead_time), 1),
+                    if m.power_fall > 0.0 {
+                        format!(", power fall {} per 100 °C", num(Some(m.power_fall), 2))
+                    } else {
+                        String::new()
+                    }
                 ),
                 th.fg(theme::TEXT),
             ));

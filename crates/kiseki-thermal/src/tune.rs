@@ -70,6 +70,14 @@ const WARM: f64 = 35.0;
 /// two holds do not describe one heater (a cold start that was not cold, a
 /// draught). One gain, their geometric mean, is off by the root of it.
 const LOSS_RATIO: std::ops::RangeInclusive<f64> = 0.9..=1.4;
+/// The same as duty per °C on a PTC heater, whose power falls as well.
+const PTC_RATIO: std::ops::RangeInclusive<f64> = 0.9..=1.6;
+/// The duty per °C that the heat put in allows a PTC heater at the target,
+/// over that at the lower level, before [`UNSEEN`].
+const PTC_GROWTH: f64 = 1.3;
+/// The largest gain and fall that the config takes.
+const MAX_GAIN: f64 = 20_000.0;
+const MAX_FALL: f64 = 10.0;
 /// A fan loss below this is noise ...
 const FAN_NOISE: f64 = 0.03;
 /// ... and this far below 0 it is a disturbed measurement.
@@ -119,6 +127,8 @@ pub struct ModelTune {
     ambient: f64,
     max_power: f64,
     with_fan: bool,
+    /// The heater's power falls as it warms.
+    ptc: bool,
     params: MonitorParams,
     phase: Phase,
     /// Start of the phase, and when its level was first reached, s.
@@ -133,6 +143,8 @@ pub struct ModelTune {
     levels: Vec<f64>,
     /// The rise rate and lag, once measured.
     rise: Option<Fit>,
+    /// Samples of the climb and the coast, which `rise` comes from.
+    climb: usize,
     /// (steady duty, mean temperature) of the holds done: at the lower
     /// level, at the target, and with the fan.
     low: Option<(f64, f64)>,
@@ -163,6 +175,7 @@ impl ModelTune {
         ambient: f64,
         max_power: f64,
         with_fan: bool,
+        ptc: bool,
         params: MonitorParams,
     ) -> Self {
         let level = ambient + 0.6 * (target - ambient);
@@ -172,6 +185,7 @@ impl ModelTune {
             ambient,
             max_power,
             with_fan,
+            ptc,
             params,
             phase: Phase::Heat,
             since: 0.0,
@@ -181,6 +195,7 @@ impl ModelTune {
             samples: Vec::new(),
             levels: Vec::new(),
             rise: None,
+            climb: 0,
             low: None,
             high: None,
             with_fan_on: None,
@@ -235,6 +250,7 @@ impl ModelTune {
             Phase::Coast(until) => {
                 if s.t >= until {
                     self.rise = Some(fit(&self.samples, self.ambient, MAX_LAG)?);
+                    self.climb = self.samples.len();
                     self.start(Phase::Low, s.t);
                 }
             }
@@ -307,7 +323,15 @@ impl ModelTune {
         let Some(low) = self.low else {
             return s.temp;
         };
-        let cooling = (x - self.ambient) / self.gain(low);
+        // Of a PTC heater the most that is allowed: nothing has shown yet
+        // how far its power falls.
+        let growth = if self.ptc {
+            let way = (x - self.level) / (self.target - self.level).max(1.0);
+            1.0 + (PTC_GROWTH - 1.0) * way.max(0.0)
+        } else {
+            1.0
+        };
+        let cooling = growth * (x - self.ambient) / self.gain(low);
         x + dt * self.rise_rate() * (s.u - cooling)
     }
 
@@ -339,8 +363,14 @@ impl ModelTune {
             + (lag * self.rise_rate()).min(LAG_MOST);
         if x - s.temp > most {
             return Err(format!(
-                "heating to {:.1} °C took the heat for {x:.0} °C, but the reading is {:.1} °C (sensor or heater working loose? a draught?)",
-                self.target, s.temp
+                "heating to {:.1} °C took the heat for {x:.0} °C, but the reading is {:.1} °C (sensor or heater working loose? a draught?{})",
+                self.target,
+                s.temp,
+                if self.ptc {
+                    " too hot a target for this PTC heater?"
+                } else {
+                    " a PTC heater without `ptc #true`?"
+                }
             ));
         }
         Ok(())
@@ -583,7 +613,8 @@ impl ModelTune {
         let (Some(low), Some(high)) = (self.low, self.high) else {
             return Ok(());
         };
-        if LOSS_RATIO.contains(&(self.gain(low) / self.gain(high))) {
+        let ratio = if self.ptc { PTC_RATIO } else { LOSS_RATIO };
+        if ratio.contains(&(self.gain(low) / self.gain(high))) {
             return Ok(());
         }
         Err(format!(
@@ -601,7 +632,21 @@ impl ModelTune {
         };
         self.fit_together()?;
         let (gl, gh) = (self.gain(low), self.gain(high));
-        let gain = (gl * gh).sqrt();
+        // The duty per °C of a PTC heater is a straight line through the two
+        // holds, `(1 + fall * rise) / gain`; else one gain between them.
+        let (rl, rh) = (low.1 - self.ambient, high.1 - self.ambient);
+        let slope = (1.0 / gh - 1.0 / gl) / (rh - rl).max(1.0);
+        let at_ambient = 1.0 / gl - slope * rl;
+        let (gain, power_fall) = if self.ptc && slope > 0.0 && at_ambient > 0.0 {
+            (1.0 / at_ambient, 100.0 * slope / at_ambient)
+        } else {
+            ((gl * gh).sqrt(), 0.0)
+        };
+        if gain > MAX_GAIN || power_fall > MAX_FALL {
+            return Err(format!(
+                "the two holds give no usable model (gain {gain:.0}, power-fall {power_fall:.1}): calibrate at a higher target, and check that the sensor sits tight"
+            ));
+        }
         let fan_loss = match self.with_fan_on {
             Some(f) => gl / self.gain(f) - 1.0,
             None => 0.0,
@@ -621,12 +666,28 @@ impl ModelTune {
                 100.0 * self.max_power
             ));
         }
-        let model = ThermalModel {
+        let mut model = ThermalModel {
             gain,
             time_constant: gain / self.rise_rate(),
             fan_loss: if fan_loss < FAN_NOISE { 0.0 } else { fan_loss },
+            power_fall,
             ..rise.model
         };
+        let mut rms = rise.rms;
+        if power_fall > 0.0 {
+            let (f, share) = self.climb_again(&model)?;
+            // The line holds near the two holds; carried on to ambient it is
+            // too steep where the loss grows too. So the rise at full power
+            // is matched at the lower level.
+            let seen = ThermalModel {
+                power_fall: share * power_fall,
+                ..model
+            };
+            let rate = f.model.gain / f.model.time_constant / seen.fade(low.1);
+            model.time_constant = gain / (model.fade(low.1) * rate);
+            model.dead_time = f.model.dead_time;
+            rms = f.rms;
+        }
         if !model.valid() {
             return Err("no physical model fits the run (did the heater heat?)".into());
         }
@@ -642,13 +703,39 @@ impl ModelTune {
             notes.push("the fan made no difference (fan-loss 0): check that it is the one that blows on this heater, and that it ran".into());
         }
         Ok(Tuned {
-            fit: Fit {
-                model,
-                rms: rise.rms,
-            },
+            fit: Fit { model, rms },
             duty: [self.low, self.high, self.with_fan_on].map(|h| h.map(|h| h.0)),
             notes,
         })
+    }
+
+    /// The climb fitted again on the power the heater had in it, and how
+    /// much of `model`'s fall that was: the rest is loss that grows with the
+    /// temperature, which the climb hardly shows. Taken for power it would
+    /// come out as sensor lag.
+    fn climb_again(&self, model: &ThermalModel) -> Result<(Fit, f64), String> {
+        let climb = self.samples.get(..self.climb).unwrap_or_default();
+        let mut best: Option<(Fit, f64)> = None;
+        for k in 0..=10 {
+            let share = f64::from(k) / 10.0;
+            let part = ThermalModel {
+                power_fall: share * model.power_fall,
+                ..*model
+            };
+            let scaled: Vec<Sample> = climb
+                .iter()
+                .map(|s| Sample {
+                    u: s.u / part.fade(s.temp),
+                    ..*s
+                })
+                .collect();
+            if let Ok(f) = fit(&scaled, self.ambient, MAX_LAG)
+                && best.is_none_or(|(b, _)| f.rms < b.rms)
+            {
+                best = Some((f, share));
+            }
+        }
+        best.ok_or_else(|| "no physical model fits the climb (did the heater heat?)".into())
     }
 
     /// The runaway rules with `model`, on the run that gave it: a fault
@@ -670,8 +757,8 @@ impl ModelTune {
             }
             if let Some(a) = alarm {
                 return Err(format!(
-                    "the measured model (gain {:.0}, time-constant {:.0}, fan-loss {:.2}) does not describe the run: {a}",
-                    model.gain, model.time_constant, model.fan_loss
+                    "the measured model (gain {:.0}, time-constant {:.0}, fan-loss {:.2}, power-fall {:.2}) does not describe the run: {a}",
+                    model.gain, model.time_constant, model.fan_loss, model.power_fall
                 ));
             }
         }

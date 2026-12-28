@@ -294,6 +294,8 @@ heater "hotend" output="toolhead:HE0" sensor="nozzle" {
     sensor-type "pt1000"
     max-temp 375                    // both limits are the owner's
     max-target 350
+    ptc #true                       // its power falls as it warms
+    wattage 64                      // at 260 °C
     // Until it is calibrated.
     control "bang-bang" { hysteresis 2; }
 }

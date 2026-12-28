@@ -47,7 +47,15 @@ mains relay wants 1000.
 default. Melting filament takes heat, and with `control "model"` Kiseki
 allows for it when it checks the heater against its calibration. If the
 real figure is lower than the one in force, a fast print can fault the
-heater, so write the real one if you know it.
+heater, so write the real one if you know it. For a PTC heater, write what
+it draws at printing temperature.
+
+`ptc #true` says that the heater is a PTC: a ceramic heater whose
+resistance rises, so that it gives less power the hotter it is. Set it
+before you [calibrate the heater](11-calibration.md), which then measures
+how far the power falls. Without it the calibration of such a heater can
+end with "took the heat for ... but the reading is". Leave it out for an
+ordinary cartridge: the calibration then notices a loose sensor sooner.
 
 ### Sensor types
 

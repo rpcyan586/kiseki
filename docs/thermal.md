@@ -1026,12 +1026,13 @@ max_power) -> duty`), run once per report.
 * **bang-bang** (`control "bang-bang" { hysteresis 2 }`): full `max-power`
   below `target - h`, off above `target + h`.
 * **model** (`control "model" { gain; time-constant; dead-time; fan-loss;
-  fan "part"; response }`): lumped first-order model
-  `dT/dt = (gain·u − (T − Tamb)(1 + fan_loss·f)) / τ`. Feed-forward = the
+  power-fall; fan "part"; response }`): lumped first-order model
+  `dT/dt = (gain·u / d − (T − Tamb)(1 + fan_loss·f)) / τ`, where
+  `d = 1 + power_fall·(T − Tamb) / 100` is 1 but for a PTC heater. Feed-forward = the
   hold duty for the target with the current fan; Smith predictor (the
   model runs ahead of the sensor by the dead time; measured minus delayed
   model corrects the estimate of the block temperature now); PI on the
-  estimate tuned by internal model control (Kp = τ / (gain · response)).
+  estimate tuned by internal model control (Kp = τ · d / (gain · response), `d` at the target).
   The integral (Ti = 4 · response, at most τ) adds up the error less what
   the block's own movement accounts for, so a climb at the pace asked for
   winds nothing up, while heat the model does not know (soaking into the
@@ -1194,7 +1195,39 @@ of two temperatures halves the error. On simulated hotends whose loss per
 °C grows by 14 % and by 18 % between 150 and 235 °C, the hold duty of the
 model is within 10 % and 13 % of the true one at 150 °C and at a
 target of 225 or 250 °C. The hold-duty rule warns only outside about ± 20 %,
-so a second term in the model would buy nothing.
+so a second term in the model would buy nothing for a heater of constant
+power.
+
+**PTC heaters** (`ptc #true`). Their power falls as they warm, so the duty
+per °C grows much faster than the loss. The model then has `power-fall`
+`p`: at the same duty the power is `1 / (1 + p (T − Tamb) / 100)` of that at
+ambient, and the duty per °C is a straight line in the temperature. The two
+holds without the fan give the line, and with it `gain` (at ambient) and
+`p`, which takes in the growth of the loss as well. `time-constant` and
+`dead-time` come from a second fit of the climb with the duty scaled by the
+power the heater had. The climb itself shows how much of `p` is power: the
+share of it with the smallest residual is taken, because loss taken for
+power would come out as sensor lag. The rise rate is matched at the lower
+level. On simulated 64 W hotends whose power falls with `p` of 0.2 to 0.8,
+calibrated at 210 or 260 °C, the hold duty of the model is within 3 % of the
+true one from 150 to 260 °C and within 10 % at 350 °C. With a fall of 0.6 or
+more some sound heaters are refused, most at a fall of 0.8 or a target
+above 260 °C. A `gain` above 20000 or a `power-fall` above 10 is refused.
+
+Nothing has shown how far the power falls when the target is first
+approached, so the limits below are wider for such a heater: the heat check
+lets the duty per °C grow by 30 % from the lower level to the target before
+its 15 %, and the ratio of the two holds may be 1.6. A sensor that comes
+loose after the first hold and still reads 60 % of the rise gets the block
+to about 385 °C at most at a 285 °C target, 333 °C without `ptc`; the hottest
+case at that target, a sensor reading 40 %, stays at 444 °C. At a 350 °C
+target a sensor that comes loose late and still reads 60 % gets it to
+475 °C, 409 °C without `ptc`; at 40 % it is 549 °C either way.
+A smaller loss can end in a saved model, its error taken for `power-fall`:
+simulated down to a sensor that reads 75 % of the rise (80 % without `ptc`),
+whose block is then at 462 °C (435 °C) at a 350 °C target without a fault. The setting is the user's
+to give because a PTC heater and a sensor working loose look the same in
+the duty.
 
 **What it refuses.** Nothing is saved when a hold does not settle; when a
 reading falls 15 °C below its level (or below the highest of the climb);

@@ -589,6 +589,7 @@ fn controller_of(
             time_constant,
             dead_time,
             fan_loss,
+            power_fall,
             fan,
             response,
             ambient,
@@ -598,6 +599,7 @@ fn controller_of(
                 time_constant: *time_constant,
                 dead_time: *dead_time,
                 fan_loss: *fan_loss,
+                power_fall: *power_fall,
                 ambient: *ambient,
             };
             (

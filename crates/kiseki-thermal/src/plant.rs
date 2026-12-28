@@ -35,6 +35,9 @@ pub struct PlantParams {
     /// Growth of the loss with the temperature (radiation, convection),
     /// as a fraction of `loss` per °C above ambient.
     pub loss_rise: f64,
+    /// A PTC heater: its power is `power / (1 + power_fall * rise / 100)`
+    /// at `rise` °C above ambient (0: constant).
+    pub power_fall: f64,
 }
 
 impl PlantParams {
@@ -51,6 +54,7 @@ impl PlantParams {
             soak_capacity: 0.0,
             soak_conductance: 0.0,
             loss_rise: 0.0,
+            power_fall: 0.0,
         }
     }
 
@@ -69,6 +73,7 @@ impl PlantParams {
             soak_capacity: 3.0,
             soak_conductance: 0.05,
             loss_rise: 0.0,
+            power_fall: 0.0,
         }
     }
 
@@ -84,6 +89,7 @@ impl PlantParams {
             soak_capacity: 0.0,
             soak_conductance: 0.0,
             loss_rise: 0.0,
+            power_fall: 0.0,
         }
     }
 
@@ -132,7 +138,7 @@ impl Plant {
             let h = left.min(0.01);
             let p = &self.p;
             let rise = self.block - p.ambient;
-            let mut q = p.power * u.clamp(0.0, 1.0)
+            let mut q = p.power * u.clamp(0.0, 1.0) / (1.0 + p.power_fall * rise.max(0.0) / 100.0)
                 - p.loss
                     * (1.0 + p.loss_rise * rise)
                     * (1.0 + p.fan_loss * f.clamp(0.0, 1.0))

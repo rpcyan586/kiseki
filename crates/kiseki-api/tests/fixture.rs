@@ -55,6 +55,7 @@ fn heater_result() -> HeaterCalibrateResult {
             time_constant: 120.0,
             dead_time: 4.5,
             fan_loss: 0.15,
+            power_fall: 0.4,
             ambient: 22.0,
         }),
         rms: Some(0.05),

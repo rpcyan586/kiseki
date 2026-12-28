@@ -439,6 +439,7 @@ pub(crate) fn calibration(
             time_constant: c.model.time_constant,
             dead_time: c.model.dead_time,
             fan_loss: c.model.fan_loss,
+            power_fall: c.model.power_fall,
             ambient: c.model.ambient,
         }),
         rms: Some(c.rms),

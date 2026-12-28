@@ -349,6 +349,7 @@ fn model_of(p: PlantParams) -> ThermalModel {
         time_constant: p.time_constant(),
         dead_time: p.sensor_tau,
         fan_loss: p.fan_loss,
+        power_fall: 0.0,
         ambient: 22.0,
     }
 }

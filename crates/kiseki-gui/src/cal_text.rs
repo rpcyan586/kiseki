@@ -112,6 +112,9 @@ pub fn heater_result(l: &HeaterLast, no_pid: bool) -> Texts {
         if m.fan_loss != 0.0 {
             full.push_str(&format!(", fan loss {:.0} %", m.fan_loss * 100.0));
         }
+        if m.power_fall != 0.0 {
+            full.push_str(&format!(", power fall {:.2} per 100 °C", m.power_fall));
+        }
         if let Some(rms) = r.rms {
             full.push_str(&format!(", {rms:.3} °C/s rms"));
         }

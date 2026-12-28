@@ -1980,6 +1980,7 @@ pub const ELECTRONICS_PLANT: kiseki_thermal::plant::PlantParams =
         soak_capacity: 0.0,
         soak_conductance: 0.0,
         loss_rise: 0.0,
+        power_fall: 0.0,
     };
 
 /// The simulated thermal hardware of device `dev`: a channel for each

@@ -1670,6 +1670,7 @@ heater "hotend" output="main:HE0" sensor="main:TH0" {
     min-temp 0            // colder reads as an open sensor (default 0)
     max-power 1.0         // duty cap 0..1 (default 1)
     wattage 50            // W at full duty (default 50); a toolhead's heater: heat its filament takes away
+    ptc #false            // a PTC heater: its power falls as it warms; `control "model"` then has `power-fall`
     pwm-period-ms 100     // time-proportioning period (default 100; SSR on mains: 1000)
     control "bang-bang" { hysteresis 2; lead 5; }  // default; `lead`: predictive switch-off, s
                                                    // (default 5 s for a hotend, 0 for the other kinds)

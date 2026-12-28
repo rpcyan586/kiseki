@@ -2001,6 +2001,10 @@ pub struct HeaterModel {
     pub dead_time: f64,
     /// Fraction of the gain lost with the fan at full.
     pub fan_loss: f64,
+    /// A PTC heater: 100 °C above ambient its power is `1 / (1 + this)` of
+    /// that when cold (0: constant power).
+    #[serde(default)]
+    pub power_fall: f64,
     /// °C.
     pub ambient: f64,
 }

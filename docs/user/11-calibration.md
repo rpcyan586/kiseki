@@ -102,7 +102,10 @@ done in 525 s (2100 samples, rms 0.030 °C/s); heater "hotend" now runs with thi
 the heater. `time-constant` is how quickly it responds, in seconds, and
 `dead-time` is the lag of its sensor, in seconds. `fan-loss` is how much
 more heat the heater loses with the fan at full than in still air: 0.50
-means 50 % more. `rms` says how closely the model follows the measured
+means 50 % more. A heater with `ptc #true` also gets `power-fall`, which
+says how much less power it gives when hot: with 0.50 it takes 50 % more
+duty for the same heat at 100 °C above room temperature, and `gain` is then
+for the power it has when cold. `rms` says how closely the model follows the measured
 heating rate.
 
 *Keeping it.* The result is saved in the
@@ -131,14 +134,20 @@ that begins with "calibration:", and saves nothing:
 * **"the duty ... rose"**, **"took the heat for ... but the reading is"** or
   **"before the fan came on and ... after it"**: the sensor or the heater is
   working loose, or a draught set in. Check the sensor before you heat
-  again. A noisy bed thermistor can also give "the duty ... rose".
+  again. A noisy bed thermistor can also give "the duty ... rose". If the
+  sensor and the heater sit tight and it is a PTC heater, set
+  [`ptc #true`](03g-heaters-fans-and-lights.md) and calibrate again. If that is set
+  already, calibrate at a lower target.
 * **"the reading fell"**: the sensor or the heater came loose, the fan blows
   on the sensor, or the heater is too weak for that temperature.
 * **"too little power"** or **"could not be held while the fan came up"**:
   the heater cannot hold that temperature with the fan at full. Calibrate at
   a lower target or without the fan.
 * **"the duties do not fit together"**: usually the heater was still warm at
-  the start. Let it cool down fully. A loose sensor can also cause it.
+  the start. Let it cool down fully. A loose sensor can also cause it, and
+  so can a PTC heater without `ptc #true`.
+* **"give no usable model"**: the target is too close to room temperature,
+  or the sensor is loose. Calibrate at a higher target.
 * **"took less duty with the fan at full"**: something else cooled the
   heater before the fan came on.
 * **"does not describe the run"**: the figures would have stopped the

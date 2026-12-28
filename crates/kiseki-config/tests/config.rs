@@ -7589,9 +7589,15 @@ fn a_saved_control_replaces_any_config_control() {
     ];
     let model = "control \"model\" { gain 607; time-constant 230; dead-time 1.7; fan-loss 0.00; ambient 22; }";
     let with_fan = "control \"model\" { gain 607; time-constant 230; dead-time 1.7; fan-loss 0.51; ambient 22; fan \"part\"; }";
+    let falling = "control \"model\" { gain 607; time-constant 230; dead-time 1.7; fan-loss 0.51; power-fall 0.613; ambient 22; fan \"part\"; }";
     let pid = "control \"pid\" { kp 0.1673; ki 0.006861; kd 0.294; }";
     for (i, config) in configs.iter().enumerate() {
-        for (saved, fan) in [(model, None), (with_fan, Some("part")), (pid, None)] {
+        for (saved, fan) in [
+            (model, None),
+            (with_fan, Some("part")),
+            (falling, Some("part")),
+            (pid, None),
+        ] {
             let c = load(
                 "saved-control",
                 &[("p.kdl", &fixture.replacen(was, config, 1))],
@@ -7612,12 +7618,14 @@ fn a_saved_control_replaces_any_config_control() {
                 ControlConfig::Model {
                     gain,
                     fan_loss,
+                    power_fall,
                     response,
                     ambient,
                     fan: f,
                     ..
                 } => {
                     assert_eq!((*gain, *ambient), (607.0, 22.0));
+                    assert_eq!(*power_fall, if saved == falling { 0.613 } else { 0.0 });
                     assert_eq!(*fan_loss, if fan.is_some() { 0.51 } else { 0.0 });
                     assert_eq!(*response, if i == 2 { 33.0 } else { 11.5 });
                     // The config's own fan stays named, with no loss.

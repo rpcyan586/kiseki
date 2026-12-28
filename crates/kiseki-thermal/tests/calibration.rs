@@ -63,10 +63,23 @@ fn calibrate_reading(
     disturb: &dyn Fn(f64, &mut Plant, f64) -> f64,
     contact: &dyn Fn(f64) -> f64,
 ) -> Run {
+    calibrate_as(p.power_fall > 0.0, p, target, fan, start, disturb, contact)
+}
+
+/// As [`calibrate_reading`], said to be a PTC heater or not.
+fn calibrate_as(
+    ptc: bool,
+    p: PlantParams,
+    target: f64,
+    fan: bool,
+    start: f64,
+    disturb: &dyn Fn(f64, &mut Plant, f64) -> f64,
+    contact: &dyn Fn(f64) -> f64,
+) -> Run {
     let mut plant = Plant::new(p);
     (plant.block, plant.sensor, plant.soak) = (start, start, start);
     let mut noise = Noise(7);
-    let mut tune = ModelTune::new(target, start, 1.0, fan, params(&p));
+    let mut tune = ModelTune::new(target, start, 1.0, fan, ptc, params(&p));
     // As on the machine: the rules that need no target and no model.
     let mut mon = Monitor::new(params(&p));
     let mut d = Drive {
@@ -115,7 +128,7 @@ fn calibrate(p: PlantParams, target: f64) -> Run {
 /// The duty that really holds `t`, still air.
 fn true_duty(p: &PlantParams, t: f64) -> f64 {
     let rise = t - p.ambient;
-    rise * p.loss * (1.0 + p.loss_rise * rise) / p.power
+    rise * p.loss * (1.0 + p.loss_rise * rise) * (1.0 + p.power_fall * rise / 100.0) / p.power
 }
 
 /// A loss per °C that grows by 14 % (`rise` 0.002) or 18 % (0.003) from 150
@@ -720,6 +733,142 @@ fn healthy_events_while_settling_are_quiet() {
                     r.alarm
                 );
             }
+        }
+    }
+}
+
+/// A PTC hotend: 64 W at 260 °C and more when cold.
+fn ptc(power_fall: f64, loss_rise: f64) -> PlantParams {
+    let rise = 260.0 - 23.0;
+    PlantParams {
+        power: 64.0 * (1.0 + power_fall * rise / 100.0),
+        power_fall,
+        loss: 0.08 / (1.0 + 127.0 * loss_rise),
+        loss_rise,
+        capacity: 10.0,
+        ..PlantParams::fast_hotend()
+    }
+}
+
+/// Said to be a PTC heater or not, with a sensor that reads `contact(t)`.
+fn ptc_run(said: bool, p: PlantParams, target: f64, contact: &dyn Fn(f64) -> f64) -> Run {
+    calibrate_as(said, p, target, true, p.ambient, &|_, _, f| f, contact)
+}
+
+/// The model of a PTC heater holds between and beyond the two temperatures
+/// it was measured at, and climbs to a target as fast as the heater can.
+#[test]
+fn a_ptc_heater_calibrates() {
+    for (fall, loss_rise) in [
+        (0.2, 0.0),
+        (0.2, 0.002),
+        (0.4, 0.0),
+        (0.4, 0.002),
+        (0.8, 0.002),
+    ] {
+        for lag in [1.0, 3.0] {
+            // So steep a fall behind so slow a sensor is refused.
+            if fall > 0.5 && lag > 1.0 {
+                continue;
+            }
+            let p = PlantParams {
+                sensor_tau: lag,
+                ..ptc(fall, loss_rise)
+            };
+            for target in [210.0, 260.0] {
+                let r = calibrate(p, target);
+                let m = r.result.unwrap().fit.model;
+                let mut worst = (0.0_f64, 0.0_f64);
+                for t in [150.0, 210.0, 260.0, 350.0] {
+                    let off = (m.hold_duty(t, 0.0) / true_duty(&p, t) - 1.0).abs();
+                    if t < 300.0 {
+                        worst.0 = worst.0.max(off);
+                    } else {
+                        worst.1 = worst.1.max(off);
+                    }
+                }
+                // From cold to the target, as after a restart.
+                let mut plant = Plant::new(p);
+                let response = (m.time_constant / 20.0).max(3.0 * m.dead_time);
+                let mut c = ModelController::new(m, response);
+                let (mut low, mut high) = (f64::MAX, f64::MIN);
+                for k in 0..1600 {
+                    let u = c.update(&ControlInput {
+                        dt: DT,
+                        temp: plant.sensor,
+                        target,
+                        fan: 0.0,
+                        max_power: 1.0,
+                    });
+                    plant.step(DT, u, 0.0);
+                    high = high.max(plant.sensor);
+                    if k >= 400 {
+                        low = low.min(plant.sensor);
+                    }
+                }
+                println!(
+                    "fall {fall}, loss {loss_rise}, lag {lag}, {target}: tau {:.0}, dead {:.2}, fall {:.2}, duty off {:.3} {:.3}, climb {:.1} {:.1}",
+                    m.time_constant,
+                    m.dead_time,
+                    m.power_fall,
+                    worst.0,
+                    worst.1,
+                    low - target,
+                    high - target
+                );
+                assert!(r.max < target + 1.5, "{}", r.max);
+                assert!(worst.0 < 0.03 && worst.1 < 0.1, "{worst:?}");
+                assert!(m.dead_time <= lag + 1.0, "{m:?}");
+                assert!(low > target - 3.0 && high < target + 3.0, "{low} {high}");
+            }
+        }
+    }
+}
+
+/// A sound PTC heater that is not said to be one is taken for a loose
+/// sensor.
+#[test]
+fn a_ptc_heater_has_to_be_said() {
+    let e = refused(ptc_run(false, ptc(0.4, 0.002), 260.0, &|_| 1.0));
+    assert!(e.contains("took the heat for"), "{e}");
+}
+
+/// A heater wrongly said to be a PTC gets the model it would have had.
+#[test]
+fn a_constant_heater_said_to_be_ptc_calibrates() {
+    let p = PlantParams::fast_hotend();
+    let m = ptc_run(true, p, 260.0, &|_| 1.0).result.unwrap().fit.model;
+    let q = m.hold_duty(260.0, 0.0) / true_duty(&p, 260.0);
+    assert!((q - 1.0).abs() < 0.02 && m.power_fall < 0.02, "{q} {m:?}");
+}
+
+/// What the wider limits of a PTC heater let through: a sensor working loose
+/// after the first hold still ends the run.
+#[test]
+fn a_ptc_sensor_working_loose_ends_the_calibration() {
+    for p in [ptc(0.1, 0.0), ptc(0.4, 0.002), PlantParams::fast_hotend()] {
+        for (target, to, most) in [
+            (235.0, 0.4, 380.0),
+            (235.0, 0.6, 330.0),
+            (285.0, 0.4, 460.0),
+            (285.0, 0.6, 400.0),
+        ] {
+            let mut worst = (0.0_f64, 0.0, 0.0);
+            for over in [30.0, 120.0, 240.0] {
+                let mut from = 320.0;
+                while from < 820.0 {
+                    let block = ptc_run(true, p, target, &|t| loosening(t, from, over, to)).block;
+                    if block > worst.0 {
+                        worst = (block, from, over);
+                    }
+                    from += 6.0;
+                }
+            }
+            println!(
+                "fall {} to {to} at {target}: hottest block, from, over: {worst:.0?}",
+                p.power_fall
+            );
+            assert!(worst.0 < most, "to {to} at {target}: {worst:.0?}");
         }
     }
 }

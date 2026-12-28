@@ -369,6 +369,81 @@ fn a_calibrated_model_is_saved_and_in_force() {
     m.shutdown().unwrap();
 }
 
+/// A `power-fall` in the printer's own file, on a heater that is no PTC: a
+/// calibration sets it to 0, and so does the next one.
+#[test]
+fn a_power_fall_of_the_config_does_not_block_a_second_calibration() {
+    let cfg = config("ptc-off", |t| {
+        t.replacen(
+            "control \"bang-bang\" { hysteresis 2; }",
+            "control \"model\" { gain 600; time-constant 220; dead-time 2; power-fall 0.5; }",
+            1,
+        )
+    });
+    let fall = |c: &PrinterConfig| match control_of(c, "hotend") {
+        kiseki_config::ControlConfig::Model { power_fall, .. } => power_fall,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(fall(&cfg), 0.5);
+    let (m, _sim) = up(&cfg);
+    let c = m.calibrate_heater("hotend", 150.0, None).unwrap();
+    assert_eq!(c.saved.as_ref(), Ok(&cfg.saved_data));
+    assert_eq!(fall(&m.config()), 0.0);
+    m.shutdown().unwrap();
+
+    let next = again(&cfg);
+    let (m, _sim) = up(&next);
+    let c = m.calibrate_heater("hotend", 150.0, None).unwrap();
+    assert_eq!(c.saved.as_ref(), Ok(&cfg.saved_data));
+    assert_eq!(fall(&m.config()), 0.0);
+    m.shutdown().unwrap();
+}
+
+/// A heater with `ptc #true` whose power falls as it warms: the fall is
+/// measured, saved and in force, and the heater holds with it, quiet.
+#[test]
+fn a_ptc_heater_is_calibrated_and_holds() {
+    use kiseki_thermal::plant::PlantParams;
+    let cfg = config("saved-ptc", |t| {
+        t.replacen("max-target 260", "ptc #true\n    max-target 260", 1)
+    });
+    assert!(cfg.heaters.iter().any(|h| h.name == "hotend" && h.ptc));
+    let so = SimOptions {
+        clock: Some(kiseki_time::World::new(4)),
+        start: Some([100.0, 100.0, 60.0]),
+        plants: vec![(
+            "hotend".into(),
+            PlantParams {
+                power: 80.0,
+                power_fall: 0.4,
+                loss: 0.07,
+                loss_rise: 0.001,
+                ..PlantParams::hotend()
+            },
+        )],
+        ..SimOptions::default()
+    };
+    let (_sim, links) = SimPrinter::spawn(&cfg, &so).unwrap();
+    let m = Machine::start(cfg.clone(), links, MachineOptions::default()).unwrap();
+    let c = m.calibrate_heater("hotend", 250.0, Some("part")).unwrap();
+    assert_eq!(c.saved.as_ref(), Ok(&cfg.saved_data));
+    assert!(c.model.power_fall > 0.3, "{:?}", c.model);
+    assert!(c.config_text().contains("power-fall"));
+    match control_of(&m.config(), "hotend") {
+        kiseki_config::ControlConfig::Model { power_fall, .. } => {
+            assert!((power_fall - c.model.power_fall).abs() < 0.001);
+        }
+        other => panic!("{other:?}"),
+    }
+    m.set_temperature("hotend", 260.0).unwrap();
+    m.wait_temperature("hotend", TempWait::for_heater(false))
+        .unwrap();
+    // Past the settling time: the hold-duty rule is on.
+    let (_, lo, hi) = watch(&m, 500.0, 400.0);
+    assert!(lo > 259.0 && hi < 261.0, "{lo} {hi}");
+    m.shutdown().unwrap();
+}
+
 /// The gains of a PID run: the standard ones are saved, the aggressive
 /// ones and the standard ones again on request; refused while the heater
 /// is on, and nothing changes when the file cannot be written.

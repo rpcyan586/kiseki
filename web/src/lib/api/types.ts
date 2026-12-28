@@ -678,6 +678,8 @@ export interface HeaterModel {
   time_constant: number;
   dead_time: number;
   fan_loss: number;
+  /** A PTC heater: 100 °C above ambient its power is 1 / (1 + this) of that when cold. Absent from an older daemon. */
+  power_fall?: number;
   ambient: number;
 }
 /** Gains for a duty of 0..1. */

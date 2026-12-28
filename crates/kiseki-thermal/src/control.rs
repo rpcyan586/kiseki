@@ -164,7 +164,7 @@ impl Controller for ModelController {
         let delayed = self.history.front().copied().unwrap_or(x);
         let estimate = x + (i.temp - delayed);
         let err = i.target - estimate;
-        let kp = m.time_constant / (m.gain * self.response);
+        let kp = m.time_constant * m.fade(i.target) / (m.gain * self.response);
         let ff = m.hold_duty(i.target, i.fan);
         // What the plant does beyond the model, seen as the block not closing
         // the error at the pace asked for (`err / response`).

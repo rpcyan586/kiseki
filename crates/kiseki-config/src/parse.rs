@@ -798,7 +798,7 @@ fn number(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<f64> {
     Some(v)
 }
 
-fn child_bool(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<bool> {
+pub(crate) fn child_bool(ctx: &mut Ctx<'_>, c: &KdlNode) -> Option<bool> {
     shape(ctx, c, 1, &[], false);
     let e = arg(ctx, c, 0, "#true or #false")?;
     v_bool(ctx, e)

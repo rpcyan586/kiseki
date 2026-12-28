@@ -4,14 +4,16 @@
 
 //! Lumped first-order-plus-dead-time thermal model and its identification.
 //!
-//! `dT/dt = (gain * u - (T - ambient) * (1 + fan_loss * f)) / time_constant`,
-//! seen by the sensor `dead_time` later; `u` = heater duty (0..1 of full
-//! power), `f` = fan duty (0..1).
+//! `dT/dt = (gain * u / d - (T - ambient) * (1 + fan_loss * f)) / time_constant`
+//! with `d = 1 + power_fall * (T - ambient) / 100`, seen by the sensor
+//! `dead_time` later; `u` = heater duty (0..1 of full power), `f` = fan duty
+//! (0..1).
 
 /// Model parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThermalModel {
-    /// Steady-state rise above ambient at full power, fan off, °C.
+    /// Steady-state rise above ambient at full power, fan off, °C. With
+    /// `power_fall`, at the power the heater has at ambient.
     pub gain: f64,
     /// Time constant, s.
     pub time_constant: f64,
@@ -20,19 +22,28 @@ pub struct ThermalModel {
     /// Extra loss at full fan as a fraction of the base loss (0.5 = 50 %
     /// more loss).
     pub fan_loss: f64,
+    /// How a PTC heater's power falls as it warms: at 100 °C above ambient
+    /// it is `1 / (1 + power_fall)` of that at ambient (0: constant power).
+    pub power_fall: f64,
     /// Ambient, °C (the controller re-measures it at start).
     pub ambient: f64,
 }
 
 impl ThermalModel {
+    /// Power at ambient over that at `t`, at the same duty.
+    pub fn fade(&self, t: f64) -> f64 {
+        1.0 + self.power_fall * (t - self.ambient).max(0.0) / 100.0
+    }
+
     /// Rate of change, °C/s.
     pub fn rate(&self, t: f64, u: f64, f: f64) -> f64 {
-        (self.gain * u - (t - self.ambient) * (1.0 + self.fan_loss * f)) / self.time_constant
+        (self.gain * u / self.fade(t) - (t - self.ambient) * (1.0 + self.fan_loss * f))
+            / self.time_constant
     }
 
     /// Duty holding `t` steady with fan `f`.
     pub fn hold_duty(&self, t: f64, f: f64) -> f64 {
-        ((t - self.ambient) * (1.0 + self.fan_loss * f) / self.gain).max(0.0)
+        ((t - self.ambient) * (1.0 + self.fan_loss * f) * self.fade(t) / self.gain).max(0.0)
     }
 
     /// Parameters are physical (positive, finite).
@@ -45,6 +56,8 @@ impl ThermalModel {
             && self.dead_time >= 0.0
             && self.fan_loss.is_finite()
             && self.fan_loss >= 0.0
+            && self.power_fall.is_finite()
+            && self.power_fall >= 0.0
             && self.ambient.is_finite()
             && (-40.0..=150.0).contains(&self.ambient)
     }
@@ -149,6 +162,7 @@ pub fn fit(samples: &[Sample], ambient: f64, max_dead: f64) -> Result<Fit, Strin
             time_constant: 1.0 / b,
             dead_time: d as f64 * dt,
             fan_loss: 0.0,
+            power_fall: 0.0,
             ambient,
         };
         if best.is_none_or(|bst| rms < bst.rms) {

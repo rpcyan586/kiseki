@@ -140,6 +140,9 @@
             <div><dt>Time constant</dt><dd class="num">{fmt(r.model.time_constant, 0, 's')}</dd></div>
             <div><dt>Dead time</dt><dd class="num">{fmt(r.model.dead_time, 1, 's')}</dd></div>
             <div><dt>Fan loss</dt><dd class="num">{fmt(r.model.fan_loss * 100, 0, '%')}</dd></div>
+            {#if r.model.power_fall}
+              <div><dt>Power fall per 100 °C</dt><dd class="num">{fmt(r.model.power_fall, 2)}</dd></div>
+            {/if}
             <div><dt>Misfit (rms)</dt><dd class="num">{fmt(r.rms, 3, '°C/s')}</dd></div>
           </dl>
         {:else if r.pid}
