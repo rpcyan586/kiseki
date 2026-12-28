@@ -1728,8 +1728,7 @@ impl RingLimit {
 /// Octopus H723) is an extrapolation**: the other splits give 7 530 to
 /// 7 810 cycles at none against the model's 7 400, and 15 100 to 15 400
 /// at 21 against 14 960 (decision 7's line is 15 000), and the most
-/// cautious split (other 700, motor 500, sample 500) gives 17 to 18. The
-/// H723 image has never run.
+/// cautious split (other 700, motor 500, sample 500) gives 17 to 18.
 /// The model is within 1 % of the typical tick at 5 steps per tick and
 /// up to 5 % above it at 25 (the measured curve bends down slightly
 /// above 16). The old fill's numbers were step 175, sample 1000, motor
@@ -1839,7 +1838,7 @@ pub const fn h7_dma_model(motors: u32, edges: StepEdges) -> RingLimit {
 }
 
 /// Per sample of a joined group (not per member), on top of the
-/// schedule's `sample` and `motor`, in cycles: an ESTIMATE, not measured.
+/// schedule's `sample` and `motor`, in cycles: an ESTIMATE.
 /// [`Renderer::render_group`]'s fixed work per group: the pass over the
 /// tracks collecting the members' last step and DIR (eight tracks, about
 /// 5 cycles each: 40), the DIR words ORed per ring on a change (five

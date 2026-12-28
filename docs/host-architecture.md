@@ -3,7 +3,7 @@
 The machine layer and what sits under it on the host: time, link threads,
 bring-up, faults, clock models, homing, bed probing, the print-time queue,
 input shaping and pressure advance, print jobs. The explainer is
-[dev/09-host.md](dev/09-host.md); what runs where is
+[dev/09-host.md](dev/09-host.md); what is built is in
 [dev/12-status.md](dev/12-status.md). The daemon on top
 (`kiseki-printer`, `kiseki-api`, `kiseki-httpd`) uses the layers below
 unchanged.

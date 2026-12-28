@@ -22,10 +22,10 @@ with one of them, chosen by the device's
 
 | output | chips | motion tick | how the steps reach the pins | state |
 |---|---|---|---|---|
-| `burst` | STM32G0, STM32F103, STM32H7, RP2040 | 10 kHz (G0, F103, RP2040), 20 kHz (H7) | the motion interrupt writes all of a tick's steps at the start of the tick | tested (RP2040: built) |
+| `burst` | STM32G0, STM32F103, STM32H7, RP2040 | 10 kHz (G0, F103, RP2040), 20 kHz (H7) | the motion interrupt writes all of a tick's steps at the start of the tick | built |
 | `precise-ring` | STM32G0, STM32H7, STM32F4, GD32F425 and STM32F103 | 5 kHz (G0, F103), 10 kHz (H7, F4) | the motion tick merges every motor's steps into one ring of timed events, which a timer compare interrupt plays | built, experimental |
-| `precise-dma` | STM32H7 | 20 kHz | the motion tick writes pin changes into rings in RAM; a timer-paced DMA copies one word per microsecond to each GPIO port | tested on the H750, built on the H723 |
-| `precise-pio` | RP2040 (at most four steppers) | 10 kHz | the motion tick encodes each sample into run words for one PIO state machine per motor, which plays STEP and DIR | built; tested on the bare board, not with motors |
+| `precise-dma` | STM32H7 | 20 kHz | the motion tick writes pin changes into rings in RAM; a timer-paced DMA copies one word per microsecond to each GPIO port | built |
+| `precise-pio` | RP2040 (at most four steppers) | 10 kHz | the motion tick encodes each sample into run words for one PIO state machine per motor, which plays STEP and DIR | built |
 
 The three *precise* outputs place each step at its proper instant inside
 the tick. `burst` places all of a tick's steps at the tick's start, so a
@@ -197,7 +197,7 @@ The models and their limits:
   measurements on the SKR ("Burst cost model (G0)" in `docs/motion.md`).
   The limit keeps the modelled tick within 3/4 of the period and a
   catch-up tick within 3/2 of it. The F103 uses the same terms
-  (`step::F1_BURST_COST`) at the same 10 kHz, unmeasured on the F103. On
+  (`step::F1_BURST_COST`) at the same 10 kHz. On
   several STEP ports each slot costs an estimated `slot_port` device
   ticks more per port beyond the first (`BurstCost::at_ports`; "Several
   GPIO ports" in `docs/motion.md`): 10 on the G0, 2 on the F103, whose

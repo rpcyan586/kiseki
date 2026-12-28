@@ -1,18 +1,7 @@
 // The Ender 3 as it is built: SKR Mini E3 V3.0 (device `main`) and the BTT
 // Eddy USB (device `eddy`) on its own USB cable, mounted on the toolhead;
-// Z homed by the Eddy probe through the host relay. Merges the hardware
-// configs of 2026-11-30 to 2026-12-02 (ender3-hwtest, ender3-heat-hwtest,
-// ender3-eddy-usb-hwtest; user decision 2026-12-03).
-//
-// Measured on hardware (hwtest beans): device id, X/Y directions, X/Y
-// endstops and homing (2026-11-30); Z direction, Z moves and Z homing by
-// the Eddy probe (hwtests 191, 193, 197, 214, 216); extruder direction and
-// 100 mm feed with rotation distance 33.5 (2026-12-02); hotend held at
-// 200 C and bed at 60 C on bang-bang (2026-12-02, heater config of
-// ender3-heat-hwtest); fans on FAN0/FAN2, thermistors at room temperature.
-// NOT measured: nothing has been printed with this config; the Z rotation
-// distance is user-stated (ruler check open); the bound FAN0 rule and the
-// part-cooling fan during a print have not run on hardware.
+// Z homed by the Eddy probe through the host relay. VERIFY marks a value to
+// check on your own machine.
 //
 // Images: `cargo fw build configs/printers/ender3-skr-mini-eddy.kdl
 // --device main` and `--device eddy`. Eddy calibration: saved in
@@ -73,15 +62,14 @@ stepper "stepper-y" motor="main:Y" {
 }
 stepper "stepper-z" motor="main:Z" {
     // mm of Z travel per motor revolution: belt rotation distance 40
-    // through an 80:16 reduction = 8 (user-stated 2026-12-02).
-    // VERIFY with a ruler (hardware test 191): every millimetre the
-    // probe uses (bounds, trigger height, jog steps) scales with it.
+    // through an 80:16 reduction = 8.
+    // VERIFY with a ruler: every millimetre the probe uses (bounds,
+    // trigger height, jog steps) scales with it.
     rotation-distance 8
     microsteps 16
-    run-current 0.58        // held Z on 2026-11-30; VERIFY it lifts the carriage
+    run-current 0.58        // VERIFY it lifts the carriage
     max-current 0.8
-    // Measured 2026-12-02 (hardware test 191): with #true the +1 mm jog
-    // moved the nozzle towards the bed.
+    // With #true a + jog moves the nozzle towards the bed.
     invert-direction #false
 }
 stepper "extruder" motor="main:E" {
@@ -89,8 +77,7 @@ stepper "extruder" motor="main:E" {
     microsteps 16
     run-current 0.65
     max-current 0.8
-    // Measured 2026-12-02 (hwtest 063, ksk-3mr2): with #false a positive E
-    // move retracted; flipped to #true, 100 mm fed measured exact.
+    // With #false a positive E move retracts.
     invert-direction #true
 }
 toolhead "t0" {
@@ -158,7 +145,7 @@ axis "z" {
 
 // The Eddy USB's I2C bus to its LDC1612: declared, so the `eddy` image
 // opens it (a device opens a bus only when the config declares it); the
-// board's 400 kHz with its external pull-ups (test 217).
+// board's 400 kHz with its external pull-ups.
 i2c-bus "ldc-i2c" from="eddy:LDC-I2C-BUS"
 
 // Eddy-current probe: the BTT Eddy USB's LDC1612, taken from the board
@@ -167,7 +154,7 @@ i2c-bus "ldc-i2c" from="eddy:LDC-I2C-BUS"
 eddy-probe "probe" from="eddy:LDC" bus="ldc-i2c" {
     fin-divider 2           // coil below 6 MHz (f_IN < f_REF / 4)
     fref-divider 1          // f_REF 12 MHz (docs/eddy-probe.md, "Reference clock and dividers")
-    drive-current 15        // VERIFY: no amplitude flag at 0..5 mm (test 94)
+    drive-current 15        // VERIFY: no amplitude flag at 0..5 mm
     sample-rate 250
     deglitch "10mhz"
     // Coil centre minus nozzle, mm (user-stated 2026-12-02).
@@ -190,21 +177,19 @@ eddy-probe "probe" from="eddy:LDC" bus="ldc-i2c" {
     }
 }
 
-// Measuring the bed at a point (`ks probe-at`, hwtest 289): the
-// toolhead travels with the coil at `scan-height` and takes stationary,
-// calibrated height readings there (no descent). The readings must lie
-// inside the calibration for a bed up to 1 mm higher or lower than at
-// the Z homing point (checked by probe-at before any motion):
-// scan-height - 1 >= 0.5 and scan-height + 1 <= `calibrate { height 5 }`,
-// so 1.5..4; 2.5 sits in the middle. (`lift` is the switch-probe setting.)
+// Measuring the bed at a point (`ks probe-at`): the toolhead travels
+// with the coil at `scan-height` and takes stationary, calibrated
+// height readings there (no descent). The readings must lie inside the
+// calibration for a bed up to 1 mm higher or lower than at the Z homing
+// point (checked by probe-at before any motion): scan-height - 1 >= 0.5
+// and scan-height + 1 <= `calibrate { height 5 }`, so 1.5..4; 2.5 sits
+// in the middle. (`lift` is the switch-probe setting.)
 probing {
     speed 50                        // travel between points, mm/s (the kinematics limit)
     scan-height 2.5                 // coil height of the readings and of travel, mm
 }
 
-// Heaters from ender3-heat-hwtest.kdl (held at 200 C / 60 C on hardware,
-// 2026-12-02): same sensor type and limits as the room-temperature reads,
-// conservative first-run targets, bang-bang (no model fitted yet).
+// Heaters: conservative limits and targets, bang-bang (no model fitted yet).
 heater "hotend" output="main:HE0" sensor="main:TH0" {
     sensor-type "epcos-b57560g104f"
     min-temp 0                    // colder reads as an open sensor

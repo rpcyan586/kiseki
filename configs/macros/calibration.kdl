@@ -78,7 +78,7 @@ gcode-macro "PA_TOWER" group="calibration" {
 // prints bands with the shaper frequency stepped around the measured one.
 // The band speed formula is written twice, in RINGING_TOWER and
 // RINGING_RESULT, identically: change both together (a test compares
-// them). NOTHING here has been printed on hardware (hwtests of ksk-di85).
+// them).
 
 gcode-macro "RINGING_TOWER" group="calibration" {
     description "Ringing tower: single-wall square, shaping off, one speed per band; measure with RINGING_RESULT"

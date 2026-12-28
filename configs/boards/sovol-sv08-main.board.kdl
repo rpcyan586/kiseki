@@ -17,11 +17,11 @@
 //   [DS]  DS5792 Rev 13 (STM32F103xC/D/E datasheet), Table 5 "High-density STM32F103xx pin
 //         definitions" (LQFP100 column).
 // No board schematic beyond the MCU sheet is published: every electrical fact below that is not in
-// [PIN], [MCU], [CFG] or [OWN] (pulls, what an undriven pin does) is UNVERIFIED.
+// [PIN], [MCU], [CFG] or [OWN] (pulls, what an undriven pin does) is to VERIFY.
 //
 // Names: [PIN] labels the connectors in English on the photo ("X-axis motor", "Heatbed thermal");
 // the short names below are ours, after those labels and the net names in [MCU] (MC_LIMIT_X1,
-// MC_PLA_DET_X1, ...). UNVERIFIED: every name against the board itself.
+// MC_PLA_DET_X1, ...). VERIFY: every name against the board itself.
 //
 // The board has no CAN link: the F103's CAN pins on this package (PA11/PA12, or the remaps PB8/PB9
 // and PD0/PD1) are the USB pair, the Y step and the Y enable, and Z1's direction. The toolhead
@@ -37,7 +37,7 @@ format-version 1
 board {
     name "Sovol SV08 main board"
     vendor "Sovol"
-    revision "1.2"              // "6Z_V1_2" by [MCU]'s file name; UNVERIFIED against the PCB marking
+    revision "1.2"              // "6Z_V1_2" by [MCU]'s file name; VERIFY against the PCB marking
 }
 
 // ---------------------------------------------------------------- MCU
@@ -49,7 +49,7 @@ mcu "STM32F103VE" {
     // (`0x2000`) [OWN].
     bootloader "katapult" offset=0x2000
     flash-kib 512
-    // SWD is PA13/PA14 on every F103 ([DS] Table 5; RM0008 Rev 21, Table 219, p. 1082). UNVERIFIED:
+    // SWD is PA13/PA14 on every F103 ([DS] Table 5; RM0008 Rev 21, Table 219, p. 1082). VERIFY
     // that the board brings them out (it has no header on [PIN]'s photo).
     swd swdio="PA13" swclk="PA14"
 }
@@ -59,7 +59,7 @@ mcu "STM32F103VE" {
 // USB full speed on PA12 (D+) / PA11 (D-) [OWN; MCU: MC_USB_P, MC_USB_N; DS Table 5], wired on the PCB to
 // the H616 host: [CFG] reaches the board as a USB serial device. Both pins are free here. The F103
 // has no internal D+ pull-up: the image supports a fixed one on the board (it pulls D+ low for 10 ms
-// at start); UNVERIFIED that this board's is fixed and not switched by a GPIO.
+// at start); VERIFY that this board's is fixed and not switched by a GPIO.
 link "usb" {
     usb dp="PA12" dm="PA11"
 }
@@ -76,7 +76,7 @@ link "usb" {
 // [MCU] puts the MC_*_Z1 nets on PD7/PD5/PB5/PD6 ([PIN]'s "Z2 motor") and the MC_*_Z2 nets on
 // PD3/PD1/PD4/PD2 ([PIN]'s "Z1 motor"). The names here follow [PIN]. Connector names after [PIN]'s labels ("Z1 motor" ... "Z4 motor"); the Z silkscreen order on the
 // board is not the order the owner's configuration uses (its `stepper_z` is the board's Z3).
-// UNVERIFIED on this board: the drivers answering (hardware tests), and that no pull-up or pull-down
+// VERIFY on this board that no pull-up or pull-down
 // sits on a line.
 stepper "X" connector="X-axis motor" {
     step "PE2"
@@ -145,18 +145,18 @@ stepper "Z4" connector="Z4 motor" {
 // ---------------------------------------------------------------- Power outputs
 
 // The bed heater: PA0 = MC_BED [MCU], the owner's bed heater pin [CFG: `heater_pin: PA0`]. High = on
-// [CFG, not inverted]. UNVERIFIED: what PA0 drives (an SSR input or a MOSFET; no source says, and
+// [CFG, not inverted]. VERIFY: what PA0 drives (an SSR input or a MOSFET; no source says, and
 // on [PIN]'s photo the arrow to the "Heatbed wire" terminal is not PA0's), and what an undriven PA0
-// does; a hardware test must watch the bed stay cold in Katapult's wait and across the reset into
+// does: watch the bed stay cold in Katapult's wait and across the reset into
 // the image before anything heats.
 heater "BED" pin="PA0" active-low=#false connector="Heatbed wire"
 
 // Fan connectors [PIN]. High = on [CFG, no inversion]: PA1 "Motherboard Fan 1" (the owner's
 // controller fan), PA2 "Exhaust Fan 2" (MC_K_FAN1, MC_K_FAN2 [MCU]), PA6 "Fan connector 3"
-// (unused in [CFG]). UNVERIFIED, sources in conflict: [MCU] names PA6's net MC_K_LED1 and PA3's
+// (unused in [CFG]). VERIFY, the sources are in conflict: [MCU] names PA6's net MC_K_LED1 and PA3's
 // MC_K_FAN3, while [PIN]'s photo has PA6 at "Fan connector 3" and PA3 at "LED", and [CFG] drives
-// PA3 as the light. This file follows [PIN] and [CFG]; a hardware test tells the two apart.
-// Tachometers are not modelled. This firmware drives every pwm-output inactive from boot. UNVERIFIED: the voltage
+// PA3 as the light. This file follows [PIN] and [CFG]; drive each one and look, to tell the two apart.
+// Tachometers are not modelled. This firmware drives every pwm-output inactive from boot. VERIFY: the voltage
 // of the connectors (not shown on [PIN] or [MCU]), what an undriven pin does.
 pwm-output "FAN1" pin="PA1" active-low=#false connector="Motherboard Fan 1"
 pwm-output "EXHAUST-FAN" pin="PA2" active-low=#false connector="Exhaust Fan 2"
@@ -164,10 +164,10 @@ pwm-output "FAN3" pin="PA6" active-low=#false connector="Fan connector 3"
 
 // ---------------------------------------------------------------- Analog inputs
 
-// "Heatbed thermal" PC5 [PIN] = ADC12_IN15 [DS] (MC_TB [MCU]). The pull-up is UNVERIFIED: [CFG]
+// "Heatbed thermal" PC5 [PIN] = ADC12_IN15 [DS] (MC_TB [MCU]). VERIFY the pull-up: [CFG]
 // names none, so the owner's firmware used its default of 4.7 kohm; no schematic says what is
 // fitted. Comparing with the stock readings cannot check it (both assume 4.7K). A smaller real
-// pull-up reads cold, the overheating direction: a hardware test measures it independently.
+// pull-up reads cold, the overheating direction: measure it independently.
 thermistor "TB" pin="PC5" pullup-ohm=4700
 
 // ---------------------------------------------------------------- Digital inputs
@@ -176,21 +176,21 @@ thermistor "TB" pin="PC5" pullup-ohm=4700
 // "Z-axis limited" PE12, "Filament detection" PE9 (MC_LIMIT_X1, MC_LIMIT_Y1, MC_LIMIT_Z1,
 // MC_PLA_DET_X1 [MCU]). The X and Y pins are also the drivers' DIAG pins [CFG] (above); [CFG] uses
 // X and Y by DIAG (sensorless) and reads the filament switch without the MCU pull-up. No external
-// pull is shown: external-pull="none" UNVERIFIED (measure).
+// pull is shown: VERIFY external-pull="none" (measure).
 input "LIMIT_X" pin="PE15" external-pull="none"
 input "LIMIT_Y" pin="PE13" external-pull="none"
 input "LIMIT_Z" pin="PE12" external-pull="none"
 input "PLA_DET" pin="PE9" external-pull="none"
 
 // The DIAG pins of X and Y are the limit connectors' pins: one MCU pin each, shared. Fixed wiring is
-// ASSUMED (no jumper is shown on [PIN]); UNVERIFIED: whether a jumper or solder bridge selects it.
+// ASSUMED (no jumper is shown on [PIN]); VERIFY: whether a jumper or solder bridge selects it.
 shared "X-DIAG" connects="X.diag" to="LIMIT_X"
 shared "Y-DIAG" connects="Y.diag" to="LIMIT_Y"
 
 // ---------------------------------------------------------------- Lights
 
 // "LED" [PIN]: PA3, a light connector, not a status LED (the board has none). [CFG] drives it as a
-// white light, high = on. A printer config uses it as a light (`pwm-output`). UNVERIFIED: [MCU]
+// white light, high = on. A printer config uses it as a light (`pwm-output`). VERIFY: [MCU]
 // names PA3's net MC_K_FAN3 and PA6's MC_K_LED1, the other way round from [PIN] and [CFG] (see the
 // fans above).
 pwm-output "LED" pin="PA3" active-low=#false connector="LED"
@@ -205,8 +205,8 @@ pwm-output "LED" pin="PA3" active-low=#false connector="LED"
 // (pin 1 or 2) back to its first. That gives EXP1 pin 1 = PA8 and EXP2 pin 3 = PC7, pin 5 = PC6.
 // [CFG]'s display pin aliases (EXP1_1 = PA8 ... EXP2_7 = PC8, EXP2_8 = reset) give the same
 // numbering for every signal pin, and [MCU]'s display nets agree (BEERPER on PA8, BTN_ENC on PC9).
-// UNVERIFIED: every pin number against the board (continuity from the header to the MCU, or turning
-// a knob with a known direction). EXP2 pin 10's supply is UNVERIFIED, sources in conflict: [PIN]
+// VERIFY: every pin number against the board (continuity from the header to the MCU, or turning
+// a knob with a known direction). VERIFY EXP2 pin 10's supply, the sources are in conflict: [PIN]
 // prints "3.3V", [CFG]'s aliases say 5 V; this file follows [PIN] until it is measured.
 header "EXP1" {
     pin 1 "PA8"

@@ -46,7 +46,7 @@ motivate a new stack:
  device firmware (Rust, Embassy)          -- step generation, pins, sensors
 ```
 
-What is built and what runs where: [`docs/dev/12-status.md`](dev/12-status.md);
+What is built: [`docs/dev/12-status.md`](dev/12-status.md);
 the host side in detail: [host-architecture.md](host-architecture.md);
 A plugin is a program of its own that the daemon starts, written in Rust or
 in any other language that speaks the daemon's protocol. Python extensions are designed, not built.
@@ -71,7 +71,7 @@ they run the same integer arithmetic. Details: [motion.md](motion.md),
 - **Host-internal**: command time (sequential; extensions will run here)
   and print time (dedicated Rust threads), split at the planner.
 
-Cross-device sync target: 25 us, a placeholder, not measured.
+Cross-device sync target: 25 us, a placeholder.
 
 ## Glossary
 

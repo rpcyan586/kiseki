@@ -35,8 +35,8 @@
 //!   [`Bridge`] in a `RefCell` that lives in the task's frame; no borrow
 //!   is held across an await, so there is no lock and no critical section.
 //!
-//! Worst-case interrupt work (UNMEASURED; hwtests 318 (H723) and 344
-//! (H750) read the tick-lateness log under a saturated bus): per received frame one status
+//! Worst-case interrupt work (an estimate; the tick-lateness log under a
+//! saturated bus shows it): per received frame one status
 //! read, one time read (embassy's TIM3 driver: an atomic and the counter),
 //! four message RAM reads, the element decode and timestamp
 //! extension (about 40 instructions), the ring push (about 20), a barrier

@@ -27,11 +27,11 @@ Examples:
 
 | file | printer |
 |---|---|
-| `configs/printers/ender3-skr-mini-eddy.kdl` | the Ender 3 that runs on hardware: SKR Mini E3 V3.0 and a BTT Eddy USB, both on USB |
+| `configs/printers/ender3-skr-mini-eddy.kdl` | the Ender 3: SKR Mini E3 V3.0 and a BTT Eddy USB, both on USB |
 | `configs/printers/ender3-skr-mini-test-fixture.kdl` | simulator test fixture: cartesian, SKR Mini E3 V3.0 on USB, eddy probe on the SKR's EXP1 |
 | `configs/printers/trident-manta-ebb36.kdl` | the Voron Trident: Manta M8P V2.0 (H723, CM5) on USB with TMC2209 socket modules, three Z motors, EBB36 toolhead on CAN with the Z probe, bed on HE0 through an SSR, X and Y homed sensorless. Its header lists what format 1 cannot express yet (the second toolhead, neopixels on the H723, CAN through the Manta) |
-| `configs/printers/sovol-sv06-ace.kdl` | the Sovol SV06 ACE: cartesian, GD32F425 main board on the host's UART, two Z motors with Z tilt (lead-screw positions not measured), X/Y sensorless, F103CB toolhead on USB with the probe trigger as the Z endstop, the bed's accelerometer (Y) on the SPI of the built-in host, the toolhead's (X) on its board |
-| `configs/machines/deadender.kdl`, `configs/machines/bigfoot.kdl` | the owner's Ender 3 and Trident: each `include`s the representative config above and sets the values specific to that machine (device ids, probe offsets and Z homing position, eddy tuning, probing tolerances). Tuning from hardware tests goes here, so the tested configs stay fixed (saved data beside them is git-ignored); only a load check reads them |
+| `configs/printers/sovol-sv06-ace.kdl` | the Sovol SV06 ACE: cartesian, GD32F425 main board on the host's UART, two Z motors with Z tilt (VERIFY the lead-screw positions), X/Y sensorless, F103CB toolhead on USB with the probe trigger as the Z endstop, the bed's accelerometer (Y) on the SPI of the built-in host, the toolhead's (X) on its board |
+| `configs/machines/deadender.kdl`, `configs/machines/bigfoot.kdl` | the owner's Ender 3 and Trident: each `include`s the representative config above and sets the values specific to that machine (device ids, probe offsets and Z homing position, eddy tuning, probing tolerances). Tuning from hardware tests goes here, so the representative configs stay fixed (saved data beside them is git-ignored); only a load check reads them |
 | `configs/sim/trident-manta-extras.kdl` | test fixture: `include`s the Trident config and adds outputs and sensors that are not on the real printer (bound fans, the `chamber` and `bay` sensors, a case light) for the simulator tests; `configs/sim/trident-chamber-heat.kdl` adds a third heater on top |
 | `configs/sim/trident-eddy.kdl` | test fixture: the Trident config with an eddy probe (LDC1612 on the EBB36's I2C header, 20 mm behind the nozzle) as the Z endstop instead of its switch probe, `probing { scan-height 3 }` and a `z-tilt` sized for the reading window: Z tilt with the eddy probe on the simulator (not a hardware config) |
 | `configs/sim/sovol-sv08-eddy.kdl` | test fixture: `include`s the four-Z CoreXY of `configs/sim/sovol-sv08-burst-groups.kdl`, with an eddy probe (a BTT Eddy USB, 25 mm behind the nozzle) as the Z endstop: the quad gantry level with an eddy probe on the simulator (not a hardware config) |
@@ -64,8 +64,8 @@ device "main" board="btt-skr-mini-e3-v3.0" {
     firmware {                         // optional: the image `cargo fw` builds for this device
         watchdog #true                 // the independent watchdog (default: on in every image)
         tick-in-ram #true              // motion tick code in RAM (default: board file, then G0 on, H7 off)
-        step-output "burst"            // "burst" | "precise-ring" (EXPERIMENTAL, every STM32 and the GD32F425, not run on hardware) | "precise-dma" (STM32H7 only; run on the Sovol Zero's H750 only) | "precise-pio" (RP2040 only, a board of at most four steppers; not run with motors)
-        step-edges "rising"            // "rising" (default) | "both": every STEP edge is a step (not run on hardware; step-output "burst" and "precise-dma" only; every driven motor needs a TMC2209 or TMC5160 on a register bus)
+        step-output "burst"            // "burst" | "precise-ring" (EXPERIMENTAL, every STM32 and the GD32F425) | "precise-dma" (STM32H7 only) | "precise-pio" (RP2040 only, a board of at most four steppers)
+        step-edges "rising"            // "rising" (default) | "both": every STEP edge is a step (step-output "burst" and "precise-dma" only; every driven motor needs a TMC2209 or TMC5160 on a register bus)
         status-pin "PB9"               // status LED pin (optional: a board without `led` has no status LED; or to free SWD)
         spare-pins "IO.1" "EXP1.3"     // header pins as host toggle pins 0, 1, ...
         unused-motors "MOTOR7"         // steppers kept inert (besides those no stepper uses, always inert)
@@ -2364,8 +2364,7 @@ the way does not shift the later ones.
 
 Between counting the chip's samples and reading the first, the device needs
 some time that nothing shows, and every sample's time is late by it. The
-table leaves it out. `align_ms` allows 0.14 ms for it, which is an estimate
-and not measured on a board.
+table leaves it out. `align_ms` allows 0.14 ms for it, which is an estimate.
 
 The fit follows a rate that changes by up to 0.02 % a second. A LIS2DW12 at
 rest was seen to change that fast for about 2 s. A chip that changes faster

@@ -287,7 +287,7 @@ fn sv06_ace_z_tilt_with_one_z_motor_is_refused() {
     let one = t
         .replace("z \"stepper-z\" \"stepper-z1\"", "z \"stepper-z\"")
         .replace(
-            "    pivot \"stepper-z1\" 240 110      // UNVERIFIED: right lead screw\n",
+            "    pivot \"stepper-z1\" 240 110      // VERIFY: right lead screw\n",
             "",
         );
     let one = match one.split_once("stepper \"stepper-z1\"") {

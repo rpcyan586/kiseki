@@ -9,8 +9,7 @@ contexts first.
 
 The reference is [`docs/thermal.md`](../thermal.md). It holds the full
 safety argument, the sources of the sensor curves and the controller
-details. [Chapter 12](12-status.md) says which parts have run on a
-printer.
+details.
 
 ## The split
 

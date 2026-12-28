@@ -1087,8 +1087,7 @@ nextest reads `.config/nextest.toml` from there, and runs every test
 through `scripts/` of that tree). The serial step (`--profile realtime`)
 there also needs `flock` on the host, which then holds the lock itself;
 tests built with absolute `CARGO_MANIFEST_DIR` paths see this machine's
-paths and fail there. Only the archive build has been checked here; no test
-has been run on the CM5.
+paths and fail there.
 
 
 ## Real-time priority for the relay threads

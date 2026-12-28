@@ -92,7 +92,7 @@ i2c-bus "I2C1-BUS" peripheral="I2C1" scl="PB8" sda="PB9"
 //   a second 10K pull-up place, R188, marked "10K/NC" (not fitted); MOTOR3 still has R5
 //   from sheet 1. Each socket also has a 100K (R2, R4, R7, R8, R11, R12, R16, R15)
 //   from the module's SDI/MS0 line to ground; not modelled, its use is not known here.
-//   Hardware test #74 checks the level of every EN line at reset (MOTOR3 first).
+//   VERIFY the level of every EN line at reset (MOTOR3 first).
 // * A 2x4 jumper block (J1A..J1D for MOTOR0) selects the mode [MAN 3]: step/dir
 //   (microstep pins to 0V or 3.3V), UART (the socket's CS line DRIVERn_CS reaches the
 //   module's CS/MS2 position, where TMC2209 modules have PDN_UART), or SPI (SDI/SCK/SDO
@@ -100,7 +100,7 @@ i2c-bus "I2C1-BUS" peripheral="I2C1" scl="PB8" sda="PB9"
 //   DRIVERn_CS on its pin 7 and passes it to the module's CS/MS2 position (module pin 4);
 //   its other end is 3.3V. `comm-pin` is that DRIVERn_CS pin: one dedicated
 //   line per socket, no shared addressed bus.
-//   UNVERIFIED: that TMC2209 modules have PDN_UART on that position (a module fact) and
+//   VERIFY: that TMC2209 modules have PDN_UART on that position (a module fact) and
 //   that their address is 0 with the MS jumpers open (module/datasheet fact).
 //   The mode jumpers are not modelled; the printer config's `driver` implies them.
 // * DIAG: the module's DIAG pin reaches the endstop input DIAGn only through a 2-pin
@@ -206,12 +206,12 @@ stepper "MOTOR7" connector="MOTOR7" {
 // Heater gates: CD4504B level shifter U3 (non-inverting, 3.3V in, VDD from VCC_12V
 // through R79 0R; the VCC_5V alternative R107 is 0R/NC) into low-side N-MOSFETs through
 // 1K, 10K pull-downs on the MCU side (R119, R75..R78), 12K gate pull-downs [SCH sheet 3].
-// A high MCU pin turns the load on. UNVERIFIED: the CD4504B function (non-inverting
+// A high MCU pin turns the load on. VERIFY: the CD4504B function (non-inverting
 // with its SELECT strapped as drawn) is read from the drawing, not from its datasheet.
 // HE0..HE3 switch the main input (V_FUSED, fuse F3). "BED-OUT" switches the separate
 // "BED Power" input (BED+, fuse F2) through Q2 IPD036N04L [SCH sheets 3, 4].
-// active-low=#false on every heater and fan: from the schematic; check on hardware
-// before the first heated power-up (hardware test queue).
+// active-low=#false on every heater and fan: from the schematic; VERIFY on the board
+// before the first heated power-up.
 heater "BED" pin="PA1" active-low=#false connector="BED-OUT"   // net HB/BED, Q2
 heater "HE0" pin="PA2" active-low=#false connector="HE0"       // net HE_0, Q1
 heater "HE1" pin="PA3" active-low=#false connector="HE1"       // net HE_1, Q3
@@ -234,7 +234,7 @@ pwm-output "FAN5" pin="PD15" active-low=#false    // net FAN_5, Q8
 // 4.7K pull-up to 3.3V at the connector, then 2 x 2.37K 1% in series, a BAV99 clamp and
 // 0.1uF to GND at the ADC pin [SCH sheet 2]. VREF+ is the 3.3V rail [SCH sheet 5].
 // Each input also has a 2-pin header (J44..J49) next to it [SCH sheet 2].
-// UNVERIFIED: what those 2-pin headers are for; they are not modelled.
+// VERIFY: what those 2-pin headers are for; they are not modelled.
 thermistor "TB" pin="PF3" pullup-ohm=4700      // net THERM0
 thermistor "T0" pin="PF4" pullup-ohm=4700      // net THERM1
 thermistor "T1" pin="PF5" pullup-ohm=4700      // net THERM2
@@ -267,7 +267,7 @@ input "PWR-DET" pin="PC0" external-pull="up" filter="rc"
 // The board has places for a 100K pull-down (R51) and a 10K pull-up (R190) on PB7, both
 // marked NC [SCH sheets 2, 5]: assumed not fitted, so the MCU pull-down is the default
 // (holds the line low while the optocoupler is off).
-// UNVERIFIED: whether R51/R190 are fitted (measure).
+// VERIFY: whether R51/R190 are fitted (measure).
 input "SENSOR" pin="PB7" external-pull="none" pull="down"
 
 // ---------------------------------------------------------------- Digital outputs
@@ -329,7 +329,7 @@ header "EXP2" {
 // "BL TOUCH" 5-pin header J43 [SCH sheet 2][PIN]. PB6 (servo) and PB7 (also the SENSOR
 // input) go straight to the header; R189 (10K pull-up on PB6) is marked NC [SCH sheet 5].
 // Pin numbers are the schematic's [SCH sheet 2]: 1 PB7, 2 GND, 3 PB6, 4 VCC_5V, 5 GND.
-// UNVERIFIED: that the silkscreen reads in this order (the PIN picture was not compared).
+// VERIFY: that the silkscreen reads in this order (the PIN picture was not compared).
 header "BL-TOUCH" {
     label "BL TOUCH"
     pin 1 "PB7" label="PROBE" pull="down"
@@ -340,7 +340,7 @@ header "BL-TOUCH" {
 }
 
 // "TFT" J70: USART1 PA9 (TX) / PA10 (RX), RESET, GND, 5V [SCH sheet 5][PIN].
-// UNVERIFIED: pin numbers (not compared with the J70 drawing).
+// VERIFY: pin numbers (not compared with the J70 drawing).
 header "TFT" {
     pin 1 reset=#true
     pin 2 "PA10" label="RX1"
@@ -350,7 +350,7 @@ header "TFT" {
 }
 
 // "I2C&EEPROM" header [PIN] = J73 on [SCH sheet 5], a 2x4 header carrying SCL, SDA, 3V3 and
-// GND on several pins. UNVERIFIED: pin numbers (silkscreen order; not mapped to J73's).
+// GND on several pins. VERIFY: pin numbers (silkscreen order; not mapped to J73's).
 header "I2C" {
     pin 1 "PB8" label="SCL"
     pin 2 "PB9" label="SDA"
@@ -359,7 +359,7 @@ header "I2C" {
 }
 
 // "SPI" header (SPI3: PB3 SCK, PB4 MISO, PB5 MOSI, PA15 CS) [PIN][SCH sheet 5].
-// UNVERIFIED: pin numbers (silkscreen order, row by row).
+// VERIFY: pin numbers (silkscreen order, row by row).
 header "SPI" {
     pin 1 power="3V3"
     pin 2 "PB5" label="MOSI"

@@ -48,7 +48,7 @@ link "usb" {
 // G0B1 (datasheet DS13560, alternate function table), so it is named as rx=: the
 // firmware runs USART2 single-wire half duplex (CR3.HDSEL) with TX/RX swapped
 // (CR2.SWAP), which puts the transmitter on the RX pin (RM0444, USART "Single-wire
-// half-duplex communication" and "Swapping TX/RX pins"). Hardware test queue.
+// half-duplex communication" and "Swapping TX/RX pins").
 uart-bus "TMC-UART-BUS" peripheral="USART2" rx="PA15" {
     mode "single-wire"
 }
@@ -68,15 +68,15 @@ stepper "E" connector="E-Motor" {
 }
 
 // Polarity: the heater through a non-inverting SN74LVC1G17 into a MOSFET
-// (high = on) per [SCH]; the fans UNVERIFIED (assumed the same low-side
-// MOSFET drive). Hardware test #52 (heaters disconnected) is the gate.
+// (high = on) per [SCH]; VERIFY the fans (assumed the same low-side
+// MOSFET drive). Check the outputs with the heaters disconnected first.
 heater "HE0" pin="PB13" active-low=#false connector="Hotend 0"   // via SN74LVC1G17 buffer, then a MOSFET
 
 pwm-output "FAN1" pin="PA0" active-low=#false
 pwm-output "FAN2" pin="PA1" active-low=#false
 
 // 4.7K pull-up (R39). Jumper JP2 "PT1000" adds 4.12K (R38) in parallel. 2 x 2.37K series [SCH].
-// UNVERIFIED: 2188 below. 4.7K || 4.12K is 2195 ohm (the Manta's identical PT1000
+// VERIFY: 2188 below. 4.7K || 4.12K is 2195 ohm (the Manta's identical PT1000
 // circuit uses 2195), but the EBB36 schematic is not in the reference directory to
 // re-read R38/R39, and changing the value changes the board hash (every EBB36 image
 // would need a reflash). A 0.34 % pull-up error is about 1 to 2 C on a PT1000 at
@@ -96,7 +96,7 @@ header "Probe" {
     pin 3 "PB9" label="SERVOS"
     pin 4 power="5V"
     pin 5 gnd=#true
-}                                     // UNVERIFIED: pin numbering follows the [PIN] image order.
+}                                     // VERIFY: pin numbering follows the [PIN] image order.
 
 header "I2C" {
     pin 1 power="5V"
@@ -118,5 +118,5 @@ accelerometer "LIS2DW" kind="lis2dw12" spi-bus="SPI2-BUS" cs="PB12"
 // selects 2/4-wire and PT100/PT1000 [PIN].
 rtd "PT100" kind="max31865" spi-bus="SPI1-BUS" cs="PA4" connector="PT100 or PT1000" {
     reference-ohm 430      // R12 430R for PT100, or 4300R with S1 set for PT1000 [SCH]
-    // UNVERIFIED: the reference resistor reading from the [SCH] image (430R / 4300R).
+    // VERIFY: the reference resistor reading from the [SCH] image (430R / 4300R).
 }

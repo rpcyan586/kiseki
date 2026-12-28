@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the test-fixture Ender 3 with the example
+// TEST FIXTURE for the simulator: the test-fixture Ender 3 with the example
 // plugin of `plugin-example/` and a macro that calls one of its commands
 // and reads its object (docs/config.md "Plugins").
 format-version 1

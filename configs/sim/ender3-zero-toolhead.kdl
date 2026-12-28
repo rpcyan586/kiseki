@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the Ender 3 eddy config with its eddy probe
+// TEST FIXTURE for the simulator: the Ender 3 eddy config with its eddy probe
 // moved onto a Sovol Zero toolhead board (STM32F103, CAN) that also reads
 // its LIS2DW12 accelerometer. The Ender has no such toolhead: this is NOT a
 // hardware config. It exercises the F103 image with both sensors, whose

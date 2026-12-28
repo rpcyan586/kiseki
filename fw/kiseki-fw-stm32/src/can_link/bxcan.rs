@@ -6,7 +6,7 @@
 //! The link logic is `can_link.rs`; this file holds what the bxCAN does
 //! differently from the FDCAN. RM0008 Rev 21, section 24 "Controller area
 //! network (bxCAN)", pp. 652-698, cited below; the F4's is the same
-//! controller (RM0090 Rev 23, section 32). Not run on an F4.
+//! controller (RM0090 Rev 23, section 32).
 //!
 //! On the F4, CAN1 is the master of a pair and holds the filter banks of
 //! both (28; CAN1's are those below FMR.CAN2SB, 14 at reset). The link uses
@@ -65,7 +65,7 @@
 //!   ABOM after 128 x 11 recessive bits. The status-change interrupt (SCE)
 //!   is embassy's: it disables its own error interrupt after the first
 //!   error (no interrupt storm) and is not needed here.
-//! * **Bring-up waits** (HONEST LIMIT, unmeasured): embassy's init-mode
+//! * **Bring-up waits** (HONEST LIMIT): embassy's init-mode
 //!   and sleep-mode entries (`Can::new`, `modify_config`) spin on
 //!   MSR.INAK / SLAK without a bound, in thread mode. The bxCAN finishes a
 //!   frame in progress before it enters either mode; on a bus held

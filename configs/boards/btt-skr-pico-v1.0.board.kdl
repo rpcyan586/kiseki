@@ -37,12 +37,11 @@ mcu "RP2040" {
     // BOOTSEL is the jumper JP1: it pulls QSPI_SS to GND through R4
     // 1 kOhm (R2, an unfitted pull-up to 3.3 V) [SCH]. Fit JP1 and reset
     // (K2) or power up to enter the ROM bootloader.
-    // UNVERIFIED: whether a button is fitted on the JP1 footprint
-    // (hwtest 427).
+    // VERIFY: whether a button is fitted on the JP1 footprint.
     bootloader "none"
     // U1 W25Q16 (2 MB) on QSPI [SCH], read with the plain 03h command
     // (the image's generic 03h second-stage bootloader).
-    // UNVERIFIED: the part marking (hwtest 427).
+    // VERIFY: the part marking.
     flash-kib 2048
     // SWD header P9: SWCLK, SWDIO, GND, 3.3 V, RUN [SCH]. The RP2040's
     // SWD pins are dedicated (no GPIO), so there is no `swd` node.

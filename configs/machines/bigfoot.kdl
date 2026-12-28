@@ -1,6 +1,6 @@
 // bigfoot: the owner's Voron Trident (Manta M8P V2.0 + EBB36 on CAN).
 //
-// This file is the config of that one machine. It includes the tested,
+// This file is the config of that one machine. It includes the
 // representative config `configs/printers/trident-manta-ebb36.kdl` and
 // sets the values that belong to this instance: device ids, the Z
 // homing position (the probe's Z offset), probing tolerances. Tune values
@@ -33,12 +33,12 @@ device "tool" {
 axis "z" {
     homing {
         // The probe's Z offset: Z at which the nozzle switch fires, below
-        // the touch. Paper test (hardware test 134).
+        // the touch. Set by a paper test.
         position -0.2
     }
 }
 
 probing {
-    // The probe's repeatability (hardware test 143).
+    // The probe's repeatability.
     sample-tolerance 0.02
 }

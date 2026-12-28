@@ -620,14 +620,12 @@ phase to the log. `fw/README.md`, "Bench image", has the details.
 ## Hardware tests
 
 Every test that needs real hardware is an issue in the project's tracker,
-titled `hwtest NNN: ...` with the label `hwtest`. It names the
-equipment, the commands, the expected results, the recorded results and
-the implementation issue it checks. Nothing has run on hardware unless its
-hwtest issue says so. Whenever the firmware gains something only hardware
-can confirm, a hwtest issue is added.
+titled `hwtest NNN: ...` with the label `hwtest`. It names the equipment,
+the commands, the expected results, the recorded results and the
+implementation issue it checks. Whenever the firmware gains something only
+hardware can confirm, a hwtest issue is added.
 [`docs/hardware-test-queue.md`](../hardware-test-queue.md), "How hwtest
-issues work", has the rules and the common setup, and
-[chapter 12](12-status.md) summarises where things stand.
+issues work", has the rules and the common setup.
 
 ## Running the checks
 

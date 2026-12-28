@@ -741,8 +741,8 @@ fn main() {
     );
     // Independent watchdog (IWDG): on in every image, whatever the
     // bootloader (user decision 2026-12-03; docs/decisions.md). The reset
-    // into Katapult stops it on the SKR Mini E3 V3.0 (hardware test #45);
-    // other boards are not measured. `watchdog "off"` opts out (bench).
+    // into Katapult stops it on the SKR Mini E3 V3.0 (hardware test #45).
+    // `watchdog "off"` opts out (bench).
     let watchdog = match opt(OptionKey::Watchdog).as_deref() {
         None | Some("on") => true,
         Some("off") => false,

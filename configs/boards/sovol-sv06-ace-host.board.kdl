@@ -5,7 +5,6 @@
 // Sources:
 //   [STOCK] The owner's stock printer configuration, read for printer facts only: the bed's
 //         accelerometer, a LIS2DW, is on the host's /dev/spidev1.0.
-// UNVERIFIED: the whole file; nothing has run on the printer yet.
 
 format-version 1
 

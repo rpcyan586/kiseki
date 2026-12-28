@@ -87,7 +87,7 @@
 //!   not matter while interrupts are masked. So a motion tick can start
 //!   late by up to one drain: up to six frames (two 3-deep FIFOs) plus
 //!   one error push, each a 64-byte copy, a timestamp and a channel push;
-//!   estimated 3..15 us per frame, so up to about 20..90 us, UNMEASURED.
+//!   estimated 3..15 us per frame, so up to about 20..90 us.
 //!   Consequence: step timing jitter up to the drain time; the tick
 //!   catches up (the evaluator is sample-exact, only the step edges move);
 //!   a sustained storm (one interrupt per frame, up to 21.3 frames/ms)
@@ -101,7 +101,7 @@
 //! * Critical sections that mask the FDCAN interrupt (and SysTick): the
 //!   FDCAN interrupt drain itself (above), the motion tick body (~30 us
 //!   in a full step burst; a body over the motion tick period while moving raises `Late`)
-//!   and `Device::handle` per completed message (unmeasured, plausibly
+//!   and `Device::handle` per completed message (plausibly
 //!   tens of us; the firmware logs the longest hold). The hardware FIFO
 //!   overflows only when the interrupt is held off for 3 frame times,
 //!   at least 141 us at 1 Mbit/s (3 x 47 bit times), 405 us for 8-byte frames;

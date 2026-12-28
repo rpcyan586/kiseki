@@ -99,7 +99,6 @@ pub const RP2040_BOARD_ID: &str = "Board-ID: RPI-RP2";
 /// Whether `info` (an `INFO_UF2.TXT`) names the RP2040 boot drive: some
 /// line is `Board-ID:` and `RPI-RP2`, whatever its case, spacing or line
 /// ending, and any other line (a bootloader version, a model) is ignored.
-/// The file's real contents are UNVERIFIED (hardware test 235).
 pub fn names_rp2040(info: &str) -> bool {
     info.lines().any(|l| {
         l.split_once(':').is_some_and(|(k, v)| {

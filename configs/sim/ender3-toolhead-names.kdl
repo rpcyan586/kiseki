@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the Ender 3 test config with its toolhead,
+// TEST FIXTURE for the simulator: the Ender 3 test config with its toolhead,
 // hotend heater and fans renamed, and the toolhead numbered 2. Nothing in
 // the daemon API, ks-moonraker or a front end may find the hotend or the
 // part fan by a name (`hotend`, `part`, `extruder`, `t0`): they come from

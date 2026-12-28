@@ -281,7 +281,7 @@ pub fn f103_high_density(chip: &str) -> bool {
 ///   and "accessing a reserved area results in a bus error" is note 1 of
 ///   the register boundary address table (RM0433 Table 8, p. 135; RM0468
 ///   Table 7, p. 139), not of the memory map: applying it to this region
-///   is an inference, confirmed only by hwtest 383 (K-679). If it holds, a
+///   is an inference (K-679). If it holds, a
 ///   stack at the bottom of the DTCM that overflows faults on its first
 ///   access below 0x2000_0000, whatever its frame sizes (896 KiB of
 ///   reserved space, more than the whole DTCM).

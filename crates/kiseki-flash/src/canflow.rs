@@ -38,7 +38,7 @@
 //!
 //! A board running Klipper (K-925, user decisions 2026-12-16): only when
 //! named by `--katapult-uuid`, and only when that UUID answers the query
-//! as another firmware's node (assumed, not verified: then no Klipper host
+//! as another firmware's node (assumed: then no Klipper host
 //! holds it); its state is unknown and its identity unchecked, both
 //! confirmed; queried once more right before, then that firmware's reboot
 //! request `[0x02, uuid]` and the flow of a board waiting in Katapult. A
@@ -1375,8 +1375,8 @@ fn already_in(
 }
 
 /// The node named by `--katapult-uuid` runs another firmware (Klipper)
-/// and answers the query, which is assumed (not verified, hardware test
-/// 419) to mean no host of its own holds it (K-925): its state is
+/// and answers the query, which is assumed to
+/// mean no host of its own holds it (K-925): its state is
 /// unknown and its identity is unchecked (both confirmed as
 /// elsewhere: a terminal, or `--katapult-uuid ... --yes
 /// --accept-unknown-state`); right before the request the query must still

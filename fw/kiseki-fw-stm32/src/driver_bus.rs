@@ -195,7 +195,7 @@ pub use f1::F1HalfDuplex;
 ///   69 us at the reset value 0..1, 24 = 208 us at the 2 the host writes
 ///   first in every bring-up;
 /// * without preemption the switch comes a few us after the stop bit (one
-///   poll, the CRH write; estimated, hwtest 443 measures it), on a driven
+///   poll, the CRH write; estimated), on a driven
 ///   line the release one bit time later (the hold);
 /// * the motion tick (SysTick, above the HAL level) can delay it by one
 ///   tick body, at most 87.5 us at 10 kHz before the overrun guard trips

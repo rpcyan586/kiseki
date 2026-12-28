@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: a small plugin manifest
+// TEST FIXTURE for the simulator: a small plugin manifest
 // (docs/config.md "Plugins"). Nothing here runs: no
 // program serves it, so its commands fail "plugin example is not
 // running". `configs/sim/ender3-plugin.kdl` names it.

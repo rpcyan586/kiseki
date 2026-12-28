@@ -63,8 +63,8 @@
 //! the margin is ample. At SENDDELAY 0..1 (a read right after a module
 //! reset, e.g. a motor-supply cycle, before the host rewrites SLAVECONF)
 //! a delay of 69 us or more is possible but rare: e.g. on the CAN-link
-//! Octopus the FDCAN interrupt runs its whole body (estimated 20..90 us,
-//! unmeasured) masked, and a tick that fell due meanwhile follows it.
+//! Octopus the FDCAN interrupt runs its whole body (estimated
+//! 20..90 us) masked, and a tick that fell due meanwhile follows it.
 //! Then our push-pull high overlaps the module's start bit for at most a
 //! few tens of us: the read fails (`Bus`, `BadEcho`, `NoReply`, `BadCrc`
 //! or `BadReply`), never wrong data (`sw_uart` tests). Open-drain drive

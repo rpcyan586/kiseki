@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // SKR Mini E3 V3.0 with precise-ring step output and a motor group (K-809
-// slice 4; EXPERIMENTAL, not run on hardware): X and Y as one group of two
+// slice 4; EXPERIMENTAL): X and Y as one group of two
 // (a bench pair: no owner's G0 printer has a multi-motor role), Z and E
 // independent. The group merger with live tracks and its tick-in-RAM merge:
 // 5 steps per tick split (four schedules), 8 joined (three). The LED chain

@@ -67,16 +67,14 @@ pub const MAX_CAN_SHARE: f64 = kiseki_proto::ACCEL_CAN_SHARE_PCT as f64 / 100.0;
 /// Largest average CAN share of one stream known to fit the firmware's CAN
 /// transmit path (1600 Hz at 1 Mbit/s, 25 %): above it, up to
 /// [`MAX_CAN_SHARE`], a stream is accepted with a warning that it is
-/// expected to lose samples until slice 5 measures the path on hardware
-/// (ksk-dq4h). The
-/// expectation and its loss figures come from the simulator's CAN model,
-/// which is deliberately pessimistic (two frame times per frame); they are
-/// not measurements: the real figures need slice 5's hardware test. A
-/// stream that fills its path also spoils its device's clock model; in a
-/// measurement (one queue run started before the model degrades) that
-/// shows as lost samples or samples that cannot be lined up with the
-/// motion, and the measurement refuses its result with the remedy, the
-/// lower rate (decision 11; proposal section 15).
+/// expected to lose samples. The expectation and its loss figures come from
+/// the simulator's CAN model, which is deliberately pessimistic (two frame
+/// times per frame); they are not measurements. A stream that fills its
+/// path also spoils its device's clock model; in a measurement (one queue
+/// run started before the model degrades) that shows as lost samples or
+/// samples that cannot be lined up with the motion, and the measurement
+/// refuses its result with the remedy, the lower rate (decision 11;
+/// proposal section 15).
 pub const KNOWN_CAN_SHARE: f64 = 0.25;
 /// Bits per classic CAN frame in the bus-load model: the average 8-byte
 /// frame with typical bit stuffing (`docs/protocol.md`, the per-segment CAN
@@ -110,8 +108,8 @@ pub struct AccelerometerConfig {
     pub origin: Origin,
 }
 
-/// The highest rate read over a bit-banged bus, Hz: its CPU cost at
-/// 3200 Hz is not measured on hardware.
+/// The highest rate read over a bit-banged bus, Hz: the clocking costs
+/// CPU time in proportion to the rate.
 pub const BIT_BANGED_MAX_HZ: u16 = 1600;
 
 impl AccelerometerConfig {
@@ -721,7 +719,7 @@ fn check_links(
                 for a in &on {
                     warnings.push(rt.unwrap_or(&a.origin).diag(
                         format!(
-                            "accelerometer `{}`: {rate} Hz takes {:.0} % of device `{}`'s {} kbit/s CAN bus on average: accepted, but expected to lose samples (counted) until the CAN transmit path is measured on hardware, or to deliver them too late to be lined up with the motion (the measurement then gives no result); 1600 Hz at 1 Mbit/s is the CAN rate known to fit",
+                            "accelerometer `{}`: {rate} Hz takes {:.0} % of device `{}`'s {} kbit/s CAN bus on average: accepted, but expected to lose samples (counted), or to deliver them too late to be lined up with the motion (the measurement then gives no result); 1600 Hz at 1 Mbit/s is the CAN rate known to fit",
                             a.name,
                             one * 100.0,
                             devices[a.device].name,

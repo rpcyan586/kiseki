@@ -8,8 +8,8 @@
 //     pressed; open must read "open", pressed "TRIGGERED". If wrong, homing
 //     refuses (the switch "stays triggered") or, inverted the other way,
 //     the axis drives into its far end for up to travel + 10 mm.
-//   * `invert-direction`: jog a few mm after homing X/Y by hand position
-//     (hardware test 38); a wrong direction homes away from the endstop
+//   * `invert-direction`: jog a few mm after homing X/Y by hand
+//     position; a wrong direction homes away from the endstop
 //     into the other end of the axis.
 //   * `run-current` against the motor's rated current (and `max-current`
 //     to the rating): too high overheats motor and driver.
@@ -176,7 +176,7 @@ axis "z" {
 //   3.3 V (never 5 V). The board file records none on PB8/PB9; the coil
 //   board may have them. The MCU's weak internal ones stay off
 //   (`internal-pull-ups`, default #false). Measure the rise time
-//   (hardware test 92).
+//   of both lines.
 i2c-bus "probe" scl="main:EXP1.4" sda="main:EXP1.5" {
     speed-khz 400             // the default: fast mode
 }
@@ -201,7 +201,7 @@ eddy-probe "eddy" bus="probe" {
     // Chip flags tolerated as "far" (never a trigger, never a height):
     // amplitude-high, which a fixed drive current gives with the coil far
     // from metal. The default; `far-flags` with no name makes every flag
-    // fatal. VERIFY on hardware (hardware test queue).
+    // fatal.
     // Too much drive current, a different sheet, a hot bed or a
     // moved coil can make every reading "far" down to the bed: the probe
     // then never triggers and the nozzle may reach the bed (with Z
@@ -226,8 +226,8 @@ eddy-probe "eddy" bus="probe" {
     }
 }
 
-// Heaters and fans. VERIFY before the first heat-up (docs/hardware-test-
-// queue.md, thermal section): the sensor type (stock Creality parts are
+// Heaters and fans. VERIFY before the first heat-up
+// (docs/thermal.md): the sensor type (stock Creality parts are
 // sold as "100k NTC 3950"; a known part such as the EPCOS B57560G104F or a
 // Semitec 104NT-4 is more accurate: use its type), the readings at room
 // temperature (`machine "temps"`) and the heater output with a multimeter.

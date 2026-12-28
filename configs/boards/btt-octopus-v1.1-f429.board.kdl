@@ -19,8 +19,8 @@ board {
 
 mcu "STM32F429ZG" {
     // 1 MiB flash per the vendor bootloader file name.
-    // UNVERIFIED: same PCB and 12 MHz crystal as the F446 schematic (no F429 document).
-    // UNVERIFIED: 32 KiB bootloader (from the image name only).
+    // VERIFY: same PCB and 12 MHz crystal as the F446 schematic (no F429 document).
+    // VERIFY: 32 KiB bootloader (from the image name only).
     hse-hz 12_000_000
     // Katapult is assumed installed (user decision 2026-11-27): application offset 0x8000
     // (32 KiB, the first of the two F4 choices (32 KiB / 16 KiB)) per Katapult src/stm32/Kconfig (github.com/Arksine/katapult, read 2026-11-27; docs/katapult-interface.md); no explicit Kconfig default. It equals the vendor SD-card

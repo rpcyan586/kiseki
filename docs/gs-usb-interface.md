@@ -20,7 +20,7 @@ Sources, read 2026-12-08 for interface facts only:
   does where the kernel leaves it open (echo timing, error frames).
 
 Legend: **k** = read in the kernel source; **cl** = read in candleLight;
-**UNVERIFIED** = not confirmed by either, or not yet seen on hardware.
+**open** = not settled by either source.
 
 ## Binding
 
@@ -30,11 +30,11 @@ Legend: **k** = read in the kernel source; **cl** = read in candleLight;
 | Kiseki's placeholder 1209:0001 is not listed. Bridge images present **1d50:606f** instead (user decision 2026-12-08), so the static table binds gs_usb to their interface 0 | k |
 | The only id-specific behaviour for 1d50:606f: a quirk (CANtact Pro data bit timing) applied when the manufacturer string is `LinkLayer Labs`, the product `CANtact Pro` and sw_version <= 2; IDENTIFY is used only with sw_version > 1 | k |
 | `cdc_acm` binds by interface class and subclass (no entry for 1d50:606f), so CDC-ACM interfaces of a 1d50:606f device bind as on any id | k (`drivers/usb/class/cdc-acm.c`, master) |
-| No other kernel driver lists 1d50:606f | **UNVERIFIED** (only gs_usb and cdc_acm read) |
+| No other kernel driver lists 1d50:606f | **open** (only gs_usb and cdc_acm read) |
 | `new_id` (not used by Kiseki since the 1d50:606f decision) takes `vid pid [bInterfaceClass [refVid refPid]]`; with a non-zero class the dynamic id matches by VID:PID and interface class on any interface number | k (`driver.c`, ABI doc) |
 | Endpoints: kernels before the fix use **fixed** endpoint numbers, bulk IN 1 (0x81) and bulk OUT 2 (0x02). From the fix on, the probe looks up the first bulk IN and bulk OUT of the interface (`usb_find_common_endpoints`). The fix is in mainline v6.13 and was backported: present in stable v6.12.10 (absent in v6.12.1), v6.6.80 (absent in v6.6.60), v6.1.150; absent in v5.15.180 | k |
 | Consequence: a device that wants every kernel puts its gs_usb endpoints at **0x81 IN and 0x02 OUT** | derived |
-| Which kernel the Raspberry Pi packages carry (bigfoot is pinned to `6.12.25+rpt`) | **UNVERIFIED**: the Pi tree follows stable, so 6.12.25 should have the fix; 0x81/0x02 makes it irrelevant |
+| Which kernel the Raspberry Pi packages carry (bigfoot is pinned to `6.12.25+rpt`) | **open**: the Pi tree follows stable, so 6.12.25 should have the fix; 0x81/0x02 makes it irrelevant |
 
 ## Control requests
 

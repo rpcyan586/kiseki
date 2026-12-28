@@ -1,9 +1,6 @@
 # Example systemd system unit for ks-gui on a framebuffer display
 # (docs/user/09-touchscreen-interface.md).
 #
-# UNTRIED ON HARDWARE: the console handling and the screen clearing
-# below have not run on a display yet.
-#
 # A system unit, not a user unit like kiseki.service: taking the text
 # console off the display writes to sysfs, which needs root. Only the
 # lines marked `+` run as root; ks-gui itself runs as User=, the user

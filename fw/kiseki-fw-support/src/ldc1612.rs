@@ -247,7 +247,7 @@ pub const fn poll_gap_us(khz: u16) -> u32 {
     poll_us(khz) / 4
 }
 /// Delay after `RESET_DEV` before the next transaction, µs. The datasheet
-/// gives none; 1 ms is margin. PROPOSED (hardware test queue).
+/// gives none; 1 ms is margin. PROPOSED.
 pub const RESET_DELAY_US: u32 = 1_000;
 
 #[cfg(test)]

@@ -41,8 +41,8 @@ mcu "STM32H723ZE" {
     hse-hz 25_000_000
     // Katapult is assumed installed (user decision 2026-11-27), at the H723's only
     // application offset 0x20000 (128 KiB, one flash sector; docs/katapult-interface.md),
-    // the same as the Octopus H723. Measured on the Trident's board (hwtest 268): Katapult
-    // is installed with that offset. The stock bootloader also uses 128 KiB ([MAN] p. 32,
+    // the same as the Octopus H723. A board with Katapult has it at
+    // that offset. The stock bootloader also uses 128 KiB ([MAN] p. 32,
     // firmware build settings).
     bootloader "katapult" offset=0x20000
     flash-kib 512
@@ -66,7 +66,7 @@ link "usb" {
     // switch SW1 position 4) [SCH p. 3]. So with the CM in its socket and USB-OTG off,
     // the MCU is a USB device of the CM. Full speed (the H723's OTG_HS core with its
     // internal FS PHY, as on the Octopus H723).
-    // Measured (hwtest 268): Katapult enumerates on the CM5 as 1d50:6177 "stm32h723xx".
+    // Katapult enumerates on the CM5 as 1d50:6177 "stm32h723xx".
     usb dp="PA12" dm="PA11"
 }
 link "can" {
@@ -114,25 +114,25 @@ spi-bus "MOT-SPI-BUS" peripheral="none" sck="PG8" miso="PG7" mosi="PG6"
 // * EN reset level: with the MCU pin undriven (reset, hi-Z) both pull-ups hold EN high
 //   on both sides, so every module is DISABLED until the MCU drives its EN low (TMC2209
 //   EN is active low). This holds for every socket; no socket relies on a single
-//   resistor. Hardware test (Manta board facts) measures it.
+//   resistor.
 // * Driving any of these lines low sinks about 13 mA (3.3V / 470R + 5V / 806R).
 //   M1's EN (PC14) and CS (PC13) are on the H723's backup-domain pins, whose output is
-//   specified only up to 3 mA (DS13313 Rev 5 Table 53, p. 130). UNVERIFIED: that their
-//   low level stays below the module's input threshold (measure: hardware test).
+//   specified only up to 3 mA (DS13313 Rev 5 Table 53, p. 130). VERIFY: that their
+//   low level stays below the module's input threshold (measure).
 // * A 2x4 jumper block per socket (pins 8/6/4/2 = MOT_MOSI, MOT_SCK, Mn_CS, MOT_MISO;
 //   pins 7/5/3/1 = the module's M1, M2, M3, RST positions) selects the mode: step/dir,
 //   UART (Mn_CS to the module's M3 position, where TMC2209 modules have PDN_UART) or SPI
 //   [SCH p. 8][MAN p. 9-11]. `comm-pin` is Mn_CS: one dedicated line per socket.
-//   UNVERIFIED: that TMC2209 modules have PDN_UART on that position (a module fact) and
+//   VERIFY: that TMC2209 modules have PDN_UART on that position (a module fact) and
 //   that their address is 0 with the MS jumpers open (module/datasheet fact).
 // * A 4-pin header per socket (M5V, M5V, M5V, Mn-SLP) for the SLP/RST jumper, and a
 //   4-pin header (EN, STEP, DIR, GND, module-side levels) for an external driver.
 // * DIAG: on M1..M6 a 2-pin jumper "Mn-DIAG" has pin 2 on net Mn-STOP-Det, the endstop
 //   input on the MCU side (after the input's 1K) [SCH p. 8]. M7 and M8 have no DIAG
-//   jumper. UNVERIFIED: that the module's DIAG pin reaches jumper pin 1. The net
+//   jumper. VERIFY: that the module's DIAG pin reaches jumper pin 1. The net
 //   "Mn-DIAG" on pin 1 appears only once in [SCH] and the socket symbol has no DIAG pin;
 //   [MAN p. 11] (figure, "no need to cut the DIAG pin of the driver") implies the module's
-//   extra DIAG pin lands on it. The Manta board-facts hardware test checks continuity.
+//   extra DIAG pin lands on it. Check continuity.
 // * Motor supply: a 3-pin jumper "Mn-VM" (P22..P65) per socket selects VBB (the main
 //   input) or VM (the "HV" motor-power input) for the module's VM [SCH p. 8, p. 9].
 // Motor connectors carry 2B 2A 1A 1B [SCH p. 8][PIN].
@@ -160,7 +160,7 @@ stepper "M2" connector="M2" {
 }
 
 // One socket feeds two motor connectors wired in parallel, M3A and M3B [SCH p. 8].
-// UNVERIFIED: their silkscreen labels (not legible in [PIN]).
+// VERIFY: their silkscreen labels (not legible in [PIN]).
 stepper "M3" connector="M3A" {
     also-connector "M3B"
     step "PB8"
@@ -236,8 +236,8 @@ stepper "M8" connector="M8" {
 // HE0..HE3 are low-side AP65N06NF MOSFETs (Q6, Q8, Q11, Q13) switching the main input
 // VBB (connectors E0..E3 in [SCH]). BED-OUT is HYG017N04LS1C2 (Q4) on net HB, the
 // separate "BED Power" input BED+ through fuse F14 (15 A) [SCH p. 7, p. 9].
-// active-low=#false on every heater and fan: from the schematic; hardware test (Manta
-// board facts) checks each output off at reset and on when driven, before any heater
+// active-low=#false on every heater and fan: from the schematic. VERIFY
+// that each output is off at reset and on when driven, before any heater
 // is connected.
 heater "BED" pin="PF5" active-low=#false connector="BED-OUT"   // net HB_PWM, Q4
 heater "HE0" pin="PA0" active-low=#false connector="HE0"       // net HE0_PWM, Q6
@@ -312,14 +312,14 @@ input "M6-STOP" pin="PC15" external-pull="up" filter="rc"
 // JP1 "NPN" adds a 4.7K pull-up to VCool (the supply chosen for the probe). The
 // transistor's emitter has 4.7K (R71) to GND and reaches PD8 through 2.2K (R72). So PD8
 // goes high while current flows through the LED, and the board's pull-down holds it low
-// otherwise. UNVERIFIED, the sources disagree: [SCH p. 5] labels JP1 "NPN" (an NPN
+// otherwise. VERIFY, the sources disagree: [SCH p. 5] labels JP1 "NPN" (an NPN
 // open-collector probe needs that pull-up), while [MAN p. 17-18] says NPN normally-open
 // needs no jumper and PNP normally-closed needs it fitted. Not used by the Trident.
 // Shares connector P10 with IND-FAN through selector P11 at 2-3 ("IND Or FAN" [PIN]).
 input "IND-DET" pin="PD8" external-pull="down"
 
 // "5V-DET" J22 (1 5V, 2 GND, 3 signal PB10) for a power-loss detection module [SCH p. 5]
-// [PIN]. No resistor is drawn on PB10. UNVERIFIED: no external pull (measure).
+// [PIN]. No resistor is drawn on PB10. VERIFY: no external pull (measure).
 input "5V-DET" pin="PB10" external-pull="none"
 
 // ---------------------------------------------------------------- Digital outputs
@@ -327,7 +327,7 @@ input "5V-DET" pin="PB10" external-pull="none"
 // "PS-ON" J18 (1 GND, 2 PD14) [SCH p. 5][PIN]: PD14 straight to the connector, no
 // resistor drawn. No board-defined active level: polarity and use come from the printer
 // config; the firmware leaves it undriven until a config assigns it.
-// UNVERIFIED: no pull on PD14 (measure).
+// VERIFY: no pull on PD14 (measure).
 output "PS-ON" pin="PD14"
 
 // "Motor" J23 (1 +5V (VM-5V), 2 GND, 3 PWM) [SCH p. 5][PIN]: PE9 (net Motor) has a 10K

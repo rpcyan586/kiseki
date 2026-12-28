@@ -6,8 +6,8 @@
 //! interface description (`docs/katapult-interface.md`) does not confirm.
 //! Each item names the open question put to the user (the flash2 handoff,
 //! questions 1 to 6) and is listed in `docs/katapult-interface.md`
-//! "Assumptions not yet confirmed" with where the client relies on it, what
-//! happens if it is wrong, and which hardware test shows it. An answer
+//! "Assumptions the client makes" with where the client relies on it, what
+//! happens if it is wrong, and what shows it. An answer
 //! changes this file (and the simulated bootloader's defaults), nothing
 //! else.
 //!
@@ -113,7 +113,7 @@ impl std::fmt::Display for Assumption {
         write!(
             f,
             "the assumption \"{}\" (open question {} in docs/katapult-interface.md \
-             \"Assumptions not yet confirmed\")",
+             \"Assumptions the client makes\")",
             self.text(),
             self.question()
         )
@@ -167,8 +167,7 @@ pub const REQUEST_BLOCK_BEFORE_SEND: bool = true;
 /// Katapult loops in its fault handler, answering nothing until a reset.
 /// A board file that states more flash than the chip has therefore ends
 /// the read as a missing reply at the first unmapped block; nothing has
-/// been written, and a power cycle starts the old application. The backup
-/// hardware tests show it holds for the boards they run on.
+/// been written, and a power cycle starts the old application.
 pub const BACKUP_READS_TO_WINDOW_END: bool = true;
 
 /// Bytes of filler sent before a resend after a timeout (finding 4 of the

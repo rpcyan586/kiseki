@@ -2536,7 +2536,7 @@ pub const ACCEL_MAX_LEFT: u8 = 32;
 /// current revision before any of them reaches a chip. Nothing else in the
 /// code base may restate them.
 ///
-/// Facts Rev. 0 does not state, so still UNVERIFIED: the tolerance of the
+/// Facts Rev. 0 does not state: the tolerance of the
 /// output data rate (Table 1, page 3, gives only the selectable range 6.25 to
 /// 3200 Hz; the host fits the real rate, so nothing depends on it), and the
 /// noise at 800 to 3200 Hz (Table 1, page 3, gives < 1.0 LSB rms on X and Y
@@ -2560,7 +2560,7 @@ pub mod adxl345 {
     /// 10, 11, 12, 13 bits (Rev. 0, Table 1 page 3). A reading saturates at
     /// `±2^(bits-1)` LSB (the simulator's clamp; Rev. 0 page 17 says data of
     /// every range but ±16 g "must be clipped to avoid rollover" and does not
-    /// say what the chip outputs beyond full scale: UNVERIFIED).
+    /// say what the chip outputs beyond full scale).
     pub const FULL_RES_BITS: [u8; 4] = [10, 11, 12, 13];
     /// BW_RATE rate codes for 800, 1600 and 3200 Hz output data rate:
     /// 0b1101, 0b1110, 0b1111, bandwidth half the rate (400, 800, 1600 Hz)

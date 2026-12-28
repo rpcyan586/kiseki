@@ -101,7 +101,7 @@ pub struct BoardInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub simulated: bool,
     /// The file still holds placeholder facts (`placeholder "<what>"`):
-    /// pins or clocks not yet confirmed from the vendor's schematic. The
+    /// pins or clocks not taken from the vendor's schematic. The
     /// firmware build refuses it (unless a test build asks for it
     /// explicitly). Left out of the serialization when absent.
     #[serde(skip_serializing_if = "Option::is_none")]

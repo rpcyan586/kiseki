@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Manta M8P V2.0 (STM32H723) with precise-ring step output and a motor
-// group (K-809 slice 4; EXPERIMENTAL, not run on hardware): bigfoot's
+// group (K-809 slice 4; EXPERIMENTAL): bigfoot's
 // shape, belts on M1 and M2, the Z group M3+M4+M5 (STEP ports B, E, G;
 // two DIR ports for the group), M6..M8 unused, TMC2209 modules in M1..M5.
 // The group merger with live tracks: 3 steps per tick split, 13 joined.

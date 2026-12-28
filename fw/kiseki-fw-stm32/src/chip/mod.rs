@@ -178,14 +178,14 @@ fn warn_precise_ring(chip: &str, rate: &str, how: &str) {
     let model = crate::precise_ring::LIMITS.steps_per_tick;
     if image == model {
         defmt::warn!(
-            "step output precise-ring on the {=str} is EXPERIMENTAL and not run on hardware: {=str} motion tick, limit {} steps per motor per motion tick (ESTIMATED costs), some steps late by a few us (Embassy critical sections); default builds use burst",
+            "step output precise-ring on the {=str} is EXPERIMENTAL: {=str} motion tick, limit {} steps per motor per motion tick (ESTIMATED costs), some steps late by a few us (Embassy critical sections); default builds use burst",
             chip,
             rate,
             image
         );
     } else {
         defmt::warn!(
-            "step output precise-ring on the {=str} is EXPERIMENTAL and not run on hardware: {=str} motion tick, limit {} steps per motor per motion tick (the image's steps-per-tick-limit; {=str} {}, ESTIMATED costs), some steps late by a few us (Embassy critical sections); default builds use burst",
+            "step output precise-ring on the {=str} is EXPERIMENTAL: {=str} motion tick, limit {} steps per motor per motion tick (the image's steps-per-tick-limit; {=str} {}, ESTIMATED costs), some steps late by a few us (Embassy critical sections); default builds use burst",
             chip,
             rate,
             image,

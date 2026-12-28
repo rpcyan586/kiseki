@@ -33,8 +33,8 @@ can find the thing a config names by looking at the board.
 signal, as `"PB13"` or `"PA8"`. A printer config uses the names, and
 seldom needs a pin.
 
-**Nothing is guessed.** A fact that was not confirmed from the vendor's
-documents is marked with a comment that begins `UNVERIFIED:`. When you
+**Nothing is guessed.** A fact that the vendor's documents do not state
+is marked with a comment that begins `VERIFY:`. When you
 bring up a board for the first time, those are the lines to check
 against your own board.
 

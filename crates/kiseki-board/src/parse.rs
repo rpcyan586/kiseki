@@ -1373,7 +1373,7 @@ fn resource(ctx: &mut Ctx<'_>, node: &KdlNode, ty: &str) -> Option<ResourceKind>
                     ctx.err_help(
                         node.span().offset(),
                         format!("`{ty}` needs `active-low=`"),
-                        Some("state the output's polarity from the schematic: `active-low=#false` when a high MCU pin turns the load on (most MOSFET outputs), `#true` when low turns it on; mark it UNVERIFIED in a comment if not checked"),
+                        Some("state the output's polarity from the schematic: `active-low=#false` when a high MCU pin turns the load on (most MOSFET outputs), `#true` when low turns it on; mark it VERIFY in a comment if not checked"),
                     );
                     None
                 }

@@ -201,7 +201,7 @@ export function methodGuide(s: FirmwareStatus, d: FwDevice, m: FlashMethod): Met
       return g({
         title: 'Debug probe',
         doc: `${DOC}#debug-probe`,
-        needs: ['The board on USB, a probe that probe-rs supports wired to its debug header, and probe-rs installed. Not yet tested on a board.'],
+        needs: ['The board on USB, a probe that probe-rs supports wired to its debug header, and probe-rs installed.'],
         command: m.auto ? base : `${base} --flash-method probe-rs`,
         more: [],
       });

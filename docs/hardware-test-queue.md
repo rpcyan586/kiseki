@@ -31,7 +31,8 @@ common setup every test assumes; nothing per test.
   with the result recorded. When it fails, open a bug issue, link it
   and leave the test `todo`. A superseded test is `cancelled` with the
   reason.
-- Nothing has run on hardware unless its hwtest issue says so.
+- Whether something has run on hardware is said in its hwtest issue and in
+  [Hardware status](user/14e-hardware-status.md), nowhere else.
 
 ## Board notes
 
@@ -65,7 +66,7 @@ mellow-fly-sht36-v3` (for CAN with `--config-node 'link "can"'`). The
 inspection tests come before the first flash, with the stock firmware or
 Katapult in place: the SHT36's image goes on through the ROM bootloader
 (hold BOOT), which replaces Mellow's Katapult. The facts to read are the
-ones the board files mark UNVERIFIED.
+ones the board files mark VERIFY.
 
 **SKR Pico V1.0 bench (RP2040, USB)**: the owner's bare board on the
 machine `garage` by USB, no printer; nothing on the motor, heater or fan

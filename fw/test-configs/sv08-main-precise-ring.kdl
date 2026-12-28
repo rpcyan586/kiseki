@@ -6,7 +6,7 @@
 // the F103 player on TIM2's low 16 bits and its 16-bit compare, all six
 // motors with STEP on four ports (W = 4), the six TMC2209 lines, the
 // 5 kHz ring tick, the estimated limit 2 steps per motor per tick
-// (F1_RING_COST). EXPERIMENTAL, not run on hardware.
+// (F1_RING_COST). EXPERIMENTAL.
 test-build board="sovol-sv08-main" {
     clippy
     tick-code

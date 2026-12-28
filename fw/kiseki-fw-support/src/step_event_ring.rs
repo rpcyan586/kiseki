@@ -1355,7 +1355,7 @@ fn wait_in_run<IO: StepIo>(io: &mut IO, last: u32, at: u32) {
 // ------------------------------------------------------------ limits
 
 /// Cost model of the precise-ring output in device ticks
-/// ([`RingLimits::derive`]). ESTIMATES until the bench measures them.
+/// ([`RingLimits::derive`]). ESTIMATES.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RingCost {
     /// One player entry with one event written: exception entry and exit,
@@ -1756,8 +1756,8 @@ impl RingFamily {
 ///   the advance and the push's bookkeeping, and per track the three
 ///   passes (the earliest action, the group collection, the advance of
 ///   the joined motors). At least four tracks are counted
-///   ([`G0_RING`]'s `min_tracks`): a smaller merger is not assumed cheaper
-///   until hwtest 390 measures one.
+///   ([`G0_RING`]'s `min_tracks`): a smaller merger is not assumed
+///   cheaper.
 /// * `push` 6 (48 cycles): three slot stores and the tail (a barrier).
 /// * `fill` 40, `other` 190: measured on the SKR for the same filler
 ///   (`step_interval::Filler::entry`) and the four-motor tick, in the
@@ -1868,8 +1868,8 @@ pub const H7_RING: RingFamily = RingFamily {
 pub const F4_RING_PERIOD: u32 = 800;
 
 /// The STM32F4's and GD32F425's costs at 144 MHz (both run that clock,
-/// `chip/f4.rs`), 18 cycles per device tick: **ESTIMATES**, none measured
-/// (hwtest 491 measures `event` and `fill` on the tick bench). Derived
+/// `chip/f4.rs`), 18 cycles per device tick: **ESTIMATES**.
+/// Derived
 /// from [`G0_RING_COST`] by the clock: the same work at 8/18 of the
 /// G0's device ticks (64 MHz, 8 cycles per tick), the Cortex-M4 counted
 /// as doing no more per cycle than the M0+ (it does more: 32-bit
@@ -1924,8 +1924,7 @@ pub const F4_RING: RingFamily = RingFamily {
 };
 
 /// The STM32F103's costs at 72 MHz, 9 cycles per device tick:
-/// **ESTIMATES**, none measured (hwtest 490 measures `event` and `fill`
-/// on the tick bench). Derived from [`G0_RING_COST`] (the G0B1 at 64 MHz
+/// **ESTIMATES**. Derived from [`G0_RING_COST`] (the G0B1 at 64 MHz
 /// from SRAM, 8 cycles per tick): the Cortex-M3 is counted as doing no
 /// more per cycle than the M0+ from SRAM (it does more: Thumb-2,
 /// hardware divide; against it, flash at two wait states behind the

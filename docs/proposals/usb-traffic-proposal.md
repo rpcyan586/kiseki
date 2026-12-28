@@ -81,13 +81,13 @@ Endpoints on bigfoot (sysfs, read 2026-12-07):
 | | 0x81 IN | bulk, 32 B | gs_usb keeps read URBs posted: polled all the time; one IN per CAN frame received and one echo per frame sent |
 | J-Link (FS) | 0x02 / 0x81 | bulk, 64 B | idle unless probe-rs is attached (RTT polling is continuous) |
 
-The Manta's map above is a plain image's. An image with the CAN bridge
-(the CAN bridge, built, not run on hardware) puts gs_usb first and moves
-the CDC endpoints: gs_usb bulk IN 0x81 / OUT 0x02 (interface 0), CDC
-notification interrupt IN 0x82, CDC data OUT 0x01 and IN 0x83 (interfaces 1
-and 2), all on the one device address. `scripts/usbmon-summary.py` then
-needs the endpoints of each: `--cdc DEV --cdc-eps i3,o1 --gs DEV --gs-eps
-i1,o2` (without them every bulk endpoint of the device is decoded as both).
+The Manta's map above is a plain image's. An image with the CAN bridge puts
+gs_usb first and moves the CDC endpoints: gs_usb bulk IN 0x81 / OUT 0x02
+(interface 0), CDC notification interrupt IN 0x82, CDC data OUT 0x01 and IN
+0x83 (interfaces 1 and 2), all on the one device address.
+`scripts/usbmon-summary.py` then needs the endpoints of each: `--cdc DEV
+--cdc-eps i3,o1 --gs DEV --gs-eps i1,o2` (without them every bulk endpoint
+of the device is decoded as both).
 
 How our bytes become transfers:
 
@@ -131,7 +131,7 @@ Message and frame sizes (protocol.md "Message size"; frame = n + 5):
 
 ### Per phase (Manta over USB, the EBB36 over the candleLight)
 
-Rates are computed from the code and are UNMEASURED; slice 0 measures
+Rates are computed from the code: estimates; slice 0 measures
 them. "Exchange" = one request OUT plus one reply IN.
 
 | phase | Manta (USB) | CAN adapter | shape |
@@ -262,8 +262,7 @@ Kiseki message keys per direction (COBS-decoded from the captured bytes)
 and gs_usb CAN ids; the share of 1 ms frames with two or more FS devices
 active. Then the timeline of the 300 ms before the first error (a negative
 status, or a CLEAR_TT_BUFFER request to the hub), and the tracer's
-counts per phase with the first `xacterr`. Tested only on a synthetic capture
-so far.
+counts per phase with the first `xacterr`.
 
 **Reading the result:**
 
@@ -357,7 +356,7 @@ The simulator has no hub, so the tests pin our traffic shape, not the fault:
 | RAM | none on the device; host a few bytes per link | one 64-byte staging packet per USB link (estimate) |
 | wire | unchanged (`SCHEMA_HASH` unchanged) | unchanged |
 | CPU | host: negligible; homing setup and restore 50-150 ms longer | device: a copy per packet (64 B), negligible; host: fewer syscalls |
-| transfers | tune: about 400 to about 120 per second on the Manta; bursts capped at the pacing rate | about one transfer per scheduling pass instead of one per datagram while streaming (UNMEASURED) |
+| transfers | tune: about 400 to about 120 per second on the Manta; bursts capped at the pacing rate | about one transfer per scheduling pass instead of one per datagram while streaming (estimate) |
 
 ## Staged build plan
 

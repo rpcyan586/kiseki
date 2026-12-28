@@ -27,7 +27,7 @@ board {
 
 // [MAN] says STM32G0B1RET6 (512 KiB flash). The schematic symbol [SCH] is
 // labelled STM32G0B1RCT6 (256 KiB). Only the flash size differs.
-// UNVERIFIED: which part is fitted on production boards. Assume RE per the manual;
+// VERIFY: which part is fitted on production boards. Assume RE per the manual;
 // check the marking on the chip.
 mcu "STM32G0B1RE" {
     // Y1 8 MHz crystal on PF0-OSC_IN / PF1-OSC_OUT [SCH], confirmed by [FW].
@@ -39,7 +39,7 @@ mcu "STM32G0B1RE" {
     // the first G0B1 application-start choice in Katapult src/stm32/Kconfig (github.com/Arksine/katapult, read 2026-11-27; docs/katapult-interface.md);
     // The printer config's `bootloader "sd-card" offset=0x2000` builds for the stock bootloader.
     bootloader "katapult" offset=0x2000
-    // Total flash, bootloader included. UNVERIFIED: 512 KiB assumes the RE part
+    // Total flash, bootloader included. VERIFY: 512 KiB assumes the RE part
     // ([MAN]); the schematic symbol says RC (256 KiB). A device instance can override it.
     flash-kib 512
     // Debug header "SWD" (SWDIO PA13, SWCLK PA14, RST) [SCH][PIN].
@@ -139,7 +139,7 @@ stepper "E" connector="EM" {
 // the input voltage. Each output has an indicator LED.
 
 // active-low=#false on every power output: from the schematic (non-inverting
-// buffers into low-side N-MOSFETs, high = on); checked on hardware by test #52.
+// buffers into low-side N-MOSFETs, high = on).
 heater "HB" pin="PC9" active-low=#false connector="HB"      // net BED-PWM, Q3 WSK220N04
 heater "HE0" pin="PC8" active-low=#false connector="E0"     // net HE0_PWM, Q1 WSF3085. Silkscreen "E0".
 
@@ -170,12 +170,12 @@ input "Z-STOP" pin="PC2" external-pull="up" filter="rc"
 input "E0-STOP" pin="PC15" external-pull="up" filter="rc"
 
 // "PWR-DET" (silkscreen "PWE-DCT"): PC12 through 100R [SCH sheet 2]. Pins: PC12, GND, NC.
-// UNVERIFIED: no pull-up is drawn on the schematic. Assume the MCU's internal pull-up is
+// VERIFY: no pull-up is drawn on the schematic. Assume the MCU's internal pull-up is
 // needed, so it is the default MCU pull (`pull="up"`; the printer config can override it).
 input "PWR-DET" pin="PC12" external-pull="none" pull="up"
 
 // SD card detect (D9 LED, 10K) [SCH sheet 1].
-// UNVERIFIED: active level of SD-DET (the card-detect switch closes to GND?).
+// VERIFY: active level of SD-DET (the card-detect switch closes to GND?).
 input "SD-DET" pin="PC3" external-pull="up"
 
 // ---------------------------------------------------------------- Digital outputs
@@ -235,8 +235,8 @@ header "TFT" {
 
 // 5-pin "Z-PROBE" header J5 (BLTouch style) [SCH][PIN]. PWR is 5V, or VIN by jumper (P4/P5 area) [MAN].
 // PC14 has only a TVS clamp on the schematic, no pull-up.
-// UNVERIFIED: whether an external pull-up on PC14 is fitted. Assume none (the internal one is the default).
-// UNVERIFIED: pin numbers. The order below is the silkscreen order from [PIN]; the
+// VERIFY: whether an external pull-up on PC14 is fitted. Assume none (the internal one is the default).
+// VERIFY: pin numbers. The order below is the silkscreen order from [PIN]; the
 // schematic numbering of J5 could not be read reliably.
 header "Z-PROBE" {
     pin 1 gnd=#true

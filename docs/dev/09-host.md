@@ -12,7 +12,6 @@ The reference for the machine layer is
 [`docs/host-architecture.md`](../host-architecture.md). How to run the
 programs is in the user guide, in
 [Running Kiseki](../user/06-running-kiseki.md).
-[Chapter 12](12-status.md) says which parts have run on a printer.
 
 ## Layers
 

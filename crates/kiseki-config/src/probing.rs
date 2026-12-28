@@ -28,8 +28,7 @@ pub const GUARD_SLOPE_LIMIT_PCT: f64 = 20.0;
 /// the default distance is [`default_guard_height`].
 pub const GUARD_HEIGHT_MAX: f64 = 1.0;
 
-/// `guard-slope` when not set, percent. PROPOSED (not yet confirmed
-/// by the user):
+/// `guard-slope` when not set, percent. PROPOSED:
 /// a round figure above the slope at which the Ender's nozzle meets a bed
 /// tied to Z 0 at the homing point (2.13 %), whose guard height (1.145 mm
 /// on every X/Y move, 1.186 mm on the descent) still fits every repo

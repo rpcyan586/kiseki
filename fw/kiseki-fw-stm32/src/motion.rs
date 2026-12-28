@@ -59,8 +59,7 @@ pub const SYSCLK_HZ: u32 = crate::chip::SYSCLK_HZ;
 /// `chip::BURST_PERIOD` (G0 10 kHz,
 /// `kiseki_fw_support::step::G0_BURST_PERIOD`, 800 device ticks; user
 /// decision 2026-11-30, replacing 20 kHz so that four motors fit, hardware
-/// test #73; F103 and F4 the G0's, unmeasured on both, their hardware
-/// tests; H7 burst and precise-dma 20 kHz). Precise-ring
+/// test #73; F103 and F4 the G0's; H7 burst and precise-dma 20 kHz). Precise-ring
 /// (`step-output "precise-ring"`): the family's ring period
 /// (`chip::RING_FAMILY`): G0 5 kHz (`step_interval::G0_RING_PERIOD`; user
 /// decision 2026-11-30), H7 10 kHz (`step_event_ring::H7_RING_PERIOD`;

@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the Trident example with its simulator-only
+// TEST FIXTURE for the simulator: the Trident example with its simulator-only
 // extras (trident-manta-extras.kdl) and a third heater,
 // `chamber_heat`, on the Manta's unused HE1 output and TH0 thermistor.
 // The heater commands' tests (range waits on a heater and on a standalone

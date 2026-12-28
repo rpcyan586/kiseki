@@ -427,7 +427,7 @@ six motors get 2 steps per tick (20 000 steps/s per motor, 250 mm/s at
 budget: 4 device ticks of headroom on `other`, `motor`, `emit` and
 `segment`, G0 measurements that carry no margin and are estimates on
 the F103 (1 % more on them gives 1 step per tick). The figure is an
-estimate that hardware test 489 checks. The H7 limit comes from
+estimate. The H7 limit comes from
 `step::H7_SLOT_COST`
 (estimates, upper end: a TIM2 read 40 cycles, 30 per port and edge, settle
 45; budget 35 us of the 50 us tick): 1 port 20, 2 19, 3 17, 4 (Octopus)
@@ -473,7 +473,7 @@ The step limits come from the same cost models
 (`BurstCost::with_edges`, `SlotCost::step_ns`). A step costs half a slot
 rounded up, and on the G0, F103 and RP2040 one unit more. Reading the
 levels adds 2 to each of `emit`, `plan` and `run`. All of these are
-estimates on the slow side, and nothing in this mode has run on hardware.
+estimates on the slow side.
 In the table every limit with both edges is an estimate, and so is every
 limit above 25 with pulses.
 
@@ -630,10 +630,10 @@ player, cost model; host-tested, run by the simulator), firmware glue
   ports)` (`H7_RING_COST`, event and fill terms measured): Sovol Zero
   (three motors, three ports) 14 per tick, event budget 14; eight motors 1.
   `f4_ring(motors, tracks, STEP ports)` (`F4_RING_COST`, every term an
-  ESTIMATE until hwtest 491): Octopus F446 (eight motors, four ports) 1,
+  ESTIMATE): Octopus F446 (eight motors, four ports) 1,
   SV06 ACE main (four motors, two ports) 4, 6 with its Z group joined.
   `f1_ring(motors, tracks, STEP ports)` (`F1_RING_COST`, every term an
-  ESTIMATE until hwtest 490): Sovol SV08 main (six motors, four ports)
+  ESTIMATE): Sovol SV08 main (six motors, four ports)
   2, 6 with its Z group joined; one motor 16.
   Above the limit a sample still plays in full and raises `Late`. Steps the
   merger cannot place (a full ring, a third sample in one tick) latch
@@ -705,12 +705,12 @@ ring events. The host's side and the arithmetic of a join are in
   track. The H7's joined limit is sensitive to the first. At the
   Trident's shape (three schedules, 13 steps per tick) an extra DIR event
   that costs more than 4 device ticks, where 2 are assumed, lowers the
-  limit to 5, below what the belts need. Measure it (hwtest 409) before
+  limit to 5, below what the belts need. Measure it before
   printing at the joined limit.
 - **Two mergers.** Images without groups keep `Merger`, whose cost counts
   every motor slot of the board. Moving them to `GroupMerger` would raise
-  their limits on boards with undriven slots, and its tick has not been
-  measured at such a shape.
+  their limits on boards with undriven slots; measure its tick at such a
+  shape first.
 
 ## Precise-pio step output (RP2040)
 

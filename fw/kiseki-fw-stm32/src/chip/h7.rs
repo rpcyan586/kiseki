@@ -23,7 +23,8 @@
 //!   has no SMPS. embassy's `SupplyConfig::LDO` writes LDOEN = 1,
 //!   BYPASS = 0 (SDEN is reserved here). The VCAP measurement in hardware
 //!   test 106 stays as a sanity check.
-//! * **Clocks.** 400 MHz SYSCLK = HSE (board `hse-hz`, 12 MHz UNVERIFIED)
+//! * **Clocks.** 400 MHz SYSCLK = HSE (board `hse-hz`, 12 MHz on
+//!   the Octopus, VERIFY in its board file)
 //!   / M x N / 2 (`kiseki_fw_support::clock::h7_pll1`: 12 MHz -> M 3, 4 MHz
 //!   reference, N 200, VCO 800 MHz), voltage scale 1 (up to 400 MHz CPU,
 //!   so no VOS0 and no CPU_FREQ_BOOST option byte), AHB 200 MHz, APB1..4
@@ -66,8 +67,8 @@
 //!   before anything runs: its content after power-on is undefined and its
 //!   ECC is checked on every read and partial write. A stack overflow runs
 //!   below 0x2000_0000 into reserved space (a bus error, inferred from
-//!   the manuals' register-table note, not stated for the memory map;
-//!   hwtest 383 confirms it) and enters the HardFault handler through the
+//!   the manuals' register-table note, not stated for the memory map)
+//!   and enters the HardFault handler through the
 //!   same entry as the F103's (`cfg(stack_below_statics)`, `panic.rs`),
 //!   which reports it and puts
 //!   the outputs in their safe state, without reaching the statics above
@@ -103,8 +104,8 @@
 //!
 //! References: RM0433 Rev 9 (STM32H742, H743/753, H750 reference manual),
 //! DS12556 Rev 8 (STM32H750xB datasheet). The H750 is the H743 die, so
-//! everything below is built for the H743 too (no board uses one, never
-//! run; its datasheet, DS12110, was not read: where only DS12556 is cited,
+//! everything below is built for the H743 too (no board uses
+//! one; its datasheet, DS12110, was not read: where only DS12556 is cited,
 //! the H743 is taken as the same). Only its flash is larger (last item).
 //! It is built with embassy's `stm32h750vb` (`Cargo.toml` says why).
 //! What is the same as above, checked against those:
@@ -543,7 +544,7 @@ pub fn fallback_rcc_config() -> embassy_stm32::rcc::Config {
 /// is a visible lock-out (LED; no link possible) instead of a silent hang:
 /// the USB driver is then never created. That the Octopus H723
 /// wires VDD33USB to 3.3 V is not documented anywhere (the PCB is the
-/// F446 layout): VERIFY, hardware test 106.
+/// F446 layout): VERIFY on the board.
 pub fn after_init(
     cp: &mut cortex_m::Peripherals,
     clock: &TickTimer,

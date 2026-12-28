@@ -9,7 +9,7 @@
 // used: the toolhead's own LDC1612 and LIS2DW12 (the probe's sensors serve),
 // and its GRB LED, which the image does not drive on CAN.
 //
-// No print has run with it, and it has no start or end macros.
+// It has no start or end macros.
 //
 // The first start, in this order. Until Z is homed `G1 Z` is refused, and
 // `FORCE_MOVE` checks no travel limit in either direction.
@@ -29,7 +29,7 @@
 //   9. `BED_MESH_CALIBRATE`.
 //
 // The printer facts come from the owner's stock-firmware configuration,
-// read 2026-12-26. Nothing here has run on hardware with Kiseki.
+// read 2026-12-26.
 //
 // Run: ks-printer serve --config configs/machines/buzzard.kdl
 // Images: cargo fw build --config configs/machines/buzzard.kdl --device main
@@ -61,8 +61,7 @@ machine {
 }
 
 // The printer ran 700 mm/s and 15 100 mm/s^2. These are first values, low on
-// purpose. The board's step limit with all six motors is an estimate until
-// hwtests 488 and 489 (K-1231, K-1239) have measured it.
+// purpose. The board's step limit with all six motors is an estimate.
 kinematics "corexy" {
     max-velocity 200
     max-accel 3000
@@ -76,12 +75,12 @@ kinematics "corexy" {
 // microsteps without interpolation. 16 (80 steps/mm) keeps the step rate
 // within the board's estimated limit with the four Z motors joined.
 // `invert-direction` follows the DIR inversion of the owner's configuration
-// on every motor of this file. UNVERIFIED until each one is jogged.
+// on every motor of this file. VERIFY each one with a jog.
 stepper "belt-a" motor="main:X" {
     rotation-distance 40
     microsteps 16
     run-current 1.061
-    max-current 1.2                 // UNVERIFIED: the motor's rating
+    max-current 1.2                 // VERIFY: the motor's rating
     driver-mode "spreadcycle"
     invert-direction #true
 }
@@ -89,14 +88,14 @@ stepper "belt-b" motor="main:Y" {
     rotation-distance 40
     microsteps 16
     run-current 1.061
-    max-current 1.2                 // UNVERIFIED: the motor's rating
+    max-current 1.2                 // VERIFY: the motor's rating
     driver-mode "spreadcycle"
     invert-direction #true
 }
 
 // Z: 40 mm per pulley rotation through 80:12, so 6 mm per motor rotation;
 // + lifts the gantry. The corners follow the order of the owner's gantry
-// level points. UNVERIFIED: identify each motor with `STEPPER_BUZZ
+// level points. VERIFY: identify each motor with `STEPPER_BUZZ
 // STEPPER=<name>` before any move of all four, or the gantry can rack. The
 // motors carry the gantry at rest, so they hold at the full current, as
 // the printer ran.
@@ -105,7 +104,7 @@ stepper "z-front-left" motor="main:Z3" {
     microsteps 16
     run-current 0.566
     hold-fraction 1
-    max-current 0.6                 // UNVERIFIED: the motor's rating
+    max-current 0.6                 // VERIFY: the motor's rating
     driver-mode "stealthchop"
 }
 stepper "z-back-left" motor="main:Z1" {
@@ -113,7 +112,7 @@ stepper "z-back-left" motor="main:Z1" {
     microsteps 16
     run-current 0.566
     hold-fraction 1
-    max-current 0.6                 // UNVERIFIED: the motor's rating
+    max-current 0.6                 // VERIFY: the motor's rating
     driver-mode "stealthchop"
     invert-direction #true
 }
@@ -122,7 +121,7 @@ stepper "z-back-right" motor="main:Z2" {
     microsteps 16
     run-current 0.566
     hold-fraction 1
-    max-current 0.6                 // UNVERIFIED: the motor's rating
+    max-current 0.6                 // VERIFY: the motor's rating
     driver-mode "stealthchop"
 }
 stepper "z-front-right" motor="main:Z4" {
@@ -130,17 +129,17 @@ stepper "z-front-right" motor="main:Z4" {
     microsteps 16
     run-current 0.566
     hold-fraction 1
-    max-current 0.6                 // UNVERIFIED: the motor's rating
+    max-current 0.6                 // VERIFY: the motor's rating
     driver-mode "stealthchop"
     invert-direction #true
 }
 
 // The extruder, on the toolhead's TMC2209 (0.11 ohm sense resistors).
 stepper "extruder" motor="toolhead:E" {
-    rotation-distance 4.68337       // the owner's; UNVERIFIED with Kiseki
+    rotation-distance 4.68337       // the owner's
     microsteps 16
     run-current 0.85
-    max-current 0.9                 // UNVERIFIED: the motor's rating
+    max-current 0.9                 // VERIFY: the motor's rating
     driver-mode "spreadcycle"
 }
 toolhead "t0" {
@@ -206,7 +205,7 @@ axis "z" {
 
 // The Cartographer's coil. The board file gives the chip and its clock. The
 // chip settings are those of the user guide, except the drive current, which
-// this coil was calibrated to before. UNVERIFIED with Kiseki.
+// this coil was calibrated to before.
 i2c-bus "ldc-i2c" from="carto:LDC-I2C-BUS"
 eddy-probe "probe" from="carto:LDC" bus="ldc-i2c" {
     fin-divider 2
@@ -271,8 +270,8 @@ resonance-test {
 // higher than the stock points up to about 122 °C, the safe side, if the
 // board's pull-up is the 4.7K its file assumes. With a smaller one the bed
 // reads cold: at 2.2K a 105 °C target would be about 136 °C.
-// Before the first heating: hwtest 482 steps 5 and 6 (the bed stays off
-// through Katapult and a reset; the pull-up measured), and a reading that
+// Before the first heating, check that the bed stays off through Katapult
+// and a reset, measure the pull-up, and see that the reading
 // agrees with a thermometer at room temperature. Then check it at a 50 °C
 // target before going hotter.
 heater "bed" output="main:BED" sensor="main:TB" {

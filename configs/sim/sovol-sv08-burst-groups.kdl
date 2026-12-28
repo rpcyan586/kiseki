@@ -135,7 +135,7 @@ probing {
     sample-tolerance 0.02
 }
 
-// The printable area: a stand-in, not measured on a real SV08.
+// The printable area: a stand-in.
 bed-bounds {
     min 0 0
     max 350 350

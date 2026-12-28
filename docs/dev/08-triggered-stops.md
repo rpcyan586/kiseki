@@ -15,8 +15,7 @@ The references are [`docs/triggered-stops.md`](../triggered-stops.md)
 for the wire messages, the device rules and the relay's worst cases,
 [`docs/eddy-probe.md`](../eddy-probe.md) for the probe, and
 [`docs/host-architecture.md`](../host-architecture.md) for the
-machine-level procedures. [Chapter 12](12-status.md) says which parts
-have run on a printer.
+machine-level procedures.
 
 ## The reference is the trigger instant
 

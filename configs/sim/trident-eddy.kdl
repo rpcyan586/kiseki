@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the Trident printer config with an eddy
+// TEST FIXTURE for the simulator: the Trident printer config with an eddy
 // probe as the Z endstop instead of its switch probe, for Z tilt with the
 // eddy probe. The real Trident has
 // no eddy coil: this is NOT a hardware config. The coil (an LDC1612) sits on

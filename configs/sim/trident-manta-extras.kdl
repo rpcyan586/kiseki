@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the Trident printer config plus outputs and
+// TEST FIXTURE for the simulator: the Trident printer config plus outputs and
 // sensors that are NOT on the real printer, on the Manta's free outputs:
 // bound fans, standalone sensors and an LED. The simulator tests (periph,
 // thermal, the daemon, the heater commands through trident-chamber-heat.kdl)

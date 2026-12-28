@@ -19,9 +19,9 @@ board {
 
 mcu "STM32H723ZE" {
     // STM32H723ZET6: Cortex-M7, 512 KiB flash per Firmware/README.md ("512KB flash").
-    // UNVERIFIED: the crystal. BTT publishes no H723 schematic or pinout for this board;
+    // VERIFY: the crystal. BTT publishes no H723 schematic or pinout for this board;
     // 12 MHz is the F446 schematic's Y1. Read the marking on Y1 before the first
-    // flash (hardware test queue).
+    // flash.
     // Stock SD-card bootloader: the vendor image is named "128KB" (one H7 flash sector);
     // its data ends at 0x0800_6A50 (hex address records), so the app is at +128 KiB.
     // Differences that are not board-file facts (chip database / firmware): ADC (the
@@ -49,7 +49,7 @@ mcu "STM32H723ZE" {
 // FDCAN1_RX on PD0 and FDCAN1_TX on PD1 are listed in ST's open pin data for
 // STM32H723ZETx (github.com/STMicroelectronics/STM32_open_pin_data, mcu/STM32H723ZETx.xml,
 // read 2026-11-27); BTT draws only the F4 nets CAN1RX / CAN1TX.
-// UNVERIFIED: the alternate-function number (datasheet table not read; the ST site was
+// VERIFY: the alternate-function number (datasheet table not read; the ST site was
 // unreachable).
 link "can" {
     can "FDCAN1" rx="PD0" tx="PD1"

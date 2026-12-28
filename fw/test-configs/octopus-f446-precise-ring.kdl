@@ -5,7 +5,7 @@
 // Octopus V1.1 STM32F446ZE with precise-ring step output (K-1235): the
 // F4's TIM2 compare player, eight motors with STEP on four ports (W = 4),
 // the 10 kHz ring tick, the estimated limit 1 step per motor per tick
-// (F4_RING_COST). EXPERIMENTAL, not run on hardware; builds the F4 player
+// (F4_RING_COST). EXPERIMENTAL; builds the F4 player
 // and a four-word event, not for printing.
 test-build board="btt-octopus-v1.1-f446" {
     clippy

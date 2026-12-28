@@ -38,7 +38,7 @@
 //!   period are reported, not judged); a failed count is run once more, a
 //!   second failure ends its series once two step counts have been run (a
 //!   slope needs two). The last lines are a table with every run's numbers
-//!   (the refit of the UNVALIDATED burst cost model, hardware test #73) and,
+//!   (the refit of the burst cost model, hardware test #73) and,
 //!   per series, the highest CLEAN pass (every run at that count and below
 //!   passed first time) and, separately, the counts that passed only on
 //!   retry (they failed first: intermittent, never reported as a clean

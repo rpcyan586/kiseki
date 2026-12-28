@@ -5,8 +5,7 @@ Device logic in `kiseki-fw-core` (`thermal.rs`), host in `kiseki-thermal`,
 `peripherals.rs`) and the G-code layer; the STM32 ADC and outputs in
 `fw/kiseki-fw-stm32/src/adc.rs` and `hal.rs`. Explainer:
 [`docs/dev/07-thermal.md`](dev/07-thermal.md); config keys:
-`docs/config.md` "Heaters and fans"; what has run on hardware:
-[`docs/dev/12-status.md`](dev/12-status.md).
+`docs/config.md` "Heaters and fans".
 
 ## Architecture
 
@@ -130,7 +129,7 @@ temperatures.
 | executor/supervisor stuck while the motion interrupt runs | layer 1: IWDG not fed → reset; layer 2: the motion interrupt sees the supervisor beat frozen for 300 ms → `SupervisorLost`, every heater off and disarmed | firmware + device | ≤ 350 ms; ~0.5 s (IWDG) |
 | motion interrupt too slow (body near or over its period) starving the executor | the interrupt wrapper's overrun guard: 8 ticks in a row at >= 7/8 of the period, or a 64-tick window at >= 7/8 of its wall time → heater, PWM output, driver and STEP pins forced safe by register writes, `TickOverrun` (Shutdown) latched until reset (heating and configuration refused), then the interrupt only counts ticks and re-forces the safe levels every tick; the executor and USB run again. After a trip the device runs safe forever (the IWDG stays fed, host loss has nothing left to do); only a reset or bootloader entry ends it. A single tick that never returns: layer 1 only (IWDG) | firmware + device | ≤ 8 ticks x the tick cost (0.4 ms at the period), or one 64-tick window (3.2 ms) |
 | no hardware watchdog in the image (built with `firmware { watchdog #false }` / `watchdog "off"`; every image has it by default) | fw-core refuses `heater/cfg` (`NoWatchdog`): the board moves but cannot heat; override only at build time (`heat-without-watchdog "1"`) AND in the printer config (`heat-without-watchdog #true`), with a bring-up warning | device + host | never heats |
-| reset (IWDG, button, power) with a heater connected | pins are hi-Z from reset to the first instruction of `main`, which now drives every `SAFE_LEVELS` pin inactive through the PAC before `embassy_stm32::init` (which can hang on a dead HSE); every heater starts unconfigured | firmware | reset to `main`: cortex-m-rt first copies `.data` and zeroes `.bss`, a few ms at the reset clock; the gate is held only by the board's pull-down meanwhile (hwtest 61 measures it) |
+| reset (IWDG, button, power) with a heater connected | pins are hi-Z from reset to the first instruction of `main`, which now drives every `SAFE_LEVELS` pin inactive through the PAC before `embassy_stm32::init` (which can hang on a dead HSE); every heater starts unconfigured | firmware | reset to `main`: cortex-m-rt first copies `.data` and zeroes `.bss`, a few ms at the reset clock; the gate is held only by the board's pull-down meanwhile |
 | reboot into the bootloader (1200-baud touch, `kiseki/bootloader/enter`) | fw-core turns every heater off when it accepts the request; `all_off` forces the pins inactive before the reset | device + firmware | at once |
 | host shutdown, Drop, SIGINT/SIGTERM | `Machine::shutdown` / `Drop` send duty 0 to every heater before the halts (the CLI signal handler calls `shutdown`); SIGKILL: the deadline and the USB session end | host (+ device) | at once; ≤ 2.25 s |
 | machine Faulted for a long time | while Faulted the host sends only duty 0 (no control); the liveness service keeps devices alive but never re-enables a heater; the 10 min faulted release (drivers) does not touch heaters, which are already off (test: 11 min Faulted, never on) | host | – |
@@ -159,11 +158,10 @@ temperatures.
   stuck, interrupts masked) by nothing; a HardFault still forces the pins.
 * **The watchdog is on by default in every image**, every chip and
   bootloader, the RP2040 included; an image built with `watchdog #false`
-  cannot heat (table above). The reset into Katapult stops the IWDG on the SKR Mini
-  E3 V3.0 (hwtest 45); on the EBB36 (hwtest 88) and the Octopus H723
-  (hwtest 110) it is not measured (RM0468 Rev 3 does not settle it), and
-  if it survived there, Katapult would be reset during a flash (recovery
-  in `docs/katapult-interface.md`).
+  cannot heat (table above). The reset into Katapult stops the IWDG on the
+  SKR Mini E3 V3.0; RM0468 Rev 3 does not settle it for the H723. If the
+  IWDG survived the reset on a board, Katapult would be reset during a flash
+  (recovery in `docs/katapult-interface.md`).
 * **A thermal fuse or another hardware cut-off is REQUIRED for unattended
   use**: everything here is firmware on the same chip that drives the
   heater; a shorted switch, a chip that stops with a pin stuck, or a
@@ -173,14 +171,14 @@ temperatures.
   with a calibrated model: a warning, a fault only when far off); with bang-bang or PID not at all.
 * **Overshoot past `max-temp` on detachment**: `max-temp` bounds the
   reading, not the block. The block overshoots the target by ≤ 15 °C
-  (hotend) in the simulator; a real thermistor in air cools more slowly
-  than the simulator's 2 s sensor lag (EPCOS: ~15 s time constant in air),
-  so detection takes longer and the overshoot is larger on hardware
-  (hwtest 56 measures it). Without the host (device rule only) the bound
-  is the 30 s window: ~306 °C at a 260 °C target.
+  (hotend) in the simulator; a real thermistor in air cools more slowly than
+  the simulator's 2 s sensor lag (EPCOS: ~15 s time constant in air), so
+  detection takes longer and the overshoot is larger on hardware. Without
+  the host (device rule only) the bound is the 30 s window: ~306 °C at a 260
+  °C target.
 * **Reset hi-Z window**: between reset and the first instructions of
   `main` every pin floats; a heater gate is then held only by the board's
-  pull-down (fitted on the SKR's MOSFET gates per schematic, not measured).
+  pull-down (fitted on the SKR's MOSFET gates per schematic).
 * **Ambient / enclosure**: the models assume a fixed ambient; an enclosure
   heating up changes the hold duty (model consistency may fault; bang-bang
   unaffected).
@@ -267,8 +265,7 @@ that bound is lowered to it, an explicit value above it is refused). What the de
 the idle hotend over a 110 °C bed reaches 52 °C in the simulator, with
 its plant ambient following the bed (22 + 0.35 × (bed - 22), an
 assumption: `kiseki-machine/tests/integration/thermal.rs::bed_heat_soak_does_not_fault_the_idle_hotend`),
-a margin of 23 °C; hwtest 277 measures the real rise,
-including the nozzle lowered over a soaked bed. A chamber heater (`kind "chamber"`)
+a margin of 23 °C. A chamber heater (`kind "chamber"`)
 takes the bed's defaults and reads chamber air, which the bed can warm to
 about 60 °C in an enclosure; 75 keeps it clear. The bound
 `max-temp` - `stuck-rise` lowers that default on a chamber heater with
@@ -285,7 +282,7 @@ step of the surroundings of ΔT faults the rate rule only if
 constant. For a hotend that is a step of at least 139 °C at τ = 224 s
 (the simulated hotend), 80 °C at τ = 150 s, 55 °C at τ = 100 s: a small
 block with a strong heat-sink fan has the smaller τ and the smaller
-margin (hwtest 277 records the fastest 20 s rise).
+margin.
 
 Detection with the defaults (`kiseki-thermal/tests/stuck_on.rs`, 4 Hz,
 noise ±0.1 °C, bang-bang; seconds after the short, sensor temperature at
@@ -946,8 +943,7 @@ addresses. CLI `neopixel <name> <r> <g> <b> [<w>] [@<n>|@<a>-<b>]`. An
 The simulated chain decodes the encoder's waveform against both
 datasheets; it does not model the timer's preload by one period, the
 final 0 word, the DMA request pending while the channel is disabled or
-the end-of-frame detection. Those rest on RM0444
-and are not measured.
+the end-of-frame detection. Those rest on RM0444.
 
 ## Sensor models
 
@@ -1518,7 +1514,7 @@ firmware rows become:
 | motion interrupt dead (core 1 hung), executor dead (core 0 hung) | the watchdog (fed by core 0's supervisor only while core 1's tick count moves and no core left a stop note) and the two stall layers, as on the STM32; a hung core 0 leaves the tick and fw-core's own watches running | core 1 hung: forced 100-150 ms, reset 500-550 ms; core 0 hung: `SupervisorLost` 250-350 ms, reset 450-500 ms (after the hang; `docs/rp2040.md` "Two cores") |
 | watchdog reset leaves pins driven | PSM WDSEL read back at boot; a watchdog that would not reset the pads is a boot lock-out | – |
 | no watchdog (`watchdog "off"`) | fw-core refuses `heater/cfg` unless `heat-without-watchdog "1"` and the printer config agree; build warnings | never heats |
-| USB cable pulled, board on VIN | embassy-rp has no VBUS detection (it forces VBUS present), so the idle bus reads as a USB suspend; the link's suspend callback ends the session: `host_link_lost` turns the heaters off by SIO clears, halts motion and disarms the stop groups; the host-loss timeout (5 s) releases the drivers. The command deadline (≤ 2.25 s) stays behind it; a thread mode stuck longer than the executor-dead row's bound is that row's case | about 5 ms after the pull: 3 ms of idle bus before the controller reports the suspend (USB 2.0, 7.1.7.6; the last start-of-frame came at most 1 ms before the pull and the idle time counts from it) plus thread mode's latency to the receive loop (the USB task's callback wakes it in the same task: microseconds, at most 2 ms while a session end's settle runs), then the heater clears are the first writes of `host_link_lost`. From analysis, not measured (hwtests 435, 448). A cable pulled during a USB control transfer (a millisecond or two) is seen only at the command deadline (≤ 2.25 s). A thread mode stuck longer is the executor-dead row (≤ 350 ms); the command deadline (≤ 2.25 s) stays behind both |
+| USB cable pulled, board on VIN | embassy-rp has no VBUS detection (it forces VBUS present), so the idle bus reads as a USB suspend; the link's suspend callback ends the session: `host_link_lost` turns the heaters off by SIO clears, halts motion and disarms the stop groups; the host-loss timeout (5 s) releases the drivers. The command deadline (≤ 2.25 s) stays behind it; a thread mode stuck longer than the executor-dead row's bound is that row's case | about 5 ms after the pull: 3 ms of idle bus before the controller reports the suspend (USB 2.0, 7.1.7.6; the last start-of-frame came at most 1 ms before the pull and the idle time counts from it) plus thread mode's latency to the receive loop (the USB task's callback wakes it in the same task: microseconds, at most 2 ms while a session end's settle runs), then the heater clears are the first writes of `host_link_lost`. From analysis. A cable pulled during a USB control transfer (a millisecond or two) is seen only at the command deadline (≤ 2.25 s). A thread mode stuck longer is the executor-dead row (≤ 350 ms); the command deadline (≤ 2.25 s) stays behind both |
 
 Heaters are on software PWM through SIO, every write one store to
 `GPIO_OUT_SET`/`GPIO_OUT_CLR`; the HAL's link half drives them only off.
@@ -1529,5 +1525,4 @@ cores").
 Fans on a PWM slice keep their duty while the chip hangs with the motion
 interrupt dead (the slice runs on its own) until the watchdog resets the
 chip, which resets the PWM block; as on the STM32 timers, faults and
-host loss turn heaters off, not fans. Not measured on the board yet:
-hwtests 433 to 436.
+host loss turn heaters off, not fans.

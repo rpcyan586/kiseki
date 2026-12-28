@@ -144,7 +144,7 @@ pub const MAX_CALL_DEPTH: usize = 8;
 
 /// Whether a macro restores the positioning and extrusion modes
 /// (`G90`/`G91`, `M82`/`M83`) when it ends, unless its node says
-/// `restore-modes=#false`. ASSUMED (not yet confirmed by the user).
+/// `restore-modes=#false`. ASSUMED.
 pub const RESTORE_MODES_DEFAULT: bool = true;
 
 // ------------------------------------------------------------------ node

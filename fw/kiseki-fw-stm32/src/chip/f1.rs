@@ -18,9 +18,7 @@
 //! DS5319 Rev 20 (`stm32f103x8_xb_datasheet_ds5319_rev20.pdf`, the x8/xB
 //! parts) and DS5792 Rev 13 (`stm32f103xc_xd_xe_datasheet_ds5792_rev13.pdf`,
 //! the xC/xD/xE parts, whose pin functions match the xB's for the pins
-//! cited), cited by section and page below. Nothing in this
-//! module has run on hardware (hardware test beans under the Sovol Zero
-//! toolhead epic).
+//! cited), cited by section and page below.
 //!
 //! What differs from the G0 and the H7:
 //!
@@ -57,7 +55,7 @@ pub const SYSCLK_HZ: u32 = 72_000_000;
 
 /// The burst step output's motion tick period in device ticks: the G0's
 /// (`kiseki_fw_support::step::G0_BURST_PERIOD`, 10 kHz; the F103's own
-/// burst model `F1_BURST_COST` keeps the same period, unmeasured).
+/// burst model `F1_BURST_COST` keeps the same period).
 #[cfg_attr(step_precise_ring, allow(dead_code))]
 pub const BURST_PERIOD: u32 = kiseki_fw_support::step::G0_BURST_PERIOD;
 
@@ -413,7 +411,7 @@ pub fn settle_gpio(g: pac::gpio::Gpio) {
 }
 
 /// The precise-ring model of this family (`step_event_ring::F1_RING`:
-/// ESTIMATES until hwtest 490, the G0's 5 kHz motion tick and run cap, a
+/// ESTIMATES, the G0's 5 kHz motion tick and run cap, a
 /// 16-bit counter; both densities).
 #[cfg(step_precise_ring)]
 pub const RING_FAMILY: kiseki_fw_support::step_event_ring::RingFamily =

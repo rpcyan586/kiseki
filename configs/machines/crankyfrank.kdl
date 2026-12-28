@@ -1,7 +1,7 @@
 // crankyfrank: the owner's Sovol Zero (H750 main board as the CAN bridge,
 // F103 toolhead on CAN).
 //
-// This file is the config of that one machine. It includes the tested,
+// This file is the config of that one machine. It includes the
 // representative config `configs/printers/sovol-zero.kdl` and sets the
 // values that belong to this instance: device ids and calibrations. Tune
 // values HERE, never in the included file: the tests pin that one, and

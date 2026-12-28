@@ -44,7 +44,7 @@ link "can" {
 
 // ---------------------------------------------------------------- Eddy probe
 
-// I2C1 [OWN], [DS]. UNVERIFIED: whether the board has pull-up resistors on
+// I2C1 [OWN], [DS]. VERIFY whether the board has pull-up resistors on
 // the bus. Without them only the chip's own hold the lines high, which works
 // at 100 kHz only; both settings below are right in either case.
 i2c-bus "LDC-I2C-BUS" peripheral="I2C1" scl="PB6" sda="PB7" {
@@ -69,6 +69,6 @@ accelerometer "ADXL345" kind="adxl345" spi-bus="ACCEL-SPI-BUS" cs="PA3"
 
 // ---------------------------------------------------------------- Status LED
 
-// UNVERIFIED: the polarity (lit when high, by the owner's memory). The image
+// VERIFY: the polarity (lit when high, by the owner's memory). The image
 // does not drive it.
 led "STATUS" pin="PB5" active-low=#false

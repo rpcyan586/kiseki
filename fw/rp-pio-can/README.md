@@ -6,8 +6,6 @@ arbitration, acknowledge, error signalling and bus-off. It takes one PIO
 block and an interrupt, and no DMA. A CAN transceiver connects to any two
 pins.
 
-It has run on a simulated PIO only, not on a chip yet.
-
 ## Use
 
 The feature `rp2040` has the driver, on embassy-rp:

@@ -1,8 +1,7 @@
 // SIMULATOR-ONLY MODEL of a fast CoreXY printer in the class of the Sovol
 // Zero, to measure how the host stack copes at 1,200 mm/s and 40,000 mm/s^2.
-// NOT the real board's pinout; hardware unsupported (main MCU STM32H750,
-// toolhead STM32F103: neither is supported by the firmware); nothing here
-// has run on hardware. Boards: configs/sim/sovol-zero-sim-*.board.kdl.
+// NOT the real board's pinout. The printer's own config is
+// configs/printers/sovol-zero.kdl. Boards: configs/sim/sovol-zero-sim-*.board.kdl.
 //
 // Run:  ks-printer exec --config configs/sim/sovol-zero-sim.kdl --sim --sim-start 75,75,20 \
 //           --file data/test-data/square.gcode --stats

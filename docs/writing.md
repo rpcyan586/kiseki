@@ -35,15 +35,20 @@ since the last release, still without issue numbers or slice names.
 tests and its hardware-test issue. Do not write "component tests only" or
 "driven on the simulator with fake bootloaders" in a manual.
 
-**No maturity disclaimers.** Whether a feature has run on a real printer
-is recorded in the tables of the status chapters and nowhere else. Do not
-write "this has not yet been tested on a printer", how many printers use
-Kiseki, or where the author's knowledge comes from. Where the reader has
-to take care, say what to do: "Watch the first run of a new macro." That
+**No maturity disclaimers.** Whether something has or has not run, printed
+or been tested on hardware is recorded in two places and nowhere else: the
+hwtest issues and other issues in the tracker, and the user guide's
+[Hardware status](user/14e-hardware-status.md). This holds beyond the
+documentation: for the comments in configs, board files and code, for what
+the programs print, for the developer guide's status chapter, for
+`README.md`, and for commit messages. Do not write "nothing here has
+printed", "not run on hardware", "simulator only" for a feature, "this has
+not yet been tested on a printer", how many printers use Kiseki, or where
+the author's knowledge comes from. Where the reader has to take care, say
+what to do: "Watch the first run of a new macro." In a config or a board
+file, mark a value the reader must check with `VERIFY` and say how. That
 Kiseki is an early project is said in the introductions, in those words,
 as a **Notice**.
-The "Status" section of `README.md`, the owner's own list of printers, is
-exempt.
 
 **No promises.** Describe unbuilt things only in a proposal or in the
 status chapter's list of designs. Elsewhere, at most one sentence saying
@@ -139,14 +144,14 @@ changes. Give every image alt text that says what it shows.
 
 ## The status chapters
 
-Two chapters say what state Kiseki is in:
-[Hardware status](user/14e-hardware-status.md) for users and
-[Status](dev/12-status.md) for developers. They use four words:
+Two chapters say what state Kiseki is in.
+[Hardware status](user/14e-hardware-status.md) says what is tested on
+hardware; no other document does. [Status](dev/12-status.md), for
+developers, says how far each part is built, in three words:
 
 | word | meaning |
 |---|---|
-| tested | has run on a real printer or board |
-| built | implemented, and not yet tested on hardware |
+| built | implemented |
 | partly built | some of the design is implemented; the row says which part |
 | designed | a proposal or an issue has the design; nothing is implemented |
 

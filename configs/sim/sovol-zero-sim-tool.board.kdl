@@ -2,8 +2,7 @@
 // CoreXY (configs/sim/sovol-zero-sim.kdl): one TMC2209 extruder port, a hotend
 // heater, its thermistor and two fans, on CAN. The pins are placeholders
 // chosen only to be distinct; this is NOT the real board's pinout. The real
-// toolhead MCU is an STM32F103, which the firmware does not support
-// (hardware unsupported, nothing here has run on hardware); the chip below is
+// toolhead MCU is an STM32F103; the chip below is
 // the STM32G0B1 (as on the EBB36) as a stand-in so that the file loads.
 format-version 1
 

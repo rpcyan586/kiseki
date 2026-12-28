@@ -9,13 +9,11 @@
 // image `cargo fw build` makes for the main device carries
 // `motor-groups "M3+M4+M5"` (`cargo fw plan` shows it), the host joins
 // the group at `enable` and splits it around each Z tilt correction.
-// Limits (the estimated H7 cost model, not fitted on the H723): 3 steps
+// Limits (the estimated H7 cost model): 3 steps
 // per 100 us tick split, 13 joined; the belts need 6.8 at 300 mm/s.
 //
-// EXPERIMENTAL, NOTHING here has run on hardware: precise-ring has never
-// run on the Manta, and the joined limit must be measured on the H723
-// before a print at it (hwtest 409). bigfoot
-// (configs/machines/bigfoot.kdl) stays on burst until then.
+// Precise-ring is experimental: measure the joined limit on the board
+// (`ks-device tick-bench`) before you print at it.
 //
 // Run it on the simulator:
 //   ks-printer serve --config configs/printers/trident-manta-ebb36-precise-ring.kdl --sim

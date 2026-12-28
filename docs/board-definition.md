@@ -35,8 +35,8 @@ conditionals or expressions.
   or pull-up syntax inside the string; those are properties.
 * **Units are in property names**: `pullup-ohm=4700`, `sense-ohm=0.11`, `hse-hz`.
 * **Default level is active-high.** `active-low=#true` marks the exceptions.
-* **Every fact that is not confirmed from a vendor source** gets a
-  `// UNVERIFIED:` comment. The header comment cites the source URLs.
+* **Every fact to check on the board**, because no vendor source states it,
+  gets a `// VERIFY:` comment. The header comment cites the source URLs.
 * Resource names share one namespace per board. A header pin also has the name
   `"<header>.<n>"` (for example `"EXP1.3"`).
 
@@ -354,7 +354,7 @@ firmware) reads the file in `build.rs` and generates the following:
      A single-wire bus may say `idle "driven"`: the line is driven high
      by the MCU between datagrams and released only for a read's reply,
      for a board whose line the MCU pull-up cannot hold high (the SV06
-     ACE toolhead, where a pull-down on the line is assumed, UNVERIFIED).
+     ACE toolhead, where a pull-down on the line is assumed).
      `idle "pull-up"` is the default. The firmware builds `driven` for
      the STM32F103 only (the STM32G0 and the RP2040 refuse it; a
      single-wire-resistor bus refuses it in the board file, its TX idling
@@ -418,8 +418,8 @@ from the board file.
   not the rest pull: it applies only once the host configures the input.
 * Defaults recorded in the shipped files: SKR `PWR-DET` and `Z-PROBE.2`
   (PC14, no resistor on the schematic) default to `pull="up"`; every other
-  pin defaults to `none`. These are UNVERIFIED like the facts they rest on
-  (hardware test queue: measure with a multimeter).
+  pin defaults to `none`. VERIFY them with a multimeter, like the facts they
+  rest on.
 * **Hash.** `external-pull` and the default `pull` are part of the board
   model, so the board hash covers them (changing a default changes the
   hash). Printer-config overrides are not in the hash: the host sends them
@@ -509,41 +509,39 @@ stepper "MOTOR0" connector="MOTOR0" {
 }
 ```
 
-`comm-pin` (named so it also fits SPI chip-select use of the same line)
-may carry `pull-up-ohm=<ohms>`: a pull-up resistor the board puts on the
-line on the MCU side (the Manta M8P: 470). It is read by the `comm-pin-idle`
-checks (config.md "Idle comm pins": `low` and `pull-down` are refused on
-such a line) and is not in the board hash.
-It may also carry `idle=`, how the line is held between transfers:
-`"pull-up"` (the default) is an input with the MCU pull-up; `"driven"`
-is driven high by the MCU from boot and released only for a read's reply,
-for a board whose lines the MCU pull-up cannot hold high (the Sovol SV06
-ACE main board, where a pull-down on each line is assumed, UNVERIFIED). `driven` is accepted on a soldered
-`tmc2209`'s line only (a socket's line stays a pull-up line), the firmware
-builds it for the STM32F4 only (the H7 and the F103 lines refuse it; a
-single-wire `uart-bus` has its own `idle`, "How the firmware build uses
-it" above), and it
-changes the board hash (the default leaves it as it was)
-([tmc2209.md](tmc2209.md) "Socket lines", the STM32F4 lines).
-`comm-pin` is a claimed MCU pin (`MOTOR0.comm` in references). The
-printer config says which module is plugged in, on the stepper:
-`driver "tmc2209" sense-ohm=0.11` ([config.md](config.md)). The socket's
-mode jumpers (step/dir, UART, SPI) are not modelled. A `tmc2209` module
-on a socket with a `comm-pin` is configured over that line: the firmware
-build puts the module in the image's driver table (`socket-modules`,
-derived from the config; a `Line` entry, the line idle as input with
-pull-up), so its motor is gated from boot, and bring-up configures it
-([tmc2209.md](tmc2209.md) "Socket lines"). A module fitted
-where the config names none (or `plain`) is not in the table: never
-addressed, ungated, current from VREF.
-The comm pin of a socket without a module is an input with pull-up from
-boot (the printer config's `firmware { comm-pin-idle }` can set another
-state per socket, [config.md](config.md)). Socket lines are built for the
-STM32H7, the STM32F4 (with the GD32F425) and, one on PA12, the STM32F103;
-the firmware build refuses them on the STM32G0 (they are moved by DMA to
-and from the GPIO port, which the G0's DMA cannot reach). One driver task runs every
-driver of an image, so any mix of a UART driver bus, lines and SPI
-drivers builds (only the chips decide which transports exist).
+`comm-pin` (named so it also fits SPI chip-select use of the same line) may
+carry `pull-up-ohm=<ohms>`: a pull-up resistor the board puts on the line on
+the MCU side (the Manta M8P: 470). It is read by the `comm-pin-idle` checks
+(config.md "Idle comm pins": `low` and `pull-down` are refused on such a
+line) and is not in the board hash. It may also carry `idle=`, how the line
+is held between transfers: `"pull-up"` (the default) is an input with the
+MCU pull-up; `"driven"` is driven high by the MCU from boot and released
+only for a read's reply, for a board whose lines the MCU pull-up cannot hold
+high (the Sovol SV06 ACE main board, where a pull-down on each line is
+assumed). `driven` is accepted on a soldered `tmc2209`'s line only (a
+socket's line stays a pull-up line), the firmware builds it for the STM32F4
+only (the H7 and the F103 lines refuse it; a single-wire `uart-bus` has its
+own `idle`, "How the firmware build uses it" above), and it changes the
+board hash (the default leaves it as it was) ([tmc2209.md](tmc2209.md)
+"Socket lines", the STM32F4 lines). `comm-pin` is a claimed MCU pin
+(`MOTOR0.comm` in references). The printer config says which module is
+plugged in, on the stepper: `driver "tmc2209" sense-ohm=0.11`
+([config.md](config.md)). The socket's mode jumpers (step/dir, UART, SPI)
+are not modelled. A `tmc2209` module on a socket with a `comm-pin` is
+configured over that line: the firmware build puts the module in the image's
+driver table (`socket-modules`, derived from the config; a `Line` entry, the
+line idle as input with pull-up), so its motor is gated from boot, and
+bring-up configures it ([tmc2209.md](tmc2209.md) "Socket lines"). A module
+fitted where the config names none (or `plain`) is not in the table: never
+addressed, ungated, current from VREF. The comm pin of a socket without a
+module is an input with pull-up from boot (the printer config's `firmware {
+comm-pin-idle }` can set another state per socket, [config.md](config.md)).
+Socket lines are built for the STM32H7, the STM32F4 (with the GD32F425) and,
+one on PA12, the STM32F103; the firmware build refuses them on the STM32G0
+(they are moved by DMA to and from the GPIO port, which the G0's DMA cannot
+reach). One driver task runs every driver of an image, so any mix of a UART
+driver bus, lines and SPI drivers builds (only the chips decide which
+transports exist).
 
 A **soldered TMC2209 on its own line** (the Sovol Zero main board's Z:
 PA6, not a USART pin) is written

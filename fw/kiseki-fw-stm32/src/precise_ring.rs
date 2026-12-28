@@ -7,8 +7,7 @@
 //! STM32H7 (K-764; `docs/motion.md` "Precise-ring step output"), the
 //! STM32F4 with its GD32F425 clone (K-1235;
 //! `fw/README.md` "On the STM32F4 and the GD32F425") and
-//! the STM32F103 (K-1236; "On the STM32F103" there); none run on
-//! hardware. What differs per family is in the chip module
+//! the STM32F103 (K-1236; "On the STM32F103" there). What differs per family is in the chip module
 //! (`chip::RING_FAMILY`, `chip::settle_gpio`, `chip::ring_mask_barrier`,
 //! `chip::PRIO_SCHEME`) and `build.rs` (the H7's DTCM placement, the G0's
 //! `tick-in-ram`):

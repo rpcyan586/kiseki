@@ -128,5 +128,5 @@ host goes silent ([Safety and limits](14a-safety-and-limits.md)).
 | `ks-gui` | tested (480 x 272) |
 | `ks-device` | tested  |
 
-Developers will find a finer breakdown in the developer guide's
-[Status](../dev/12-status.md) chapter.
+The developer guide's [Status](../dev/12-status.md) chapter says how far
+each part is built.

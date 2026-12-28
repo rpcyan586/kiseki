@@ -5,16 +5,15 @@
 // CAN interface (`bridge "can"`: a gs_usb interface `can0` on its USB
 // device).
 // Toolhead: Sovol's STM32F103CB board (`sovol-zero-toolhead`) on that CAN
-// bus at 1 Mbit/s: the extruder (its TMC2209 on the PA12 line, K-639),
+// bus at 1 Mbit/s: the extruder (its TMC2209 on the PA12 line),
 // hotend heater and thermistor, part and hotend fans, the X endstop, a
 // LIS2DW12 accelerometer and the LDC1612 eddy probe (both sensors in one
-// image, one at a time: K-553).
+// image, one at a time).
 //
 // Printer facts (rotation distances, microsteps, currents, thermistor
 // curves, temperature limits, travel, homing sides, fans) come from the
-// owner's stock setup, read 2026-12-09; bench facts from the hardware tests
-// of 2026-12-09 (K-549, K-568, K-571). Limits, speeds and the rest are
-// Kiseki choices. UNVERIFIED marks every value neither confirmed.
+// stock setup. Limits, speeds and the rest are Kiseki choices. VERIFY marks
+// a value to check on your own machine.
 //
 // Run it on the simulator:
 //   ks-printer serve --config configs/printers/sovol-zero.kdl --sim   (daemon; `ks console`)
@@ -22,15 +21,6 @@
 // Images: cargo fw build --config configs/printers/sovol-zero.kdl --device main
 //         (and --device toolhead)
 //
-// Not a printing config yet:
-//   * The extruder has not run on hardware (K-639): its driver's line, its
-//     direction and its rotation distance are UNVERIFIED until a jog and a
-//     measured extrusion.
-//   * No bed mesh or Z tilt.
-// Nothing here has printed with Kiseki. Checked on crankyfrank (2026-12-10
-// and 11, hardware tests 359 and 362): directions and CoreXY roles by
-// short jogs, both endstops, X/Y homing, eddy Z homing and probing, the bed
-// thermistor against a reference. Values still UNVERIFIED are marked.
 // A new machine needs its own eddy calibration (configs/machines/) before
 // `home z`.
 format-version 1
@@ -42,25 +32,22 @@ device "main" board="sovol-zero-main" {
     // The toolhead's CAN bus, forwarded to the host as can0. The OS sets
     // the bit rate (1 Mbit/s).
     bridge "can" interface="can0"
-    // DMA playback of the steps: the
-    // Zero's default (user, 2026-12-11), after the bench hardware tests
-    // 374 to 376.
+    // DMA playback of the steps: the Zero's default.
     firmware { step-output "precise-dma"; }
 }
 device "toolhead" board="sovol-zero-toolhead" {
     // Katapult on the toolhead runs CAN at 1 Mbit/s (board file).
     link "can" interface="can0" id="zero-toolhead" bitrate=1000000
-    // The board file has no status LED: the image has none (K-605).
+    // The board file has no status LED: the image has none.
 }
 
 // The X/Y TMC5160s' SPI bus, bit-banged on the main board.
 spi-bus "drivers" from="main:DRV-SPI-BUS"
 
-// CoreXY: `a` moves x + y, `b` moves x - y (docs/config.md). The roles
-// below were confirmed by jogs on crankyfrank (2026-12-10); a mirrored Y
-// would swap the two names (trident-manta-ebb36.kdl explains the cases).
-// Limits: the stock setup ran 700 mm/s and 10 000 mm/s^2; these first
-// values are lower on purpose.
+// CoreXY: `a` moves x + y, `b` moves x - y (docs/config.md). A mirrored
+// Y would swap the two names (trident-manta-ebb36.kdl explains the
+// cases). Limits: the stock setup ran 700 mm/s and 10 000 mm/s^2; these
+// first values are lower on purpose.
 kinematics "corexy" {
     max-velocity 300
     max-accel 5000
@@ -72,10 +59,11 @@ kinematics "corexy" {
 
 // X/Y: GT2 belt, 40 mm per rotation, 1.8 degree motors, 64 microsteps (320
 // steps/mm), run current 2.4 A (stock). The motor rating is not known:
-// max-current 2.5 A is a bound just above the stock current, UNVERIFIED.
+// max-current 2.5 A is a bound just above the stock current. VERIFY it
+// against the motor's rating.
 // The stock setup inverts the DIR line on X, Y and Z (not E) in its own
-// convention; Kiseki needs `invert-direction` on all three (jogged on
-// crankyfrank 2026-12-10: +X right, +Y to the back, +Z lowers the bed).
+// convention; Kiseki needs `invert-direction` on all three (+X right, +Y
+// to the back, +Z lowers the bed).
 stepper "belt-x" motor="main:X" {
     rotation-distance 40
     full-steps-per-rotation 200
@@ -105,24 +93,22 @@ stepper "stepper-z" motor="main:Z" {
     rotation-distance 4
     microsteps 16
     run-current 0.7
-    max-current 1.0                 // UNVERIFIED: the motor's rated current
+    max-current 1.0                 // VERIFY: the motor's rated current
     driver-mode "spreadcycle"
     interpolate #false
     invert-direction #true          // + moves the bed down
 }
 
-// Extruder on the toolhead: its soldered TMC2209 on the PA12 line (address
-// and sense resistor are the board's), 6.6625 mm of filament per motor
-// rotation, 16 microsteps, 0.7 A (stock). DIR: the stock setup does not
-// invert it, and Kiseki needed `invert-direction` on X, Y and Z exactly
-// where the stock setup inverted DIR, so E is probably right without it:
-// UNVERIFIED until a jog (+E must feed filament in).
+// Extruder on the toolhead: its soldered TMC2209 on the PA12 line
+// (address and sense resistor are the board's), 6.6625 mm of filament
+// per motor rotation, 16 microsteps, 0.7 A (stock). DIR: not inverted,
+// as in the stock setup. VERIFY with a jog: +E must feed filament in.
 stepper "extruder" motor="toolhead:E" {
-    rotation-distance 6.6625        // UNVERIFIED: mark, extrude 100 mm, measure
+    rotation-distance 6.6625        // VERIFY: mark, extrude 100 mm, measure
     full-steps-per-rotation 200
     microsteps 16
     run-current 0.7
-    max-current 0.8                 // UNVERIFIED: the motor's rating is not known
+    max-current 0.8                 // VERIFY: the motor's rated current
     interpolate #false
 }
 // Nozzle 0.4, filament 1.75, pressure advance 0.025 with a smooth time of
@@ -144,9 +130,9 @@ toolhead "t0" {
     }
 }
 
-// X homes to min against the switch on the toolhead (PA10, MCU pull-up),
-// which reads high when triggered (hardware test, K-571). Travel -10..155
-// with the switch at -10 (stock).
+// X homes to min against the switch on the toolhead (PA10, MCU
+// pull-up), which reads high when triggered. Travel -10..155 with the
+// switch at -10 (stock).
 axis "x" {
     position-min -10
     position-max 155
@@ -159,7 +145,7 @@ axis "x" {
     }
 }
 // Y homes to max against the switch on the main board's LIMIT_Y (PD1, MCU
-// pull-up), high when triggered (stock; homed on crankyfrank 2026-12-10).
+// pull-up), high when triggered (stock).
 // Travel -2..152.5 with the switch at 152.5 (stock).
 axis "y" {
     position-min -2
@@ -198,30 +184,27 @@ axis "z" {
     }
 }
 
-// The toolhead's I2C2 (PB10/PB11) to the LDC1612, at 400 kHz. At 100 kHz
-// (the stock setup's) every configuration was NACKed (K-616), a symptom of
-// K-617, fixed since (hardware test 368 passed at 100 kHz); 400 kHz is
-// kept. The bus has external pull-ups (both lines idle high with the pins floating; the
-// F103 has no internal ones on I2C pins), and the LDC1612 answers at 0x2a
-// (a bit-banged scan over SWD).
+// The toolhead's I2C2 (PB10/PB11) to the LDC1612, at 400 kHz (the stock
+// setup's is 100 kHz). The bus has external pull-ups (both lines idle
+// high with the pins floating; the F103 has no internal ones on I2C
+// pins), and the LDC1612 answers at 0x2a (a bit-banged scan over SWD).
 i2c-bus "ldc-i2c" from="toolhead:I2C2-BUS" {
     speed-khz 400
 }
 
-// The toolhead's LDC1612 eddy probe (K-608). From the owner's stock setup,
-// read 2026-12-10: drive current 15 (its calibration's), FREF divider 1,
-// the probe offset from the nozzle x -19.8 y -0.75 mm (a property of the
-// Zero's toolhead, so it is here and every Zero inherits it), Z homing
-// with the nozzle at X75 Y75. The stock setup set no reference clock,
-// address or channel, so it ran on its probe software's defaults: an
-// external 12 MHz on CLKIN, address 0x2a, channel 0 (docs/eddy-probe.md).
-// Those three read the chip and calibrate on crankyfrank (2026-12-10).
-// FIN divider 4: this coil runs at 5.90 MHz in free air and rises
-// past 6 MHz near the bed (crankyfrank, 2026-12-10), so FIN divider 2
-// (f_IN < f_REF / 4 = 3 MHz, the sensor below 6 MHz) pinned DATA at 2^26
-// close to the bed. The rest are Kiseki's (same as ender3-skr-mini-eddy.kdl).
-// The calibration is per machine: saved in `<stem>.saved-data.kdl` beside
-// the top-level config (`ks eddy start`, then `accept`).
+// The toolhead's LDC1612 eddy probe. From the stock setup: drive
+// current 15 (its calibration's), FREF divider 1, the probe offset from
+// the nozzle x -19.8 y -0.75 mm (a property of the Zero's toolhead, so
+// it is here and every Zero inherits it), Z homing with the nozzle at
+// X75 Y75. The stock setup set no reference clock, address or channel,
+// so it ran on its probe software's defaults: an external 12 MHz on
+// CLKIN, address 0x2a, channel 0 (docs/eddy-probe.md). FIN divider 4:
+// this coil runs at 5.90 MHz in free air and rises past 6 MHz near the
+// bed, so FIN divider 2 (f_IN < f_REF / 4 = 3 MHz, the sensor below 6
+// MHz) pinned DATA at 2^26 close to the bed. The rest are Kiseki's
+// (same as ender3-skr-mini-eddy.kdl). The calibration is per machine:
+// saved in `<stem>.saved-data.kdl` beside the top-level config (`ks
+// eddy start`, then `accept`).
 eddy-probe "probe" bus="ldc-i2c" {
     chip "ldc1612" address=0x2a channel=0
     reference-clock "external" hz=12_000_000
@@ -263,9 +246,9 @@ probing {
 // the fit reads the same or hotter than RTD-like curves through the same
 // points up there (docs/thermal.md "Sensor models"). The readings hang on
 // the pull-up: 1 % off moves them about 6.7 °C at 300 °C, a larger real
-// pull-up reading cold. Not checked against a reference: the owner takes
-// the thermistor as the standard part and trusts the stock values
-// (2026-12-11, hardware test 359).
+// pull-up reading cold. VERIFY the reading against an independent
+// thermometer, at room temperature and at a printing temperature, before
+// using the top of the range.
 heater "hotend" output="toolhead:HE" sensor="toolhead:TH" {
     sensor-type "points" {
         point 25 1268.6
@@ -278,21 +261,20 @@ heater "hotend" output="toolhead:HE" sensor="toolhead:TH" {
     // After calibration: control "model" { gain ...; time-constant ...; dead-time ...; fan "part"; }
 }
 // Bed: the main board's PD12 switches the bed's own power stage (high =
-// on; an undriven PD12 left the bed off at the bench). Sensor TB (PC5), an
-// NTC on the board file's 4.7K pull-up. The stock setup gives three
-// points, 100K at 25 °C, 18085.4 at 50 °C and 5762.6 at 100 °C, that no
-// NTC curve follows (Steinhart-Hart through them turns over below 25 °C).
-// Measured on crankyfrank (2026-12-11) against a thermometer on the bed
-// surface: about 114K at 23.5 °C (the stock 25 °C point is right), and the
-// bed held at about 14K read 71 °C on the surface once settled. Both fit
-// a generic 100K B3950 NTC (22 and 77 °C at the thermistor), not the
-// stock 50 and 100 °C points, which a beta curve through them read about
-// 30 °C low at room temperature. With no heat flowing (room, cooling) it
-// agrees with the surface within 1.5 °C; held at a target the surface is
-// lower by the gradient through the plate stack: 6 °C at 80 and 12.5 °C
-// at 105 (IR, textured PEI, a 23.5 °C room). The curve stays true to the
-// thermistor, so the limits protect the heater; a surface estimate for
-// targets is K-629.
+// on; undriven: see the board file). Sensor TB (PC5), an NTC on
+// the board file's 4.7K pull-up. The stock setup gives three points,
+// 100K at 25 °C, 18085.4 at 50 °C and 5762.6 at 100 °C, that no NTC
+// curve follows (Steinhart-Hart through them turns over below 25 °C).
+// Measured against a thermometer on the bed surface: about 114K at 23.5
+// °C (the stock 25 °C point is right), and the bed held at about 14K
+// read 71 °C on the surface once settled. Both fit a generic 100K B3950
+// NTC (22 and 77 °C at the thermistor), not the stock 50 and 100 °C
+// points, which a beta curve through them read about 30 °C low at room
+// temperature. With no heat flowing (room, cooling) it agrees with the
+// surface within 1.5 °C; held at a target the surface is lower by the
+// gradient through the plate stack: 6 °C at 80 and 12.5 °C at 105 (IR,
+// textured PEI, a 23.5 °C room). The curve stays true to the
+// thermistor, so the limits protect the heater.
 heater "bed" output="main:BED" sensor="main:TB" {
     sensor-type "ntc-100k-3950"
     max-temp 115
@@ -319,8 +301,7 @@ fan "exhaust" output="main:EXHAUST-FAN" {
 }
 fan "aux" output="main:AUX-FAN"
 
-// The LIS2DW12 on the toolhead's SPI2 (the toolhead image reads it; not
-// run on hardware, hardware tests 349 to 351).
+// The LIS2DW12 on the toolhead's SPI2 (the toolhead image reads it).
 spi-bus "accel" from="toolhead:SPI2-BUS"
 accelerometer "lis2dw" from="toolhead:LIS2DW" bus="accel"
 resonance-test {

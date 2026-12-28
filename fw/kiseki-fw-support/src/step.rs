@@ -119,16 +119,16 @@ pub struct SlotCost {
 
 /// STM32H723 at 400 MHz (ESTIMATES, upper end; docs/motion.md "Step
 /// output"). Rule: the worst-case estimate of the slot loop must fit the
-/// slot budget; the limits are lowered, never raised, until hardware test
-/// 118 measures the loop. TIM2 on APB1 (100 MHz) behind AHB1: 40 core
-/// cycles per read; per port and edge the release build's loop is 8
-/// instructions with 3 loads from the stack in AXI SRAM (D-cache off:
-/// 6-10 cycles each) and the posted BSRR store: 30 cycles; the settle is
-/// one GPIO ODR read on AHB4 (30-50 cycles, taken as 40) and the DSB that
-/// orders it before the next counter read (5): 45 cycles; 24 cycles of
-/// other loop work per edge (about 10 instructions, 2 SRAM loads); budget
-/// 35 us of the 50 us tick (8 motors' evaluation on the M7 estimated
-/// <= 10 us, 5 us margin). Limits 20/19/17/16 for 1..4 STEP ports.
+/// slot budget. Raise a limit only from a measurement of the loop. TIM2 on
+/// APB1 (100 MHz) behind AHB1: 40 core cycles per read; per port and edge
+/// the release build's loop is 8 instructions with 3 loads from the stack
+/// in AXI SRAM (D-cache off: 6-10 cycles each) and the posted BSRR store:
+/// 30 cycles; the settle is one GPIO ODR read on AHB4 (30-50 cycles, taken
+/// as 40) and the DSB that orders it before the next counter read (5): 45
+/// cycles; 24 cycles of other loop work per edge (about 10 instructions, 2
+/// SRAM loads); budget 35 us of the 50 us tick (8 motors' evaluation on the
+/// M7 estimated <= 10 us, 5 us margin). Limits 20/19/17/16 for 1..4 STEP
+/// ports.
 pub const H7_SLOT_COST: SlotCost = SlotCost {
     core_hz: 400_000_000,
     tick_hz: 8_000_000,
@@ -142,7 +142,7 @@ pub const H7_SLOT_COST: SlotCost = SlotCost {
 
 /// STM32F4 at 144 MHz (`chip/f4.rs`; the STM32F407, F446, F429 and the
 /// GD32F425), burst output at 10 kHz ([`G0_BURST_PERIOD`]): ESTIMATES,
-/// upper end, none measured (the F4 hardware tests measure the tick). TIM2
+/// upper end. TIM2
 /// on APB1 (36 MHz) behind the AHB-APB1 bridge: 20 core cycles per read;
 /// a BSRR store on AHB1 issues in about 2 cycles through the M4's write
 /// buffer, taken as 4; the settle is an ODR read on AHB1 and a DSB, 10;
@@ -457,7 +457,7 @@ const G0_SLOT_PORT: u32 = 10;
 /// reversal catch-up tick deciding: 1 196 of its 1 200 budget at 2 steps.
 /// That leaves 4 device ticks on terms that are G0 measurements, estimates
 /// on the F103 and without margin (`other`, `motor`, `emit`, `segment`:
-/// 1 % more on them gives 1 step per tick); hwtest 489 checks it.
+/// 1 % more on them gives 1 step per tick).
 pub const F1_BURST_COST: BurstCost = BurstCost {
     slot: F1_SLOT,
     slot_port: F1_SLOT_PORT,
@@ -504,7 +504,7 @@ pub const RP2040_BURST_PERIOD: u32 = 800;
 /// 545 + 14 N. [`BurstCost::advertised`] reaches [`BURST_STEP_CAP`]
 /// for one to four motors (without that bound the model allows 64, 58, 52
 /// and 46). The sweep measured up to 25 steps per tick: above it the model
-/// extrapolates its line. The catch-up ticks themselves were not measured.
+/// extrapolates its line.
 pub const RP2040_BURST_COST: BurstCost = BurstCost {
     other: 91,
     motor: 14,
@@ -703,7 +703,7 @@ impl PioCost {
 /// member) and the leader's encoder state copied to it twice per tick
 /// (`pio_run::Encoder::mirror`, after the sample and after the tick end's
 /// fill: the track and the whole sample queue, about 84 bytes, levels
-/// flipped, and a loop over the new tags). An ESTIMATE, not measured: the
+/// flipped, and a loop over the new tags). An ESTIMATE: the
 /// FIFO stores and copies alone come to about 250 cycles on the M0+; the
 /// loops and flips are counted as up to three times that, 750 cycles
 /// (6 us). With the margin a member then costs no more than a schedule's
@@ -1096,7 +1096,7 @@ pub enum BurstChip {
 /// [`BurstCost::advertised`] of the chip's model at `ports`
 /// ([`BurstCost::at_ports`]) for `motors` (0 when not one step fits: the
 /// build refuses that). H7 and F4: the chip's slot cost ([`H7_SLOT_COST`],
-/// [`F4_SLOT_COST`]; ESTIMATES, not measured).
+/// [`F4_SLOT_COST`]; ESTIMATES).
 pub const fn max_steps_per_tick(
     chip: BurstChip,
     ports: u32,

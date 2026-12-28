@@ -25,11 +25,11 @@ documentation is better than no documentation.
 
 ## Status
 
-Kiseki is an early project, meant for people willing to test it. As of
-December 2026, a stock Sovol Zero and an Ender 3 with a BTT SKR Mini are printing with it. A
-Trident with a BTT Manta main board and an EBB36 toolhead are coming next (working,
-actually, but I need to rebuild the toolhead for other reasons). I'll be looking
-at a SV08 next (so Voron 2.4-like), as well as a SV06 ACE (dual-Z bedslinger).
+Kiseki is an early project, meant for people willing to test it.
+[Hardware status](https://vvuk.github.io/kiseki/user/14e-hardware-status.html) lists
+the printers, boards and features. A Trident with a BTT Manta main board and an
+EBB36 toolhead is coming next. I'll be looking at a SV08 after that (so Voron
+2.4-like), as well as a SV06 ACE (dual-Z bedslinger).
 Adding support for additional printers is straightforward, as long as the MCU
 is supported.
 
@@ -38,8 +38,6 @@ without needing to run on hardware.
 
 Kiseki supports the Katapult bootloader, meaning it is easy to switch back and forth
 between Kiseki and Klipper/Kalico.
-
-Check out [Hardware status](https://vvuk.github.io/kiseki/user/14e-hardware-status.html) for more information.
 
 ## Install
 

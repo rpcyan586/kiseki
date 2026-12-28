@@ -1,10 +1,10 @@
 // skr-pico-bench: the owner's bare BigTreeTech SKR Pico V1.0 on a bench,
 // plugged into `garage` by USB. No printer: nothing is connected to the
-// motor, heater or fan outputs unless a hardware test says so.
+// motor, heater or fan outputs.
 //
 // This file is the config of that one board. It includes the simulated
-// cartesian printer `configs/sim/cartesian-skr-pico.kdl` (the tested
-// config of this board) and sets the values that belong to this
+// cartesian printer `configs/sim/cartesian-skr-pico.kdl` (the config
+// of this board) and sets the values that belong to this
 // instance. A node given here merges into the included node of the same
 // type and name (docs/config.md, "Includes").
 //

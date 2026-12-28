@@ -25,7 +25,7 @@ execute per-motor polynomial segments, pin schedules and sensors over a
 transport-abstract protocol (USB, CAN). Everything runs end to end on the
 simulator in deterministic virtual time.
 
-Hardware status: `docs/user/14e-hardware-status.md`, `docs/dev/12-status.md`.
+Hardware status: `docs/user/14e-hardware-status.md`.
 A hardware claim counts as tested only when its hwtest issue says it ran.
 Hardware target order: Ender 3 (SKR Mini E3 V3.0), Voron Trident (Manta M8P
 V2.0 + EBB36), Sovol Zero; the Octopus H723 stays a supported board without
@@ -75,7 +75,7 @@ Elsewhere:
 
 Read what the task touches. Start with `docs/decisions.md` (what is
 decided, the `unsafe` register, open questions) and `docs/dev/README.md`
-(how the internals work; chapter 12 is the status of everything).
+(how the internals work; chapter 12 says how far each part is built).
 `docs/user/` is the user guide; the reference documents are `docs/*.md`,
 named by subject. Not obvious from the names:
 
@@ -150,6 +150,13 @@ Everything you print stays in your context, and some source files are over
   `docs/writing.md`: no issue numbers, slice names, dates or test evidence
   in a manual. In the status chapters a feature has one row; change the
   row, never append an account of the work.
+- **Never write whether something has or has not run, printed or been
+  tested on hardware** (nor "simulator only", "untested", "UNVERIFIED")
+  in a config, comment, program message, document or commit message. That
+  goes in Lific (hwtests, issues) and in
+  `docs/user/14e-hardware-status.md`, nowhere else. A value the user must
+  check gets `VERIFY` and how to check it (`docs/writing.md` "No maturity
+  disclaimers").
 - **Release notes** follow `docs/writing.md` too. Read it before writing
   them; "No maturity disclaimers" applies.
 - **Decisions.** `docs/decisions.md` holds only what constrains future
@@ -204,8 +211,9 @@ Everything you print stays in your context, and some source files are over
   branches on the same crates.
 - **Commit messages**, git style: a title of at most 72 characters,
   `area: what changed (K-123)`; a blank line; a body wrapped at 72 columns
-  saying what changed and why, and what is not done or not run on
-  hardware. No file inventory, no check results, no `;`-joined titles.
+  saying what changed and why, and what is not done. What has not run on
+  hardware goes in the hwtest issue. No file inventory, no check results,
+  no `;`-joined titles.
   `jj commit -m "<title>" -m "<body>"`; when a squash changes what a commit
   does, `jj describe -r <c>`.
 - **Breaking changes.** A commit that breaks something a user has (a

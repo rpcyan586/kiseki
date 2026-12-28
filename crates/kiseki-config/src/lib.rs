@@ -678,15 +678,14 @@ pub struct FirmwareConfig {
     /// `tick-in-ram #true|#false`: the motion tick code in RAM.
     pub tick_in_ram: Option<Setting<bool>>,
     /// `step-output "burst"|"precise-dma"|"precise-ring"|"precise-pio"`
-    /// (precise-ring is EXPERIMENTAL: every STM32 family, not run on
-    /// hardware; precise-dma STM32H7 only, not run on hardware;
-    /// precise-pio RP2040 only, a board of at most four steppers with
-    /// active-high STEP pins, not run with motors). The removed
+    /// (precise-ring is EXPERIMENTAL: every STM32 family;
+    /// precise-dma STM32H7 only; precise-pio RP2040 only, a board of at
+    /// most four steppers with active-high STEP pins). The removed
     /// `"precise-interrupt"` is refused.
     pub step_output: Option<Setting<String>>,
     /// `step-edges "rising"|"both"`: which STEP edges step the motor
     /// (burst and precise-dma; "both" needs a TMC2209 or TMC5160 register bus on every
-    /// driven motor and was not run on hardware).
+    /// driven motor).
     pub step_edges: Option<Setting<String>>,
     /// `status-pin "<pin>"`: the status LED pin.
     pub status_pin: Option<Setting<String>>,
@@ -887,7 +886,7 @@ pub struct DriverModule {
     /// The module's sense resistor, ohms (`None` for [`ModuleKind::Plain`]).
     pub sense_ohm: Option<f64>,
     /// UART address (TMC2209: MS1/MS2 of the module, 0 with the socket's
-    /// MS jumpers open; default 0, VERIFY on hardware).
+    /// MS jumpers open; default 0, VERIFY on the board).
     pub address: u8,
 }
 

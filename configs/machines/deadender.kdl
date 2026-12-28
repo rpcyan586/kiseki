@@ -1,6 +1,6 @@
 // deadender: the owner's Ender 3 (SKR Mini E3 V3.0 + BTT Eddy USB).
 //
-// This file is the config of that one machine. It includes the tested,
+// This file is the config of that one machine. It includes the
 // representative config `configs/printers/ender3-skr-mini-eddy.kdl` and
 // sets the values that belong to this instance: device ids, the probe
 // offsets and tuning, the Z homing spot. Tune values HERE, never in the

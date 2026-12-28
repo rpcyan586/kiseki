@@ -14,13 +14,13 @@
 //   [RM]  RM0008 Rev 21 (STM32F10x reference manual).
 //   [LABEL] The owner's reading of the board's connector labels, 2026-12-17.
 // No pinout, photo or schematic of the toolhead has been read: connector labels, external
-// pulls, the sense resistor and what an undriven pin does are UNVERIFIED, and every resource
+// pulls, the sense resistor and what an undriven pin does are to VERIFY, and every resource
 // name below is ours.
 //
 // The firmware builds for it (`cargo fw build --board sovol-sv06-ace-toolhead`, or the
 // printer config's `toolhead` device): USB link, the extruder's driver on its single wire,
 // heater, thermistor, the three fan outputs, the probe input and, when the printer config
-// declares them, the HX711 load cell and the LIS2DW accelerometer. Nothing has run on the board yet.
+// declares them, the HX711 load cell and the LIS2DW accelerometer.
 
 format-version 1
 
@@ -33,11 +33,11 @@ board {
 // ---------------------------------------------------------------- MCU
 
 // An STM32F103CB (medium density, 128 KiB flash, 20 KiB RAM, LQFP48) by its marking [MARK].
-// The same part as the Sovol Zero toolhead. UNVERIFIED: F_SIZE and DEV_ID read from the chip
-// (hwtest 442: expect 128 KiB and 0x410).
+// The same part as the Sovol Zero toolhead. Expected of this part: F_SIZE
+// 128 KiB, DEV_ID 0x410.
 mcu "STM32F103CB" {
     // 8 MHz is the PLL reference of the owner's Katapult build (2026-12-17).
-    // UNVERIFIED by sight: read the crystal's marking.
+    // VERIFY by sight: read the crystal's marking.
     hse-hz 8_000_000
     // Katapult at 8 KiB, over USB (owner, 2026-12-17; read from the owner's Katapult build
     // configuration: stm32f103xe name, 8 MHz PLL reference, 72 MHz, USB on PA11/PA12, RAM
@@ -58,7 +58,7 @@ mcu "STM32F103CB" {
 // USB full speed on PA12 (D+) / PA11 (D-) ([DS] Table 5, p. 35): the stock firmware is a USB
 // serial device [STOCK]. Both pins are free on this board (the extruder's enable is PB11).
 // The F103 has no internal D+ pull-up; the image supports a fixed one on the board (it pulls
-// D+ low for 10 ms at start, so the host sees a fresh attach). UNVERIFIED: that the board's
+// D+ low for 10 ms at start, so the host sees a fresh attach). VERIFY: that the board's
 // pull-up is fixed, not switched by a GPIO (a switched one would leave the device unseen).
 link "usb" {
     usb dp="PA12" dm="PA11"
@@ -69,14 +69,14 @@ link "usb" {
 // The extruder: step PA8, dir PA9, enable PB11 active low [STOCK]. DIR polarity is a printer
 // fact. A soldered TMC2209 [STOCK] at address 3 on the single-wire line PB10, which is
 // USART3_TX without a remap ([DS] Table 5, p. 33), so the line is the USART's own half-duplex
-// TX. The sense resistor is not in [STOCK]: 0.110 ohm is UNVERIFIED (read the resistor).
-// UNVERIFIED: the driver answering (hardware test).
+// TX. The sense resistor is not in [STOCK]: 0.110 ohm is the usual value.
+// VERIFY: read the resistor.
 // The line is `idle "driven"`: held high by the MCU between datagrams, released only for a
 // read's reply. The stock firmware runs PB10 so (driven high from configuration on, released
 // only while it waits for a reply, a start bit counted only after the line was seen high), and
 // with the line left to the MCU pull-up Kiseki's reads fail their echo (`BadEcho`) as on the
 // main board's lines, where the line falls when released. A pull-down on the line is assumed
-// from that: UNVERIFIED (not measured; hardware test 443 step 0 measures it with the board off).
+// from that. VERIFY by measuring it with the board off.
 uart-bus "TMC-E-UART-BUS" peripheral="USART3" tx="PB10" {
     mode "single-wire"
     idle "driven"
@@ -94,7 +94,7 @@ stepper "E" connector="extruder motor" {
 
 // ---------------------------------------------------------------- Power outputs
 
-// Hotend heater on PB14, high = on [STOCK, not inverted]. UNVERIFIED: what an undriven PB14
+// Hotend heater on PB14, high = on [STOCK, not inverted]. VERIFY: what an undriven PB14
 // does.
 heater "HE" pin="PB14" active-low=#false
 
@@ -104,7 +104,7 @@ heater "HE" pin="PB14" active-low=#false
 // part fan on PB0 (FAN3) and the hotend fan on PA7 (FAN2) and leaves FAN1 unused; its firmware
 // drives PA6 low at boot, and the owner's Katapult drives PB0 and PA7 low. Which physical fan
 // is on which connector is not known. Every output here is held low from boot whether a config
-// uses it or not, so FAN1 is declared to keep PA6 at that level. UNVERIFIED: FAN1's polarity,
+// uses it or not, so FAN1 is declared to keep PA6 at that level. VERIFY: FAN1's polarity,
 // what an undriven pin does.
 // The tachometers are not modelled (no board-file node for one): PA1, PA2, PA3, none used by
 // anything else here. All on the LQFP48 ([DS] Table 5: PA1 pin 11, PA2 12, PA3 13, PA6 16,
@@ -116,7 +116,7 @@ pwm-output "FAN3" pin="PB0" active-low=#false connector="FAN3"
 // ---------------------------------------------------------------- Analog inputs
 
 // Hotend thermistor on PA5 = ADC12_IN5 ([DS] Table 5, p. 32), 11 500 ohm pull-up [STOCK].
-// The sensor curve is a printer-config fact. UNVERIFIED: the pull-up against the board.
+// The sensor curve is a printer-config fact. VERIFY: the pull-up against the board.
 thermistor "TH" pin="PA5" pullup-ohm=11500
 
 // ---------------------------------------------------------------- Accelerometer
@@ -133,17 +133,17 @@ accelerometer "LIS2DW" kind="lis2dw12" spi-bus="ACCEL-SPI-BUS" cs="PB8"
 // An HX711 load-cell ADC: PD_SCK on PB13, DOUT on PB15 with the MCU pull-down [STOCK], so a
 // missing chip holds DOUT low and reads as `DoutStuckLow`, not as data. The image reads it only
 // when the printer config declares a `load-cell` on it (the `load-cell` build option).
-// UNVERIFIED: the RATE pin's level (80 conversions per second assumed; hardware test 468 step 2
-// measures the interval).
+// VERIFY: the RATE pin's level (80 conversions per second assumed): measure the interval,
+// 12.5 ms at 80 per second, 100 ms at 10.
 load-cell "HX711" chip="hx711" sck="PB13" dout="PB15" dout-pull="down" rate-sps=80
 
 // PB5 is a third line of the load-cell front end [STOCK: the stock firmware drives it as its
 // own trigger output, low = pressed]. It may be tied to PB6 (the probe input below) on the
-// board: UNVERIFIED (hardware test 468 step 1). Kiseki never drives it: it is in no resource
+// board: VERIFY by continuity. Kiseki never drives it: it is in no resource
 // and no header, so no printer config can name it (a driven PB5 could hold PB6 at a false
 // level).
 
 // The probe trigger on PB6 [STOCK: read inverted, so low = triggered, without a pull]. The
 // stock setup reads it without a pull, so the line is driven both ways (by the load-cell
-// front end, UNVERIFIED). UNVERIFIED: the external pull and the levels (hardware test).
+// front end). VERIFY: the external pull and the levels.
 input "PROBE" pin="PB6" external-pull="none"

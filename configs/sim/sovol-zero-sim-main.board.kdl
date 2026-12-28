@@ -5,12 +5,12 @@
 // and a USB link. The pins are placeholders chosen only to be distinct (and
 // valid for the stand-in chip); this is NOT the real board's pinout (that is
 // configs/boards/sovol-zero-main.board.kdl). The real main MCU is an
-// STM32H750 (nothing here has run on hardware); the chip below is the
+// STM32H750; the chip below is the
 // STM32H723 (same core) as a stand-in. What the simulator models for it is NOT
 // set here but by the simulator: a 20 kHz motion tick (500 ticks of its
 // 10 MHz clock) and a step limit per motor per tick: the firmware's own for
 // this file (kiseki_sim::firmware_step_limit: H723, STEP pins on one port:
-// 20, an unmeasured estimate; docs/motion.md "Step output").
+// 20, an estimate; docs/motion.md "Step output").
 format-version 1
 
 board {

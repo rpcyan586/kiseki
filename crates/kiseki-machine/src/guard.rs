@@ -72,8 +72,7 @@ pub use kiseki_config::probing::{GUARD_HEIGHT_MAX, default_guard_height as guard
 /// After a guard stop at or below this speed (mm/s, the planned profile's
 /// speed where the motors stopped) the stopped axes stay homed; above it
 /// they are marked not homed: the stop has no deceleration and steps may
-/// be lost. PROPOSED (decision 1 (a)), until hwtest "abrupt stop at speed
-/// keeps steps" measures it.
+/// be lost. PROPOSED (decision 1 (a)).
 pub const KEEP_HOMED_SPEED: f64 = 50.0;
 
 /// Z after a guard stop rises by `scan-height - g` plus this, mm.

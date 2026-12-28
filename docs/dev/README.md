@@ -33,7 +33,7 @@ back to them.
 | 9 | [Host](09-host.md) | the layers, the machine's states, the print-time queue, the clock model, print jobs, the daemon, virtual time |
 | 10 | [Simulator and tests](10-simulator-and-tests.md) | the simulator, virtual-time tests, Miri, the bench image, the checks |
 | 11 | [Build system](11-build-system.md) | how a board file becomes a firmware image, build options, adding a board or chip, the build and flash tool |
-| 12 | [Status](12-status.md) | the state of each feature in four words, and the known problems |
+| 12 | [Status](12-status.md) | what is built and what is designed, and the known problems |
 
 ## Diagrams
 

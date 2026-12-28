@@ -106,12 +106,9 @@ HAL-independent logic stays in `crates/kiseki-fw-core`.
 
 Talks the Kiseki protocol over USB (SKR Mini E3 V3.0; EBB36 for bench
 bring-up) or CAN (EBB36 CAN V1.2, see "CAN link" below), generates step
-pulses for the board's steppers and runs scheduled pin toggles. **Hardware:
-only the SKR Mini E3 V3.0 has run, over USB** (boot, enumeration, identify,
-clock exchange, motion-tick cost with a bench image and drivers held off);
-no motor has been driven and no heater switched. Everything else here, and
-every other board, has not run. What was observed and what is still owed is
-in the hwtest beans (`beans list -S hwtest`).
+pulses for the board's steppers and runs scheduled pin toggles.
+[Hardware status](../docs/user/14e-hardware-status.md) lists the boards and
+features.
 
 * Clocks from the board file (HSE 8 MHz -> PLL -> 64 MHz on the SKR Mini E3
   V3.0). USB's 48 MHz comes from HSI48, trimmed by the CRS against the host's
@@ -121,7 +118,7 @@ in the hwtest beans (`beans list -S hwtest`).
   crystal before and after init, VDD33USB) never stop the boot: a failure latches `BootCheck`
   (locked out until reset, like `InterruptPriority`) and the link still
   comes up, except without VDD33USB (no USB possible; see "Octopus V1.1
-  H723"). Not run on hardware (test 156).
+  H723").
 * USB: a standard CDC-ACM serial device (`/dev/ttyACM*` on Linux) on the
   board file's `link "usb"` pins. Each Kiseki datagram is one frame of the
   stream framing (COBS, zero delimiters, CRC-16; `docs/protocol.md`). The
@@ -242,9 +239,8 @@ in the hwtest beans (`beans list -S hwtest`).
   keep working; the status LED shows three flashes. A single
   tick that never returns is not caught (no second interrupt); the IWDG,
   when on, resets then. Before this guard the idle tick measured 443
-  device ticks max (hardware test 17, ksk-sta8: USB never enumerated);
-  after ksk-2823 (idle early-outs, flash prefetch on, see below) it is
-  unmeasured (hardware test 148).
+  device ticks max (hardware test 17, ksk-sta8: USB never enumerated),
+  before the idle early-outs and the flash prefetch (below).
 * Idle tick cost: fw-core skips empty probe, group and sensor slots by
   reference (no struct copies), the probe batch interval is computed once,
   the heater/PWM output PWM uses a subtraction (remainder only after a gap longer
@@ -264,8 +260,7 @@ in the hwtest beans (`beans list -S hwtest`).
 * `--features bench-stream`: a **bench measurement image** (see "Bench
   image" below): driver enables never driven, no driver bus, no heaters
   or PWM outputs; streams run with real STEP/DIR writes so `ks-device bench
-  stream` can measure the motion tick with motors streaming. Not run on
-  hardware (test 163).
+  stream` can measure the motion tick with motors streaming.
 * `kiseki/system/timing` (bench image only; other images answer
   `NotMeasured`, which keeps the 128 KiB EBB36 CAN image within flash): the 10 s log's tick statistics
   (whole tick, fast path, chores, entry lateness, lock holds, overruns,
@@ -284,7 +279,7 @@ in the hwtest beans (`beans list -S hwtest`).
   G0B1 on one port 40, 34, 24 and 12 per tick for one to four motors
   (above 25 an estimate);
   H723 20 / 19 / 17 / 16 for 1 / 2 / 3 / 4 ports (Octopus: 16 = 320 000
-  steps/s per motor; upper-end estimates until hardware test 118).
+  steps/s per motor; upper-end estimates).
   `unused-motors "MOTOR7,..."` makes named steppers inert slots:
   every motor keeps its board-file index, an unused one has ENABLE held
   inactive and STEP/DIR untouched, the device reports it in
@@ -386,8 +381,7 @@ in the hwtest beans (`beans list -S hwtest`).
   whatever the bootloader (user decision 2026-12-03). Software cannot stop
   a started IWDG (RM0444 §28.3.1); Kiseki never jumps into Katapult but
   resets into it, and that reset stops the watchdog on the SKR Mini E3
-  V3.0 (hardware test #45); the EBB36 (#88) and the Octopus H723 (#110)
-  are not measured. On a board where it did not, Katapult would be reset
+  V3.0. On a board where it did not, Katapult would be reset
   after 0.5 s and could not flash; recovery: power
   cycle, then enter Katapult before Kiseki starts (bootloader button, or
   one reset press inside Katapult's double-reset window after power-on),
@@ -1127,8 +1121,7 @@ image. The "left" figures in the table are against 85 % (104 448 bytes),
 the nominal budget when they were measured. Since 2026-12-06 every EBB36
 image is held to 95 % (116 736 bytes; user decision), which leaves the eddy
 probe image about 12.4 KiB (12 680 bytes): room for the chip driver of the resonance
-measurement's slice 5, estimated at 6 to 10 KiB (unmeasured until it is
-built).
+measurement's slice 5, estimated at 6 to 10 KiB.
 
 The SKR and H723 log by default (the "logging on" column); their gain is
 Part 1 of ksk-npum (the eddy-probe config and stream endpoints of a
@@ -1564,7 +1557,6 @@ software. Design, safety paths and the per-board pin table: `docs/thermal.md`
   (64 MHz timer clock): 100 Hz = divider 10, 64 000 counts per period;
   25 kHz = 2 560; 50 kHz = 1 280. 0 % and 100 % are exact (compare 0;
   compare = period, above ARR).
-* Not run on hardware: hwtest 174 and 175.
 * **RP2040** (`kiseki-fw-rp`, `pwm="PWM<s>_<A|B>"`, the pin's own slice
   channel): `kiseki_fw_support::tables::rp2040_power` builds the table
   (one frequency per slice, the channel the pin's), `pwm::Rp2040Slice`
@@ -1578,8 +1570,7 @@ software. Design, safety paths and the per-board pin table: `docs/thermal.md`
   0 on every slice, inactive from the next wrap) is part of the
   recoverable force; the terminal force's pad override needs no park
   step. `hardware-pwm "off"` puts every fan on software PWM through SIO.
-  A `motors-only` image refuses `hardware-pwm`. Not run on hardware:
-  hwtest 434.
+  A `motors-only` image refuses `hardware-pwm`.
 
 ### Bench test PWM outputs (`test-pwm-outputs`)
 
@@ -2103,7 +2094,7 @@ cargo fw build --board btt-skr-mini-e3-v3.0 --config-node 'firmware { step-outpu
 cargo fw build --board btt-skr-mini-e3-v3.0 --set step-mirror=PB5,PB8,PB9 --features bench-stream
 ```
 
-On the Sovol Zero main board (K-631; built, not run on hardware) the
+On the Sovol Zero main board (K-631) the
 STEP pins are on three ports (X PE1, Y PD3, Z PA5) and the DIR pins on
 two (X PD7, Y PD2, Z PA4). Free header pins on those ports
 (`configs/boards/sovol-zero-main.board.kdl`): EXP1.1 PA8, EXP1.3 PA10,
@@ -2150,7 +2141,7 @@ warning; refused without `--features bench-stream`. The image's build hash inclu
 (board hash mismatch) and never plans to the hand-set limit. With N = 25,
 `ks-device tick-bench --profile s` sweeps steady stepping on 1, 2, ... up
 to all motors and then profile c, each from 1 step per tick upward, and prints a
-table for the refit of the (unvalidated) cost model (hardware test #73).
+table for the refit of the cost model (hardware test #73).
 On precise-dma and precise-ring (K-697) the option replaces the
 advertised fitted limit (`h7_dma`, `g0_ring`, `h7_ring`) the same way (`full/zero-main-precise-dma-limit.kdl`, N = 25);
 `TickOverrun` (the motion tick's cost guard) stays in force, so the sweep finds where it trips.
@@ -2169,11 +2160,9 @@ out (low hazard). The sweep image:
 CARGO_TARGET_DIR=target-burstsweep cargo fw build --board btt-skr-mini-e3-v3.0 --set steps-per-tick-limit=25 --features bench-stream
 ```
 
-## Precise-ring step output (`step-output "precise-ring"`, every STM32) -- EXPERIMENTAL, not run on hardware
+## Precise-ring step output (`step-output "precise-ring"`, every STM32) -- EXPERIMENTAL
 
-**Experimental option; the default is `burst`. Never run on hardware**
-(hwtests of K-736 slice 3 on the SKR, 394 to 396 on the Sovol Zero,
-491 on the F4, 490 on the F103, below). The
+**Experimental option; the default is `burst`.** The
 rules: `docs/motion.md` "Precise-ring step output"; the shared code:
 `kiseki-fw-support` `step_event_ring` (host-tested, and run by the
 simulator).
@@ -2229,7 +2218,7 @@ What a precise-ring image runs (`src/precise_ring.rs`, `cfg(step_precise_ring)`)
   motor slots, STEP ports)`: SKR 5 (25 000 steps/s per motor, four
   motors), EBB36 26, from cost ESTIMATES (`G0_RING_COST`: the event 23
   ticks plus 2 per STEP port, the per-port 2 an estimate of its own; the
-  merge grows with the motor slots) until hwtest 390 measures them. Compile-time asserts: the build's
+  merge grows with the motor slots). Compile-time asserts: the build's
   limit is `g0_ring`'s (bench images may set `steps-per-tick-limit`),
   within the event budget, the player within its share, the modelled tick
   within the overrun guard's budget, a catch-up tick within 3/2 of the
@@ -2308,7 +2297,7 @@ before it and after it have the same section sizes (text 137 596, data
 184, bss 29 804) and the same `TIM2` and every other function's code
 (only the crate hashes in symbol names differ).
 
-### On the STM32H7 (K-764; EXPERIMENTAL, not run on hardware)
+### On the STM32H7 (K-764; EXPERIMENTAL)
 
 The same module (`src/precise_ring.rs`) and the same glue; what differs:
 
@@ -2371,7 +2360,7 @@ Sizes (2026-12-14, flash = vector table + `.text` + `.rodata` +
 | Octopus H723 `full/octopus-precise-ring` | 140 512 | | 7 096 | 38 408 |
 | Octopus H723 `full/octopus` (burst) | 134 996 | | 7 096 | 30 568 |
 
-### On the STM32F4 and the GD32F425 (K-1235; EXPERIMENTAL, not run on hardware)
+### On the STM32F4 and the GD32F425 (K-1235; EXPERIMENTAL)
 
 The same module and glue; the family's parts are `chip/f4.rs`'s
 `RING_FAMILY` (`step_event_ring::F4_RING`), `ring_mask_barrier` and
@@ -2390,7 +2379,7 @@ The same module and glue; the family's parts are `chip/f4.rs`'s
 * **Limit** `step_event_ring::f4_ring(available motors, motor slots, STEP
   ports)` from `F4_RING_COST`: every term an ESTIMATE, the G0's measured
   and estimated costs scaled by the core clock (64 to 144 MHz) with a
-  margin, until hwtest 491 measures them: event 15 ticks plus 2 per STEP
+  margin: event 15 ticks plus 2 per STEP
   port, step 3, step per track 1, push 3, fill 18, other 26 plus 15 per
   motor; player run cap 8 writes, entry overhead 1 tick, the group
   merger's DIR cost 2. The Octopus F446 (eight motors, four ports) 1
@@ -2425,7 +2414,7 @@ Sizes (2026-12-21, flash = vector table + `.text` + `.rodata` +
 | SV06 ACE main `full/gd32f425-precise-ring-groups` (UART, Z group) | 130 756 | 58 204 |
 | SV06 ACE main `sv06-ace-main` (its printer, burst, Z group) | 122 240 | 53 156 |
 
-### On the STM32F103 (K-1236; EXPERIMENTAL, not run on hardware)
+### On the STM32F103 (K-1236; EXPERIMENTAL)
 
 The same module and glue; the family's parts are `chip/f1.rs`'s
 `RING_FAMILY` (`step_event_ring::F1_RING`), the counter hooks
@@ -2464,18 +2453,17 @@ The same module and glue; the family's parts are `chip/f1.rs`'s
 * **Motion tick 5 kHz** (1 600 device ticks, the G0's; user decision
   2026-12-20); the burst image keeps 10 kHz. The housekeeping rotation
   runs every chore at half the burst rate.
-* **Limit** `step_event_ring::f1_ring(available motors, motor slots,
-  STEP ports)` from `F1_RING_COST`, every term an ESTIMATE until hwtest
-  490 measures them, derived from the G0's at the same 64 to 72 MHz
-  class of core: event 37 ticks plus 2 per STEP port (an instruction
-  count of a one-port event, about 220 to 280 cycles with the entry's
-  three-load read and the two settles, plus 25 %), step 5,
+* **Limit** `step_event_ring::f1_ring(available motors, motor slots, STEP
+  ports)` from `F1_RING_COST`, every term an ESTIMATE, derived from the G0's
+  at the same 64 to 72 MHz class of core: event 37 ticks plus 2 per STEP
+  port (an instruction count of a one-port event, about 220 to 280 cycles
+  with the entry's three-load read and the two settles, plus 25 %), step 5,
   step per track 2, push 6, fill 40, other 58 plus 33 per moving motor;
-  player run cap 4 writes, entry overhead 2 ticks, the group merger's
-  DIR cost an event per DIR port. The SV08 main board (six motors on
-  four STEP ports) 2 steps per motor per tick (10 000 steps/s), 6 with
-  its Z group joined (30 000 steps/s); one motor on one port 16 (80 000
-  steps/s). Burst on the SV08 main board: 2 split, 8 joined.
+  player run cap 4 writes, entry overhead 2 ticks, the group merger's DIR
+  cost an event per DIR port. The SV08 main board (six motors on four STEP
+  ports) 2 steps per motor per tick (10 000 steps/s), 6 with its Z group
+  joined (30 000 steps/s); one motor on one port 16 (80 000 steps/s). Burst
+  on the SV08 main board: 2 split, 8 joined.
 * **The ring** holds 128 events on the F103 (`RingFamily::ring_events`;
   256 elsewhere): the SV08 main board's statics fit its 44 KiB above
   the Katapult slot with it, not with 256. `step_event_ring::ring_holds`
@@ -2529,7 +2517,7 @@ or the 20 KiB below the Katapult slot; bytes):
 | SV08 toolhead with `step-output "precise-ring"` (not a test config) | 92 876 | 13 932 | 6 536 |
 | SV08 toolhead `sv08-toolhead` (burst) | 89 720 | 12 060 | 8 408 |
 
-### Motor groups (`motor-groups`; EXPERIMENTAL, not run on hardware)
+### Motor groups (`motor-groups`; EXPERIMENTAL)
 
 An image of any step output (precise-ring, precise-dma, precise-pio,
 burst; STM32 and RP2040) may carry **motor groups**
@@ -2666,7 +2654,7 @@ cargo fw build --test-config fw/test-configs/full/skr-pico-groups.kdl           
   `tick_end` resets every track of the merger (a loop without a
   division); the H7's resets the live ones only.
 * **Limits** (steps per tick, from the cost models' ESTIMATES; the H7 fit
-  is the H750's, applied to the H723 unmeasured): Manta with bigfoot's
+  is the H750's, applied to the H723): Manta with bigfoot's
   shape 3 split, 13 joined; SKR with X+Y 5 split, 8 joined; Octopus with
   A+A', B+B' and four Z 1 split, 12 all joined (Z only 3). The group
   limits add the group merger's own costs to the plain model
@@ -2674,8 +2662,7 @@ cargo fw build --test-config fw/test-configs/full/skr-pico-groups.kdl           
   beyond one at each reversal (one per DIR port of the group: bigfoot's
   Z 2), and on the G0 the reset of every track. bigfoot joined uses 689
   of the tick's 700 device ticks and 398 of the player's 400 at 13 per
-  tick; hwtest 409 must measure the H723's
-  tick at the joined shape, with Z reversals, and refit both estimates
+  tick. Measure the H723's tick at the joined shape, with Z reversals,
   before a print at it.
 
 Sizes (2026-12-15; flash = vector table + `.kiseki_ramtext` + `.text` +
@@ -2709,15 +2696,11 @@ decided (`docs/development.md` "Comparing images", "defmt ids"). Repeat it with
 images") for any change to `step_event_ring`, `motor_group`, `tables` or
 fw-core's group code.
 
-## Precise-dma step output (`step-output "precise-dma"`, STM32H7) -- run on the Sovol Zero only
+## Precise-dma step output (`step-output "precise-dma"`, STM32H7)
 
 Built for the H723, the H743 and the H750 (`src/precise_dma.rs`, K-650; how it works,
-`docs/dev/06a-dma-step-output.md`). Run on the Sovol Zero's H750 only:
-bench hardware tests 374 to 376 and 380, mostly with the drivers released;
-the Zero's config uses it (user, 2026-12-11), and the owner has printed
-with it. The H723 image has never run. Other boards' default stays
-`burst` until the driven-motor hardware tests (377 to 379) have run
-(decision 8). `cargo fw` and `build.rs` refuse it on the G0
+`docs/dev/06a-dma-step-output.md`). The Sovol Zero's config uses it; other
+boards' default is `burst`. `cargo fw` and `build.rs` refuse it on the G0
 (its DMA cannot reach the GPIO ports; use `precise-ring`) and the
 F1.
 
@@ -2760,8 +2743,7 @@ F1.
   motors and 21 for eight (the split between the per-tick and per-motor
   terms is not pinned by the bench, so the eight-motor figure is an
   extrapolation: other splits that fit the data give 17 to 18, or sit
-  100 to 400 cycles over the 3/4 line at 21; the Octopus H723 image has
-  never run); then lowered to the reversal rule
+  100 to 400 cycles over the 3/4 line at 21); then lowered to the reversal rule
   (`step_ring::reversal_limit`, user decision 2026-12-12, K-702): a tick
   at the limit must also hold one reversal, which costs the DIR hold and
   setup (plus `SKEW` on each when DIR is on another port than STEP), so
@@ -2827,8 +2809,7 @@ F1.
 
 ## Eddy probe (LDC1612 coil board)
 
-Design and register facts: `docs/eddy-probe.md`. **Not run on hardware**
-(hardware tests 90 to 105).
+Design and register facts: `docs/eddy-probe.md`.
 
 The probe bus is the image's I2C bus, `i2c-bus` (options file:
 `i2c-bus`). The image opens an I2C bus only with the option, and `cargo
@@ -2906,9 +2887,8 @@ if neither has them, fit 2.2 to 4.7 kOhm from SCL and SDA to 3.3 V (to
 3.3 V, never 5 V). The MCU's ~40 kOhm internal pull-ups are too weak
 for 400 kHz; they are enabled only by `internal-pull-ups #true` on the config's bus,
 meant with `speed-khz 100` (rise time about 1.7 µs at 50 pF,
-still above the 1 µs the I2C specification allows at 100 kHz:
-hardware test 195 measures it; `docs/eddy-probe.md` "Firmware").
-Hardware test 92 checks the rise time with external pull-ups. Keep the cable short (a few tens of cm); the
+still above the 1 µs the I2C specification allows at 100 kHz;
+`docs/eddy-probe.md` "Firmware"). Keep the cable short (a few tens of cm); the
 coil board's ADDR pin picks 0x2A (low) or 0x2B (high).
 
 ### EBB36 V1.2
@@ -2918,7 +2898,7 @@ but no `i2c-bus`: default EBB36 images have no probe.
 `i2c-bus "I2C.3,I2C.4"` builds one (I2C2, AF8); the toolhead-probe
 flow over CAN is bean ksk-b255.
 
-## Driver SPI bus (TMC5160) -- not run on hardware
+## Driver SPI bus (TMC5160)
 
 SPI stepper drivers (TMC5160; docs/tmc5160.md) on the board's driver SPI
 bus: soldered drivers (`driver "tmc5160" { spi-bus cs= }`) and socket
@@ -2977,9 +2957,9 @@ Manta M8P V2.0 (bit-banged on PG8/PG7/PG6) and the Sovol Zero main board
 the Manta (with and without socket modules) and Sovol images with their
 bus in the normal set, the Octopus ones in the full set). No G0 board has
 SPI drivers; the G0 fixture board (UART bus plus a TMC5160) is a normal
-test config. Hardware tests 329 to 332, and 341 for the Sovol Zero.
+test config.
 
-## Load cell (HX711, `load-cell`) -- not run on hardware
+## Load cell (HX711, `load-cell`)
 
 Design and chip facts: `docs/load-cell.md`. The option names the board's
 `load-cell` resource; `cargo fw` sets it only from a printer config's
@@ -3015,7 +2995,7 @@ Every STM32 family builds it; the RP2040 image has no reader.
   a third line of the front end, is never driven (it may be tied to the
   probe input PB6).
 
-## Accelerometer (ADXL345, LIS2DW12, `accelerometer`) -- not run on hardware
+## Accelerometer (ADXL345, LIS2DW12, `accelerometer`)
 
 Resonance measurement slice 5. `accelerometer "<board resource>"` (EBB36: `ADXL345`)
 builds the accelerometer task for the resource's chip (`kind=`) into the image; its bus must be opened too,
@@ -3141,7 +3121,7 @@ is built, and the accelerometer endpoints answer as unknown keys.
   entry's end and the next FIFO read (the chip's 5 µs pop time, Rev. 0
   p. 13, waited on a timer, the CPU free): a normal poll at 1600 Hz (8
   entries) is about 0.17 ms of bus time, a full FIFO about 0.7 ms, plus
-  embassy's per-transfer set-up (unmeasured; hwtest).
+  embassy's per-transfer set-up.
 * **A chip that reset** (power glitch, cable): every stream start writes the
   run's whole configuration again and reads it back (7 writes, 5 reads;
   `NotConfigured` on a mismatch). During a stream a chip that delivers fewer
@@ -3159,7 +3139,6 @@ is built, and the accelerometer endpoints answer as unknown keys.
   2026-12-07). `check-tick-code.sh` runs in `scripts/check-fw.sh` on that image
   too (`SysTick` 2 396 instructions; 2 440 on the CAN + accelerometer
   image).
-  The tick cost with a stream running on hardware is a hwtest.
 * **Sizes** (2026-12-07, the EBB36 CAN image built then with the
   equivalent variables, `arm-none-eabi-size`, text / data / bss; budget 95 %
   = 116 736 bytes of text + data; both columns built in the same directory,
@@ -3181,8 +3160,7 @@ is built, and the accelerometer endpoints answer as unknown keys.
 
 `cargo fw build --board btt-ebb36-v1.2` builds the CAN image
 (the board's first link; USB is not compiled in). What it does
-(`src/can_link.rs`, `kiseki_fw_core::can_port`; **not run on hardware**,
-hwtest 75-87):
+(`src/can_link.rs`, `kiseki_fw_core::can_port`):
 
 * FDCAN2 on PB0 (RX) / PB1 (TX), **classic CAN only** (no FD frames, no
   bit-rate switching), kernel clock = the 8 MHz crystal. Bit timing is
@@ -3251,15 +3229,14 @@ A printer config names the toolhead by device id on the CAN interface
 
 ### Flash the EBB36
 
-**Normal path: Katapult over CAN** (untested on hardware: tests 88, 89).
-Prerequisites, the user's job once per board: Katapult built for the
-STM32G0B1 with **CAN on PB0/PB1** as its interface (offered by Katapult's
-`src/stm32/Kconfig`, although its README lists CAN for F-series only:
-unverified on this chip until test 88), the **8 KiB** application offset
-(`0x2000`, the board file's value) and the **same CAN bit rate** as Kiseki
-(1 Mbit/s: Katapult's `CANBUS_FREQUENCY`, default 1000000; Katapult does
-not autobaud), installed through ROM DFU (below) with Katapult's own
-instructions. Katapult's `scripts/flashtool.py` on the host. Then:
+**Normal path: Katapult over CAN.** Prerequisites, the user's job once per
+board: Katapult built for the STM32G0B1 with **CAN on PB0/PB1** as its
+interface (offered by Katapult's `src/stm32/Kconfig`, although its README
+lists CAN for F-series only), the **8 KiB** application offset (`0x2000`,
+the board file's value) and the **same CAN bit rate** as Kiseki (1 Mbit/s:
+Katapult's `CANBUS_FREQUENCY`, default 1000000; Katapult does not autobaud),
+installed through ROM DFU (below) with Katapult's own instructions.
+Katapult's `scripts/flashtool.py` on the host. Then:
 
 ```sh
 cargo fw build --board btt-ebb36-v1.2
@@ -3273,8 +3250,7 @@ python3 flashtool.py -i can0 -u <UUID> -f fw/kiseki-ebb36.bin
 
 Katapult's README says to query only with a single Katapult node waiting.
 The build tool does all of this itself (`cargo fw flash --config <printer.kdl>
---device tool`, flash slice 4, `docs/user/05-flashing.md`;
-simulator only, not run on hardware): it addresses the node by the UUID
+--device tool`, `docs/user/05-flashing.md`): it addresses the node by the UUID
 computed from the board's `uid_hash` (`ks-device ... identify` prints it
 as `Katapult CAN UUID`), so other waiting nodes do not matter.
 A board with no valid application (first install, or a failed flash)
@@ -3316,7 +3292,7 @@ Bench bring-up before any CAN wiring: `link "usb"` builds the same
 firmware with the USB link on the USB-C port (one link per image), so the
 board can be tested with `ks-device --serial ...` like the SKR.
 
-## Sovol Zero toolhead (STM32F103) -- not run on hardware
+## Sovol Zero toolhead (STM32F103)
 
 Bean ksk-ve3r; board file `configs/boards/sovol-zero-toolhead.board.kdl`;
 chip module `src/chip/f1.rs`, CAN controller `src/can_link/bxcan.rs`.
@@ -3356,8 +3332,7 @@ cargo fw build --board sovol-zero-toolhead
   resync`). Only PA12 can be such a line on the F1 (`tables::socket_lines`
   refuses any other), and one. The motor is gated from boot like every
   line driver. Channels 4 and 5 stay the sensors'. 1 KiB of statics
-  (372 bytes of transmit words, 418 of samples, the task). Not run on
-  hardware (hardware tests in K-PLAN-11).
+  (372 bytes of transmit words, 418 of samples, the task).
 * **What is not.** No status LED is known (the stock
   setup names none), so the image has none (a `status-pin` would be a
   guess at a free pin). The I2C2 bus is
@@ -3501,14 +3476,13 @@ cargo fw build --board sovol-zero-toolhead
   deepest CAN handler and SysTick on top), the log-off image's 2.7 KiB of
   6.6 KiB ("Boot stack" above, the numbers and method;
   `fw/check-boot-stack.sh` checks each F103 image's boot against its own
-  stack). Not run on hardware: hwtest 365.
+  stack).
 * **Katapult's flash window.** Katapult's F103 `FLASH_SIZE` is 0x10000
   (64 KiB) on every F103 (not a menuconfig choice), and every image above
   is larger than the 56 KiB behind its 8 KiB. Its write path refuses only
   addresses below the application start, so the image is probably
   written past 0x0801_0000 (`docs/katapult-interface.md` "STM32F103");
-  the flash window assumes it (user decision 2026-12-05). hwtest 335
-  flashes such an image and verifies it; if Katapult refuses, it needs a
+  the flash window assumes it (user decision 2026-12-05). If Katapult refuses, it needs a
   build for the part.
 * **Debug pins.** The image keeps SWD and releases JTAG (AFIO_MAPR.SWJ_CFG
   = 010, `chip::release_jtag_pins`, before the safe levels are written,
@@ -3540,7 +3514,7 @@ cargo fw build --board sovol-zero-toolhead
   86, p. 409). `TickTimer::now_raw` reads low, high, low and keeps the high
   half only when the low half did not wrap between its reads and the first
   is at least 2 ticks past a wrap (the slave's few clocks of trigger delay;
-  the margin is a design argument, checked on hardware). The step
+  the margin is a design argument). The step
   output's short waits inside a burst (DIR setup, high and low times)
   read TIM2 alone (`TickTimer::now_low`, one APB1 load), the tick's low
   16 bits, as differences modulo 2^16: never shorter than the wait, and
@@ -3577,7 +3551,7 @@ cargo fw build --board sovol-zero-toolhead
 * **Motion tick** 10 kHz (the G0's burst period; the burst cost model
   `step::F1_BURST_COST` takes the G0's terms with a one-port `slot` and
   a per-port slot estimate of its own, 12 and 2 device ticks from
-  instruction counts, all unmeasured on the F103). Interrupt priorities:
+  instruction counts). Interrupt priorities:
   4 bits, the H723's
   register values.
 * **USB link (ksk-pirk).** An F1 image runs USB (the USB FS device,
@@ -3626,13 +3600,8 @@ cargo fw build --board sovol-zero-toolhead
     USB link)`); Katapult's F103 build names itself `stm32f103xe`, which
     the client accepts for an STM32F103CB. The request slot stays at
     0x2000_4FF8.
-  * Hardware tests: hwtest 343 (USB link on an F103 board) and 344 (the
-    exclusion on hardware); the SV06 ACE toolhead's own are below.
-* Hardware tests: the Sovol Zero toolhead hwtest epic (part number and
-  sizing first, then boot and clocks, CAN at 1 Mbit/s with Katapult
-  flashing, ADC/thermistor, IWDG and reset cause, safe pins).
 
-## Sovol SV06 ACE toolhead (STM32F103CB) -- runs its printer config, idle; motion and heaters not run
+## Sovol SV06 ACE toolhead (STM32F103CB)
 
 Board file `configs/boards/sovol-sv06-ace-toolhead.board.kdl`; the same
 chip module and the same part as the Sovol Zero toolhead (`src/chip/f1.rs`,
@@ -3653,8 +3622,7 @@ cargo fw build --board sovol-sv06-ace-toolhead
   LQFP48 (DS5319 Rev 20, Table 5). It is an F103 like the Sovol Zero
   toolhead's: the stack below the statics and its frame check ("RAM and
   the Katapult request slot" above) apply. At 128 KiB the image builds at
-  opt-level s (`release-small`), logging off by default. Not read on the
-  board yet: F_SIZE, DEV_ID (hwtest 442).
+  opt-level s (`release-small`), logging off by default.
 * **Size.** The printer config's toolhead image (USB, the extruder's
   driver bus, heater, thermistor, three fan outputs, the probe input,
   the load cell, the accelerometer, logging off): 104 716 bytes of flash
@@ -3680,8 +3648,7 @@ cargo fw build --board sovol-sv06-ace-toolhead
   is 0x2000_4FF8. Its flash size is 64 KiB ("Katapult's flash window"
   above), which leaves 56 KiB behind the bootloader: this image is over
   that, so the owner rebuilds Katapult with a `FLASH_SIZE` of 128 KiB
-  (0x20000), the part's whole flash, before flashing it. The 128 KiB
-  build is not verified on hardware. Katapult drives PB0 and PA7 (the
+  (0x20000), the part's whole flash, before flashing it. Katapult drives PB0 and PA7 (the
   FAN3 and FAN2 outputs) low at start.
 * **Fans.** Three fan connectors, FAN1 (PA6), FAN2 (PA7), FAN3 (PB0),
   each with a tachometer pin (PA1, PA2, PA3; not read: no board-file node
@@ -3700,7 +3667,7 @@ cargo fw build --board sovol-sv06-ace-toolhead
   it would listen on PB11, the extruder's enable), and half duplex is
   switched on only to hear a read's reply, so the bus has no echo: writes
   are confirmed by the host's IFCNT read-back. The line reads low when
-  nothing drives it (a pull-down is assumed, UNVERIFIED), so the board
+  nothing drives it (a pull-down is assumed), so the board
   file says `idle "driven"`: the pin is a push-pull output, high, between
   datagrams, alternate-function push-pull while one goes out, and a
   floating input only for a read's reply, with the receiver started on
@@ -3747,9 +3714,8 @@ cargo fw build --board sovol-sv06-ace-toolhead
   ("Accelerometer" above, "Bit-banged bus").
 * **Not built.** Hardware PWM is not built for the F1. The probe trigger
   PB6 is an ordinary input.
-* Hardware tests: under "Hardware tests" in the SV06 ACE bring-up plan.
 
-## Sovol SV08 boards (STM32F103CB toolhead, STM32F103VE main board) -- not run on hardware
+## Sovol SV08 boards (STM32F103CB toolhead, STM32F103VE main board)
 
 Board files `configs/boards/sovol-sv08-toolhead.board.kdl` and
 `configs/boards/sovol-sv08-main.board.kdl`; the chip module is
@@ -3791,7 +3757,7 @@ cargo fw build --test-config fw/test-configs/sv08-main.kdl   # all six motors (b
   is **2 steps per 10 kHz tick** (20 000 steps/s per motor, 250 mm/s at
   80 steps/mm; ESTIMATE, the reversal catch-up tick deciding at 1 196 of
   its 1 200 budget, 4 device ticks of headroom on terms borrowed from the
-  G0 without margin; hardware test 489 checks it); with fewer driven
+  G0 without margin); with fewer driven
   motors (`firmware { unused-motors ...; }`) it rises: port D's three motors alone (X, Y and Z3 unused, the
   single-port loop; `fw/test-configs/full/sv08-main-port-d.kdl`) 16. Its
   most complete image is `fw/test-configs/sv08-main.kdl` (all six
@@ -3799,7 +3765,7 @@ cargo fw build --test-config fw/test-configs/sv08-main.kdl   # all six motors (b
 * **Precise-ring** (`step-output "precise-ring"`, EXPERIMENTAL; "On the
   STM32F103"): **2 steps per 5 kHz tick** with all six motors (10 000
   steps/s per motor; burst: 20 000 at its 10 kHz), 6 with the Z group
-  joined (burst: 8), ESTIMATES until hwtest 490. Images
+  joined (burst: 8), ESTIMATES. Images
   `fw/test-configs/sv08-main-precise-ring.kdl` and
   `sv08-main-precise-ring-groups.kdl`; the toolhead's ring image also
   fits (one motor, 16 steps per tick), the printer keeps burst there.
@@ -3813,7 +3779,7 @@ cargo fw build --test-config fw/test-configs/sv08-main.kdl   # all six motors (b
   heater, a fan and an input on ports D and E, at the default
   optimisation level 2 (largest frame 896 bytes, `motion::install`).
 
-## RP2040 (`kiseki-fw-rp`, BTT SKR Pico, BTT Eddy USB) -- the SKR Pico image not run on hardware
+## RP2040 (`kiseki-fw-rp`, BTT SKR Pico, BTT Eddy USB)
 
 Design, board facts and latency: `docs/rp2040.md`. Build (board mode
 declares the board probe's bus, `i2c-bus "LDC-I2C-BUS"`):
@@ -3948,8 +3914,7 @@ ROM's `reset_to_usb_boot`), so the button is needed only the first time.
 
 The device then enumerates as the same CDC-ACM `Kiseki device` as the
 STM32 images, serial number = device id from the flash chip's 64-bit
-unique id. defmt logs go over RTT (SWD debug probe only). Hardware tests
-#210 to #219.
+unique id. defmt logs go over RTT (SWD debug probe only).
 
 ## STM32F042 (`kiseki-fw-f042`, Cartographer V3)
 
@@ -4046,12 +4011,11 @@ status LED is not driven.
 To build a printer config's image and flash it with the board-state checks
 and the build-hash check afterwards, use the tool instead:
 `cargo fw flash --config <printer.kdl> --device NAME --flash-method probe-rs`
-(`docs/user/05-flashing.md`, "Debug probe"; flash slice 1, run on
-the simulator only, hardware test 229). To run an image under the probe and
+(`docs/user/05-flashing.md`, "Debug probe"). To run an image under the probe and
 stream its defmt log, `debug-run` does the same checks and the same write
 (`probe-rs download --verify`, a Ctrl-C held until it ends), then `probe-rs
 run --preverify` (reads the image back, no second write; Ctrl-C passed on as
-SIGINT ends it normally) (hardware test 352). A board-mode or test-config
+SIGINT ends it normally). A board-mode or test-config
 image has no device id: name the board's serial device with `--port TTY`
 (its state is read as for a config's device), or, for a board that does not
 answer (or on a CAN link, which `debug-run` does not search), `--dead-board`:
@@ -4116,7 +4080,7 @@ The `.bin` starts at `0x0800_2000` (the link address), which is where the
 bootloader writes it. Copy `firmware.bin` to the root of a FAT32 micro-SD
 card, put the card in the board with the power off, and power on. The
 bootloader flashes the file and renames it to `FIRMWARE.CUR`
-(UNVERIFIED: the rename is the vendor's documented behaviour, not tested here).
+(the rename is the vendor's documented behaviour).
 Then the status LED shows two flashes. Without a probe there is no log output;
 use the USB check below.
 
@@ -4124,41 +4088,39 @@ To go back to stock firmware, flash the vendor's `firmware.bin` the same way.
 
 ## Octopus V1.1 H723
 
-**Nothing here has run on hardware** (hwtest 106-115;
-do hwtest 74 first). Read the chip marking:
-this is for an STM32H723ZET6 only.
+Read the chip marking first: this is for an STM32H723ZET6 only. Then check
+the level of every EN line at reset, MOTOR3 first (board file).
 
-What the image does: USB link (CDC-ACM, same framing and 1200-baud
-Katapult rule as the G0), clock sync on the 8 MHz device tick, thermal
-(heaters BED, HE0..HE2, PWM outputs FAN0..FAN3, thermistors TB, T0..T2 on ADC3),
-inputs (DIAG0..7, PWR-DET, SENSOR, free header pins), status LED (PA13,
-which is SWDIO: `status-pin "<free pin>"` keeps SWD/RTT), IWDG
-(on by default, as everywhere; the reset into Katapult stopping it is not measured on the H723, hardware test 110). Motors: all 8 sockets (MOTOR0..MOTOR7) are steppers, STEP pins on ports
-C, E, F, G: 16 steps per motor per tick = 320 000 steps/s (estimate,
-`docs/motion.md`). Socket modules: a socket whose stepper names
+What the image does: USB link (CDC-ACM, same framing and 1200-baud Katapult
+rule as the G0), clock sync on the 8 MHz device tick, thermal (heaters BED,
+HE0..HE2, PWM outputs FAN0..FAN3, thermistors TB, T0..T2 on ADC3), inputs
+(DIAG0..7, PWR-DET, SENSOR, free header pins), status LED (PA13, which is
+SWDIO: `status-pin "<free pin>"` keeps SWD/RTT), IWDG (on by default, as
+everywhere). Motors: all 8 sockets (MOTOR0..MOTOR7) are steppers, STEP pins
+on ports C, E, F, G: 16 steps per motor per tick = 320 000 steps/s
+(estimate, `docs/motion.md`). Socket modules: a socket whose stepper names
 `driver "tmc2209" sense-ohm=...` is in the image's driver table
-(`socket-modules`, which `cargo fw` derives from the config), gated
-from boot, and configured at bring-up over the socket's own
-line (DRIVERn_CS: PC4, PD11, PC6, PC7, PF2, PE4, PE1, PD3) at 115200
-baud, moved by timer-paced DMA (TIM6, TIM7, DMA2 streams 0 and 1; no
-interrupt; `src/socket_bus.rs`, design in `docs/tmc2209.md` "Socket
-lines"), reads also during motion; other sockets (no module, `plain`)
-keep their VREF current, ungated. Lines and the comm pins of sockets
-without a module idle as inputs with pull-up; an image without socket
-modules has no line hardware (TIM6, TIM7, DMA2 free).
-**Jumpers for UART mode** (per socket, the board's 2x4 mode block, J1A..J1D
-for MOTOR0, per the vendor user guide section 3 and schematic sheet 1 as
-read for the board file): fit the UART jumper that joins DRIVERn_CS to
-the module's CS/MS2 position (MOTOR0: J1C, pin 7 = DRIVER0_CS to module
-pin 4, where TMC2209 modules have PDN_UART); no microstep (MS) jumpers
-(address 0; else set `address=` on the module); no SPI jumpers. The
-DIAG jumpers (J16..J23) only matter for sensorless homing (not
-supported yet). UNVERIFIED on hardware: tests 122-126. **MOTOR7's
-DIR is PA14 = SWCLK**: with MOTOR7 in the image SWD is gone after init
-(build warning); `unused-motors "MOTOR7" status-pin "<free pin>"`
-keeps SWD/RTT for a debug session. What it does not do yet: HE3, FAN4, FAN5, T3 held
-off (wire limit 4 each, ksk-fqp8); no CAN (ksk-no9u); no eddy probe bus
-(ksk-19g5).
+(`socket-modules`, which `cargo fw` derives from the config), gated from
+boot, and configured at bring-up over the socket's own line (DRIVERn_CS:
+PC4, PD11, PC6, PC7, PF2, PE4, PE1, PD3) at 115200 baud, moved by
+timer-paced DMA (TIM6, TIM7, DMA2 streams 0 and 1; no interrupt;
+`src/socket_bus.rs`, design in `docs/tmc2209.md` "Socket lines"), reads also
+during motion; other sockets (no module, `plain`) keep their VREF current,
+ungated. Lines and the comm pins of sockets without a module idle as inputs
+with pull-up; an image without socket modules has no line hardware (TIM6,
+TIM7, DMA2 free).
+
+**Jumpers for UART mode** (per socket, the board's 2x4 mode block, J1A..J1D for MOTOR0, per the vendor user guide section 3 and
+schematic sheet 1 as read for the board file): fit the UART jumper that
+joins DRIVERn_CS to the module's CS/MS2 position (MOTOR0: J1C, pin 7 =
+DRIVER0_CS to module pin 4, where TMC2209 modules have PDN_UART); no
+microstep (MS) jumpers (address 0; else set `address=` on the module); no
+SPI jumpers. The DIAG jumpers (J16..J23) only matter for sensorless homing
+(not supported yet). **MOTOR7's DIR is PA14 = SWCLK**: with MOTOR7 in the
+image SWD is gone after init (build warning); `unused-motors "MOTOR7"
+status-pin "<free pin>"` keeps SWD/RTT for a debug session. What it does not
+do yet: HE3, FAN4, FAN5, T3 held off (wire limit 4 each, ksk-fqp8); no CAN
+(ksk-no9u); no eddy probe bus (ksk-19g5).
 
 Clocks and power (`src/chip/h7.rs`): internal **LDO** supply (the H723 has no
 SMPS: ST's CMSIS header defines no SMPS bits for it), 400 MHz SYSCLK from the 12 MHz crystal
@@ -4206,31 +4168,31 @@ room temperature and more over the full temperature range (the G0B1
 datasheet is not in `~/proj/kiseki-docs`; VERIFY). So the link may or may
 not work at 1 Mbit/s (lower rates do not change the ratio); the board is
 locked out either way, and a USB-linked G0 is unaffected (HSI48 + CRS).
-Hardware test 157.
 
 **Cases that still keep the link down** (chip faults, not configuration;
-bean ksk-tx09): embassy's init waits without a bound for HSIRDY, PLLRDY
-and HSI48RDY (G0), and HSIRDY, the SYSCLK switch, PLLRDY (on and off,
-which an incomplete H723 clock reset leaves running) and the regulator's
-VOS ready (H723). If one never comes, the boot hangs there: with
-the IWDG (the default) it resets every 500 ms (a reset loop, outputs
-safe), without it a silent hang with the LED dark. Recover by
-double-tapping reset into Katapult. Likewise, if `cortex_m::Peripherals`
-were unavailable (only if something took them first; nothing does), the
-motion tick would not start and the supervisor would not feed the IWDG:
-a reset loop. Build features `boot-crystal-test`, `boot-tick-clock-test`, `boot-after-test`
-and `boot-usb-supply-test` fake one failed check each (hardware test
-156). Leave Katapult's "GPIO pins to set at startup" option empty for
-this board.
-Memory: application at `0x0802_0000` (Katapult's 128 KiB), RAM = the
-128 KiB AXI SRAM at `0x2400_0000` with Katapult's request slot in its
-last 8 bytes (`0x2401_FFF8`), the stack in the DTCM ("H7 memory" below). The request is written there as one 64-bit
-store (`STRD`, then `DSB`, then a dummy write to another word of the same
-SRAM, which must stay): the AXI SRAM's ECC word is 64 bits and a narrower
-write is held until the next write and lost across a reset (ST AN5342
-Rev 9 §2 p. 4, the general rule and the dummy-write remedy; RM0468 Rev 3
-p. 140, this part), which is why two 32-bit stores left the Manta in Kiseki (ksk-rjfh, `docs/katapult-interface.md`
-"STM32H723"; on the board: hwtest 273).
+bean ksk-tx09): embassy's init waits without a bound for HSIRDY, PLLRDY and
+HSI48RDY (G0), and HSIRDY, the SYSCLK switch, PLLRDY (on and off, which an
+incomplete H723 clock reset leaves running) and the regulator's VOS ready
+(H723). If one never comes, the boot hangs there: with the IWDG (the
+default) it resets every 500 ms (a reset loop, outputs safe), without it a
+silent hang with the LED dark. Recover by double-tapping reset into
+Katapult. Likewise, if `cortex_m::Peripherals` were unavailable (only if
+something took them first; nothing does), the motion tick would not start
+and the supervisor would not feed the IWDG: a reset loop. Build features
+`boot-crystal-test`, `boot-tick-clock-test`, `boot-after-test` and
+`boot-usb-supply-test` fake one failed check each. Leave Katapult's "GPIO
+pins to set at startup" option empty for this board.
+
+Memory: application at
+`0x0802_0000` (Katapult's 128 KiB), RAM = the 128 KiB AXI SRAM at
+`0x2400_0000` with Katapult's request slot in its last 8 bytes
+(`0x2401_FFF8`), the stack in the DTCM ("H7 memory" below). The request is
+written there as one 64-bit store (`STRD`, then `DSB`, then a dummy write to
+another word of the same SRAM, which must stay): the AXI SRAM's ECC word is
+64 bits and a narrower write is held until the next write and lost across a
+reset (ST AN5342 Rev 9 §2 p. 4, the general rule and the dummy-write remedy;
+RM0468 Rev 3 p. 140, this part), which is why two 32-bit stores left the
+Manta in Kiseki (ksk-rjfh, `docs/katapult-interface.md` "STM32H723").
 
 ```sh
 cargo fw build --board btt-octopus-v1.1-h723
@@ -4284,10 +4246,11 @@ Katapult = 393 216; budget 85 %): `cargo fw build --config btt-manta-m8p-v2.0
 --board` 138 604 (35.2 %), `cargo fw
 configs/printers/trident-manta-ebb36.kdl --device main` 138 028 (35.1 %).
 The Octopus H723 image is unchanged in size by the ADC1 path (137 520).
-Before the first Kiseki power-up: hardware test 270 (board facts), then
-271 (first boot).
 
-## H7 memory (H723, H743, H750; K-665) -- not run on hardware
+Before the first power-up with Kiseki, check the facts marked VERIFY in
+the board file, with no heater connected.
+
+## H7 memory (H723, H743, H750; K-665)
 
 Every H7 image links two RAM regions (`build.rs` writes `memory.x` from
 `kiseki_fw_support::chip::ram` and `chip::dtcm`):
@@ -4324,8 +4287,7 @@ own single-cycle data RAM. Hardware facts (the references are in
   Table 7 p. 131, RM0468 Table 6 p. 133). The manual's "accessing a
   reserved area results in a bus error" is note 1 of the register
   boundary address table (RM0433 Table 8 p. 135, RM0468 Table 7 p. 139),
-  not of the memory map; applying it to this region is an inference, and
-  the fault itself is confirmed only by hwtest 383 (K-679). If it holds, a
+  not of the memory map; applying it to this region is an inference. If it holds, a
   stack overflow leaves the DTCM and faults into the HardFault entry the F103 uses
   (`cfg(stack_below_statics)`, `src/panic.rs`), which logs "stack
   overflow" and puts the outputs in their safe state. The 896 KiB gap is
@@ -4381,11 +4343,10 @@ one that does): the HardFault entry does not handle lazy FP stacking
 
 What stays where it was: the Katapult slot (last 8 bytes of the 128 KiB
 AXI SRAM), the D-cache (off), the MPU (default map), the cost constant
-`H7_SLOT_COST` and the burst step limits, until the bench measures the
-tick again. `H7_DMA_COST` was refitted to the after-K-665 bench by K-703
-(hardware test 380; the precise-dma limit above).
+`H7_SLOT_COST` and the burst step limits. `H7_DMA_COST` is fitted to the
+bench (the precise-dma limit above).
 
-## STM32H750 (Sovol Zero main board) -- not run on hardware
+## STM32H750 (Sovol Zero main board)
 
 Board file `configs/boards/sovol-zero-main.board.kdl`, built with `cargo
 fw build sovol-zero-main --board` (chip feature `stm32h750vb`, target
@@ -4412,11 +4373,10 @@ Rev 8); it shares `src/chip/h7.rs` with the H723, and `build.rs` sets
   read, before the board is touched). The board has an SWD header
   (SWDIO PA13, SWCLK PA14; stated by the user 2026-12-11, its place on
   the PCB not recorded yet), so `probe-rs attach` should read the defmt
-  log: UNVERIFIED, nobody has attached yet (hwtest 403).
+  log.
 * **Katapult**: installed by Sovol. It enumerates as plain USB serial
-  (CDC-ACM), not as a USB-to-CAN bridge (stated by the user 2026-12-08, not
-  measured; hardware test 323 records its VID:PID). Katapult offers the
-  128 KiB offset only for H7 parts other than the H750
+  (CDC-ACM), not as a USB-to-CAN bridge (stated by the user 2026-12-08).
+  Katapult offers the 128 KiB offset only for H7 parts other than the H750
   (docs/katapult-interface.md), so it is probably built as an H743: Kiseki's
   Katapult client accepts the MCU strings `stm32h750`, `stm32h743` and
   `stm32h753` for this board (user decision 2026-12-08;
@@ -4430,17 +4390,15 @@ Rev 8); it shares `src/chip/h7.rs` with the H723, and `build.rs` sets
   0x2001_FFF8 (user decision 2026-12-08; `store_katapult_request_dtcm` in
   `src/chip/h7.rs`: the image links nothing in the DTCM's last 16 bytes,
   0x2001_FFF0..0x2002_0000). A Katapult reads
-  only its own slot; which one this one reads is hardware test 325. The
-  way back that does not depend on the running image is hardware test 323
-  (required before the first Kiseki flash, 324).
+  only its own slot. Before the first Kiseki flash, have a way back that
+  does not depend on the running image.
 * **USB**: PA11/PA12 are the OTG_FS core's (OTG2), not OTG_HS
   (`USB_OTG_FS`, interrupt `OTG_FS`); the same synopsys core and endpoint
   count, so the bus-reset recovery is unchanged. USB's 48 MHz is HSI48
   trimmed by the CRS, whose sync input must be OTG2's SOF:
   CRS_CFGR.SYNCSRC = 00, not the 10 embassy writes (OTG HS1 on RM0433
   parts; RM0433 Rev 9 Table 87 "CRS interconnection", p. 507). The image
-  rewrites it, with the counter stopped, before the USB driver starts;
-  hardware test 325 checks the trim.
+  rewrites it, with the counter stopped, before the USB driver starts.
 * **ADC**: thermistors on ADC1 only (`chip/h7/adc1.rs`); the H750's ADC3
   is not the H723's 12-bit ADC3 and is not built. ADC1's register use is
   the H723's except ADC_CR's BOOST, which the image writes by silicon
@@ -4449,8 +4407,7 @@ Rev 8); it shares `src/chip/h7.rs` with the H723, and `build.rs` sets
   §25.6.3). On any other revision ADC1 stays out of service and nothing
   heats. The host sees only stale readings (`SensorStale` once a heater
   uses one), the same as any other ADC1 bring-up failure; the revision and
-  the cause go to the defmt log (over SWD, `probe-rs attach`, UNVERIFIED
-  on this board: hwtest 403; bean ksk-1y34).
+  the cause go to the defmt log (over SWD, `probe-rs attach`).
 * **NVIC**: 150 lines (the H723 has 163).
 * **Drivers** (ksk-on50): the Z TMC2209 on its own line PA6 runs as a
   socket line (timer-paced DMA, `socket_bus.rs`; the H750's DMA2, DMAMUX1
@@ -4463,11 +4420,11 @@ Rev 8); it shares `src/chip/h7.rs` with the H723, and `build.rs` sets
   from="main:DRV-SPI-BUS"'`); without it X and Y are unused motors and do not
   run at all (a TMC5160 keeps its driver off, CHOPCONF.TOFF = 0, until
   configured). Their jobs and the Z line's run in the one driver task
-  (`drivers.rs`). Hardware tests 339 to 341.
+  (`drivers.rs`).
 * **CAN bridge** (ksk-px0s): the USB-to-CAN bridge to the toolhead, as
   the stock firmware runs it, is built: FDCAN1 on PB8/PB9 as a gs_usb
   interface (`can-bridge "can"`, a config's `bridge "can"`; section
-  "CAN bridge" below; hardware tests 347, 348 and 353). **Not built here**: the
+  "CAN bridge" below). **Not built here**: the
   CAN link (the board as a CAN node, bean ksk-dg21).
   The board has no status LED: its `led` is the `LED1` light on PD13.
 
@@ -4481,12 +4438,10 @@ with it (`llvm-size` text + data; on the same measure the images before
 were 134 880 and 136 616). Any application at
 `0x0802_0000` is already past the datasheet's 128 KiB (which Katapult
 fills); the normal image is now larger than 131 072 bytes, so it also ends
-past `0x0804_0000`. That region is what hardware test 327 is about, and
-the first boot (hardware test 324) now writes it first. The
-hardware tests are 323 to 328 (epic `hwtest: Sovol Zero main board
-(H750)`), the way back to the stock firmware first.
+past `0x0804_0000`. Keep the way back
+to the stock firmware at hand for the first flash.
 
-## STM32H743 -- not run on hardware
+## STM32H743
 
 No supported board uses the STM32H743. It is the H750's die (RM0433 Rev 9
 covers both) and builds the H750's code, `cfg(h7_part = "h743")`: everything
@@ -4511,7 +4466,7 @@ parts (xG) have two banks of 512 KiB with a hole between them (0x0800_0000
 and 0x0810_0000, RM0433 Rev 9 Table 16, p. 154): their board file would have
 to say `flash-kib 512`.
 
-## STM32F4 and GD32F425 -- not run on hardware
+## STM32F4 and GD32F425
 
 `src/chip/f4.rs` builds the STM32F407ZE, STM32F446ZE and STM32F429ZG (the
 Octopus V1.1 F4 variants, `configs/boards/btt-octopus-v1.1-f4*.board.kdl`)
@@ -4570,7 +4525,7 @@ without a document for those variants, and nothing measures it (below).
   written (`TICK_CLOCK` on either).
 * **Motion tick** 10 kHz, burst step output on any number of STEP ports,
   25 steps per motor per tick (the F4's own cap) on one to four ports, from an estimated slot cost
-  (`kiseki_fw_support::step::F4_SLOT_COST`, not measured).
+  (`kiseki_fw_support::step::F4_SLOT_COST`).
 * **IWDG** 500 ms (LSI 17..47 kHz: 340..941 ms), frozen in debug halt with
   TIM2. **Reset cause** from RCC_CSR, `pin` only alone (the F4 drives NRST
   on every internal reset).
@@ -4606,7 +4561,7 @@ GD32F425xx datasheet Rev 1.7 (`~/proj/kiseki-docs/`):
 
 The SV06 ACE main board's image builds from its printer config
 (`fw/test-configs/sv06-ace-main.kdl`: the UART link and the four driver
-lines; 110 552 bytes of flash, 52 604 of statics, not run on hardware).
+lines; 110 552 bytes of flash, 52 604 of statics).
 `fw/test-configs/gd32f425-usb.kdl` builds the GD32F425 code on a
 build-check board with a USB link (never flash it). A debug probe
 (`--flash-method probe-rs`, `debug-run`) is given the chip name
@@ -4619,7 +4574,7 @@ variants build with `link "usb"` (`fw/test-configs/octopus-f446.kdl`, the
 F407 and F429 and an F446 with two TMC2209 modules on lines in `full/`)
 and with `link "can"` (`octopus-f446-can.kdl`, `full/octopus-f407-can.kdl`).
 
-## UART link (STM32F4) -- not run on hardware
+## UART link (STM32F4)
 
 A board's `link` with a `uart` child (`uart "USART1" tx="PA9" rx="PA10"`)
 is built as the host link on the STM32F4 family (`src/uart_link.rs`; the
@@ -4791,7 +4746,7 @@ identify (`Uart`).
   1200-baud touch: a board that answers neither is refused
   (`docs/user/05-flashing.md`, "Katapult over a UART").
 
-## CAN bridge (`can-bridge`, H723, H743 and H750) -- not run on hardware
+## CAN bridge (`can-bridge`, H723, H743 and H750)
 
 An H723, H743 or H750 image can also be the host's CAN adapter: the board's CAN
 link (FDCAN1; on the Manta PD0/PD1 through its SN65HVD1050, on the Sovol
@@ -4849,23 +4804,12 @@ cargo fw build --board sovol-zero-main --config-node 'bridge "can" interface="ca
   source and OTG_FS checked against RM0433 Rev 9 and DS12556 Rev 8
  .
 
-Hardware tests, in order: 322 (pins, clock, CCU bypass, transceiver),
-316 (enumeration and binding), 317 (EBB36 through the bridge), 318 (flow
-control, bus faults, the tick), 319 (Manta reset and faults), 320
-(flashing), 321 (ksk-g0ot). Sovol Zero: 353 (pins, clock, CCU bypass,
-enumeration on OTG_FS), 347 (toolhead session, flow control, faults,
-timestamps, tick), 348 (flashing).
-
 ## Flash with Katapult (switching between Klipper and Kiseki)
 
-**hwtest 16-19 are not completed.** The first SKR
-image was flashed with flashtool through Katapult (test 17 observation, bean
-ksk-sta8) and did not enumerate (fixed); the other commands in this section
-are untested on hardware. Katapult interface facts and their sources:
+Katapult interface facts and their sources:
 `docs/katapult-interface.md`.
 
-**With the build tool (flash slice 2, simulator and ptys only; first real
-run is hardware test 231):** `cargo fw flash --config <printer.kdl> --device NAME`
+**With the build tool:** `cargo fw flash --config <printer.kdl> --device NAME`
 flashes a Katapult USB board through Kiseki's own Katapult client
 (bootloader request, Katapult matched on the same USB port path, every
 block read back, build hash checked after); a board already waiting in

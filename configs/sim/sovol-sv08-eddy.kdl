@@ -1,4 +1,4 @@
-// TEST FIXTURE, simulator only: the four-Z CoreXY of
+// TEST FIXTURE for the simulator: the four-Z CoreXY of
 // `sovol-sv08-burst-groups.kdl` with an eddy probe as the Z endstop instead
 // of its switch probe, for `quad-gantry-level` with an eddy probe. The coil
 // is that of a BTT Eddy USB, a device of its own, so a stop reaches the Z

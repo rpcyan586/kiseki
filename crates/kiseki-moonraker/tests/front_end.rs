@@ -1234,7 +1234,7 @@ fn stage3(addr: SocketAddr) {
 
 /// Two uploads of a megabyte each, at the same time: the streaming
 /// parser over a real socket at a size worth streaming, and two spool
-/// files that must not collide (the review found both untested).
+/// files that must not collide.
 #[test]
 fn two_large_uploads_at_once_both_arrive() {
     let (rig, addr, _client) = Rig::up("uploads");

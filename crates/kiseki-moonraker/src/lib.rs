@@ -40,7 +40,7 @@
 //! shapes, were read under a grant for this task only (user, 2026-12-13). Nothing is copied or
 //! ported: every line here is written fresh against the API this crate
 //! must speak. The front ends themselves (Fluidd, Mainsail) stay
-//! off-limits and have never been run against this.
+//! off-limits.
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 

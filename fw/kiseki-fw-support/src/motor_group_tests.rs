@@ -2386,8 +2386,8 @@ fn f4_ring_limits_are_pinned() {
     std::println!("octopus awd f4 {t:?}");
 }
 
-/// The STM32F103 ring's limits (`F1_RING_COST`, ESTIMATES until hwtest
-/// 490) at its 5 kHz tick: the SV08 main board (six motors on four STEP
+/// The STM32F103 ring's limits (`F1_RING_COST`, ESTIMATES)
+/// at its 5 kHz tick: the SV08 main board (six motors on four STEP
 /// ports) split and with its Z group joined, an F103CB toolhead's one
 /// motor, and the rules every family's table keeps.
 #[test]

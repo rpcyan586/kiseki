@@ -136,7 +136,8 @@ most of it is tested without a board:
 * The build fails if the motion tick's code grows past its limit or an
   image outgrows its share of the flash.
 * A claim that needs real hardware is recorded as a hardware test;
-  [Hardware status](14e-hardware-status.md) summarises them.
+  [Hardware status](14e-hardware-status.md) gives the state of each
+  feature.
 
 The developer guide's
 [Simulator and tests](../dev/10-simulator-and-tests.md) chapter has the

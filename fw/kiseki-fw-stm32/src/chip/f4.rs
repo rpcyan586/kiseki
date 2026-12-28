@@ -14,8 +14,7 @@
 //! STM32F405/407), GD32F4xx User Manual Rev 2.8
 //! (`GD32F4xx_user-manual_rev2.8.pdf`), GD32F425xx datasheet Rev 1.7
 //! (`GD32F425xx_datasheet_rev1.7.pdf`); ST register layouts as
-//! stm32-metapac 21.0.0 encodes them. Nothing in this module has run on
-//! hardware (the F4 hardware tests).
+//! stm32-metapac 21.0.0 encodes them.
 //!
 //! * **Clocks.** 144 MHz SYSCLK: crystal / M to a 2 MHz PLL input, x 144
 //!   = 288 MHz VCO, / 2 (P). PLL48CK / 6 (Q) = 48 MHz for USB. AHB
@@ -567,7 +566,7 @@ pub fn settle_gpio(g: pac::gpio::Gpio) {
 }
 
 /// The precise-ring model of this family (`step_event_ring::F4_RING`:
-/// ESTIMATES until hwtest 491, 10 kHz motion tick, run cap 8; the same
+/// ESTIMATES, 10 kHz motion tick, run cap 8; the same
 /// on the GD32F425, which runs the same 144 MHz).
 #[cfg(step_precise_ring)]
 pub const RING_FAMILY: kiseki_fw_support::step_event_ring::RingFamily =

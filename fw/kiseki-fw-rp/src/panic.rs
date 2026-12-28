@@ -137,8 +137,7 @@ fn hard_fault(fault: Fault) -> ! {
 // is no XIP segment the datasheet lists (2.2.2.2, printed p. 24; 2.6.3.1,
 // printed p. 124: the eight address MSBs select the segment), and
 // "unmapped address ranges raise a bus error when accessed" (2.2, printed
-// p. 24): an overflow's first access below the SRAM faults (UNVERIFIED on
-// the part; an optional step of the Eddy hwtest checks it), whatever the
+// p. 24): an overflow's first access below the SRAM faults, whatever the
 // frame size.
 // The exception entry then stacks its frame below the SRAM too. The
 // RP2040 datasheet defers the M0+'s exception model to the ARMv6-M
@@ -150,7 +149,7 @@ fn hard_fault(fault: Fault) -> ! {
 // if the preempted priority is lower than HardFault's, a lockup only if
 // it was HardFault's already. So the entry runs with SP lowered and the
 // frame unwritten, whatever the preempted code (PRIMASK does not mask
-// HardFault). Only the access fact above is UNVERIFIED. If core 0 locks
+// HardFault). If core 0 locks
 // up instead, the watchdog resets the chip within 0.5 s, the pins as they
 // were until then. If core 1 locks up (its fault handler never runs), it
 // stops ticking: that is the hung core 1 of `docs/rp2040.md` ("The
