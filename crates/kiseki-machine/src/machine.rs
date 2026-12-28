@@ -962,6 +962,7 @@ pub struct EndstopStatus {
     /// Pull resistor fitted on the board.
     pub external_pull: kiseki_config::Pull,
     /// No pull anywhere: the reading of an open contact is meaningless.
+    /// Never set for a stall endstop (the driver drives the line).
     pub floating: bool,
     /// The line reads high.
     pub level_high: bool,
@@ -1741,9 +1742,15 @@ impl Machine {
                     })?;
                 group_states.push(st);
             }
-            let used = cfg.axes.iter().filter_map(|a| a.endstop.as_ref());
-            let buttons = cfg.emergency_stops.iter().map(|b| &b.input);
-            for e in used.chain(buttons) {
+            let used = cfg
+                .axes
+                .iter()
+                .filter_map(|a| Some((a.endstop.as_ref()?, a.endstop_floating())));
+            let buttons = cfg
+                .emergency_stops
+                .iter()
+                .map(|b| (&b.input, b.input.floating()));
+            for (e, floating) in used.chain(buttons) {
                 let ecaps = devs[e.device].info.caps;
                 if e.index >= INPUT_LEVEL_BITS {
                     return Err(MachineError::MissingResource {
@@ -1767,7 +1774,7 @@ impl Machine {
                     });
                 }
                 configure_input(&mut devs[e.device], &cfg.devices[e.device].name, e, None)?;
-                if e.floating() {
+                if floating {
                     warnings.push(format!(
                     "input {}:{} has no pull anywhere (no resistor on the board, `pull=\"none\"`): an open switch or open-collector probe floats; homing refuses while it reads triggered",
                     cfg.devices[e.device].name, e.name
@@ -3835,7 +3842,7 @@ impl Machine {
                     pull: es.pull,
                     pull_from_config: es.pull_from_config,
                     external_pull: es.external_pull,
-                    floating: es.floating(),
+                    floating: g.cfg.axis(a).endstop_floating(),
                     level_high: level,
                     triggered,
                 });

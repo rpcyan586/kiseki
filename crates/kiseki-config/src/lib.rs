@@ -1071,6 +1071,15 @@ pub struct AxisConfig {
     pub input_shaper: Option<ShaperConfig>,
 }
 
+impl AxisConfig {
+    /// The endstop's line floats when its contact is open
+    /// ([`EndstopConfig::floating`]). Never for a stall endstop: the
+    /// driver's DIAG is a push-pull output and needs no pull.
+    pub fn endstop_floating(&self) -> bool {
+        self.stall.is_none() && self.endstop.as_ref().is_some_and(EndstopConfig::floating)
+    }
+}
+
 /// Input shaper type (`docs/host-architecture.md`, "Input shaping and
 /// pressure advance").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

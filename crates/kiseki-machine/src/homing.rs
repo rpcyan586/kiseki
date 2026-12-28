@@ -652,7 +652,7 @@ impl Inner {
         // almost certainly a wiring or config mistake (e.g. an
         // open-collector probe without a pull-up): refuse before any
         // motion instead of backing off blind.
-        if ac.stall.is_none() && es.floating() && self.endstop_state(axis)?.is_some_and(|e| e.2) {
+        if ac.endstop_floating() && self.endstop_state(axis)?.is_some_and(|e| e.2) {
             return Err(MachineError::Refused(format!(
                 "homing {axis}: endstop {} reads triggered and nothing pulls its line (no resistor on the board, `pull=\"none\"`): a floating input; set `pull=\"up\"` (switch or open-collector probe to GND) or check the wiring",
                 es.name

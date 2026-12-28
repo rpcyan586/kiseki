@@ -662,9 +662,9 @@ Then per axis:
 1. Z with `xy-position`: move there (needs X and Y homed) at the homing
    `xy-speed` (default: the slower X/Y homing speed) and the smaller X/Y
    homing acceleration, within the usual limits.
-2. Read the endstop (`kiseki/input/levels`). An input with no pull
-   anywhere that reads triggered is refused before motion (floating
-   input). Pressed: back off 2 x retract (bounded by the limits when the
+2. Read the endstop (`kiseki/input/levels`). A floating input (no pull
+   anywhere) that reads triggered is refused before motion, except a stall
+   endstop, whose line the driver drives. Pressed: back off 2 x retract (bounded by the limits when the
    axis was homed, otherwise blind); still pressed: error before any
    approach.
 3. Fast approach (at most the axis travel + 2 x retract), retract to

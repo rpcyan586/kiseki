@@ -49,6 +49,24 @@ fn sv06_ace_homes_xy_sensorless_and_z_on_the_probe() {
     sim.stop();
 }
 
+/// X homes on its driver's DIAG, a push-pull output: with no pull on that
+/// line, neither bring-up nor the endstop query calls it floating.
+#[test]
+fn a_stall_endstop_without_a_pull_is_not_reported_as_floating() {
+    let cfg = sv06();
+    let x = cfg.axis(Axis::X);
+    assert!(x.stall.is_some());
+    assert!(x.endstop.as_ref().unwrap().floating(), "{:?}", x.endstop);
+    let (m, sim) = bring_up(&cfg, &sim_opts([60.0, 80.0, 20.0]));
+    let w = m.warnings();
+    assert!(!w.iter().any(|w| w.contains("no pull anywhere")), "{w:?}");
+    let es = m.endstops().unwrap();
+    let x = es.iter().find(|e| e.axis == Axis::X).unwrap();
+    assert!(!x.floating, "{x:?}");
+    drop(m);
+    sim.stop();
+}
+
 /// The config's own `resonance-test` runs as it stands: Y, on the bed's
 /// sensor.
 #[test]
