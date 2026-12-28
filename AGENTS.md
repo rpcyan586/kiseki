@@ -181,6 +181,10 @@ Everything you print stays in your context, and some source files are over
   `landing-gate` are taken); keep the bookmark on the latest commit
   (`jj bookmark set <n> -r @-`). Commit after every finished large task;
   squash later fixes into it.
+- Never create temporary build directories or checkouts _inside_ the
+  workspace: jj snapshots the working tree on every operation, so this
+  could cause large files to enter the jj oplog.  Use a path in
+  ~/tmp or /tmp for any temporary build directories or scratch directories.
 - The path to `main`: build, independent review, one fix round, then
   `scripts/landing-gate.sh ... land` (or `docs-land`) in the branch's
   workspace. The gate rebases the branch onto the latest `main` itself

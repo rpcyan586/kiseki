@@ -1,5 +1,4 @@
 /target
-/fw/target
 **/*.rs.bk
 /schema-out/
 # Saved data (calibration results the host writes, docs/config.md "Saved
@@ -11,6 +10,7 @@
 /configs/*/*/backups/
 # Flashable firmware binaries (objcopy output, see fw/README.md):
 /fw/*.bin
+/fw/**/target
 /fw/target-*/
 # Builder handoff notes stay local (AGENTS.md workflow).
 /HANDOFF.md
