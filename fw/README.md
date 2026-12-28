@@ -720,7 +720,7 @@ is not in the key, user decision 2026-12-14); then one `file <ext>
 <length> <FNV-64>` line per saved file. The **firmware source id**
 (`source.rs`, computed by `ks-fw` each run that saves or looks up, about
 0.1 s for this tree's 258 files) is SHA-256 over the root `Cargo.toml`,
-every file under `fw/` but `fw/target/`, `fw/target-*/`, `fw/vendor/`,
+every file under `fw/` but `target/` anywhere, `fw/target-*/`, `fw/vendor/`,
 `fw/*.bin` and `*.rs.bk`, and every file under `crates/<dir>/` (but its
 `target/`) for each path package of `fw/Cargo.lock` that is not a member
 of `fw/` (`<dir>` is found by the `Cargo.toml` naming the package; a

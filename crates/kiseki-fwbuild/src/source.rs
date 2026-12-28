@@ -14,7 +14,7 @@
 //! to the hash as `path \0 length \0 bytes` (the length in decimal):
 //!
 //! - the root `Cargo.toml` (the crates inherit their package fields);
-//! - every file under `fw/` but `fw/target/`, `fw/target-*/`, `fw/vendor/`,
+//! - every file under `fw/` but `target/` anywhere, `fw/target-*/`, `fw/vendor/`,
 //!   `fw/*.bin` and any `*.rs.bk` (build output, a release's
 //!   vendored crates, editor backups: [`excluded`], kept in step with the
 //!   repository's `.gitignore` by a test);
@@ -81,11 +81,15 @@ pub fn excluded(rel: &str, is_dir: bool) -> bool {
     let Some(under) = rel.strip_prefix("fw/") else {
         return false;
     };
+    // The standalone crates (`rp-pio-can`) build in a `target` of their own.
+    if is_dir && under.rsplit('/').next() == Some("target") {
+        return true;
+    }
     if under.contains('/') {
         return false;
     }
     if is_dir {
-        under == "target" || under == "vendor" || under.starts_with("target-")
+        under == "vendor" || under.starts_with("target-")
     } else {
         under.ends_with(".bin")
     }
@@ -276,6 +280,7 @@ mod tests {
     fn exclusions() {
         for (p, d) in [
             ("fw/target", true),
+            ("fw/a/target", true),
             ("fw/target-ra", true),
             ("fw/vendor", true),
             ("fw/x.bin", false),
@@ -286,7 +291,8 @@ mod tests {
         }
         for (p, d) in [
             ("fw/target", false),
-            ("fw/a/target", true),
+            ("fw/a/target", false),
+            ("fw/a/targets", true),
             ("fw/a/x.bin", false),
             ("fw/Cargo.lock", false),
             ("fw/vendorx", true),
@@ -304,7 +310,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let text = std::fs::read_to_string(root.join(".gitignore")).unwrap();
         let known = [
-            ("/fw/target", "fw/target", true),
+            ("/fw/**/target", "fw/rp-pio-can/target", true),
             ("/fw/target-*/", "fw/target-x", true),
             ("/fw/*.bin", "fw/image.bin", false),
             ("**/*.rs.bk", "fw/kiseki-fw-stm32/src/a.rs.bk", false),
