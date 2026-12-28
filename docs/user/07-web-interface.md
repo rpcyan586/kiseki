@@ -176,7 +176,7 @@ above the heater's `max-target` is refused.
 **All off** sets every heater's target to 0. It works only while the
 printer is idle: no job printing or paused, nothing running (homing,
 probing, a mesh, a heater calibration, a console command), no eddy
-calibration open, and no fault. Otherwise it is disabled and the panel
+calibration open, and no fault. Otherwise it is disabled and its tooltip
 says why. It is a convenience, not a safety stop: in an emergency, use
 the emergency stop.
 

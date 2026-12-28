@@ -417,7 +417,9 @@
     >
   </div>
 
-  <LockLine reason={why.heat ? null : allOffWhy} id={allOffId} testid="alloff-why" prefix="All off" />
+  <!-- Never a visible line: it comes and goes with every short command and
+       would move the panel. The button's tooltip shows the reason. -->
+  {#if allOffWhy && !why.heat}<span class="sr-only" id={allOffId} data-testid="alloff-why">{allOffWhy}</span>{/if}
   {#if store.notice}<p class="hint warn" data-testid="presets-notice">{store.notice}</p>{/if}
 
   {#if view === 'advanced' && editing}

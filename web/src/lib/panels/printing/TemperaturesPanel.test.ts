@@ -331,7 +331,7 @@ describe('Temperatures panel: fixes of the review (K-845)', () => {
     expect(p.app.failures.at(-1)!.message).toMatch(/Preset Hot: bed 999 °C is above its limit of 120 °C; nothing was set/);
   });
 
-  it('shows why the heaters are locked, and why All off is, as lines', async () => {
+  it('shows why the heaters are locked as a line, why All off is only in its tooltip', async () => {
     const f = await panel('temperatures', { ...idle, daemon: { ...ALL.daemon, summary: 'faulted' } });
     expect(f.text('temps-lock')).toMatch(/^Locked: The machine is faulted/);
     expect(f.q('heater-bed-off')!.getAttribute('aria-describedby')).toBe(f.q('temps-lock')!.id);
@@ -342,6 +342,12 @@ describe('Temperatures panel: fixes of the review (K-845)', () => {
     expect(p.text('alloff-why')).toBe('Unavailable while a job is running.');
     expect(p.q('alloff-why')!.className).toBe('sr-only');
     expect(p.q('all-off')!.getAttribute('aria-describedby')).toBe(p.q('alloff-why')!.id);
+    cleanup();
+    // A short command: no visible line, which would move the panel.
+    const r = await panel('temperatures', { ...idle, daemon: { ...ALL.daemon, summary: 'idle', queue_running: 'machine.home' } });
+    expect(r.q<HTMLButtonElement>('all-off')!.disabled).toBe(true);
+    expect(r.q('all-off')!.title).toMatch(/machine\.home is running/);
+    expect(r.q('alloff-why')!.className).toBe('sr-only');
   });
 });
 

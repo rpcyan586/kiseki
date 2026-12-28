@@ -65,7 +65,8 @@
 /* Buttons: one height, the surface's second tone; the accent for the
    main action. Disabled: the third text tone on a dashed border, not
    faded (the label stays legible, about 4.8:1 in both schemes); the
-   reason is a visible line (LockLine) the button describes itself by. */
+   reason is text the button describes itself by, as a rule a visible
+   line (LockLine). */
 .pp .btn {
   height: var(--control-h);
   padding: 0 12px;

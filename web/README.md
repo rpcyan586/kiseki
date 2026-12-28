@@ -194,7 +194,7 @@ the accent for the main action, the heater colours):
   stored list is shown repaired with a notice, never thrown on; a
   preset sets only the heaters the printer has and is refused whole,
   with a message, when a target is above its heater's `max_target`),
-  All off (idle only, its reason as a line). Advanced: the chart (`TempChart.svelte`, uPlot,
+  All off (idle only, its reason in the tooltip). Advanced: the chart (`TempChart.svelte`, uPlot,
   loaded on demand), its span (2 min, 10 min, 1 h, the job) and legend
   rows that hide and show series (both in the panel's options), each
   heater's control kind and limit, the presets' editor. The chart's
@@ -230,7 +230,9 @@ point at it (`aria-describedby`); a field's refusal is a line under it.
 A running job is the exception: its reason (`JOB_WHY`) is only in the
 controls' tooltips, for screen readers and, in a panel whose every
 action it locks (Toolhead, Bed mesh), on the lock in the title bar
-(`LockMark.svelte`).
+(`LockMark.svelte`). So is All off in Temperatures: its reason is only
+in its tooltip and for screen readers, as a line that comes and goes
+with every short command would move the panel.
 Disabled controls are drawn in the third text tone on a dashed border
 (legible, about 4.8:1), not faded. `reasons()` in `control/controls.ts`
 is the one table; `stateWhy()` there gates every panel on a live state:
