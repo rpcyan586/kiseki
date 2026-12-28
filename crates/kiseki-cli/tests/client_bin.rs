@@ -331,7 +331,7 @@ fn resonance_through_the_binary_and_the_console() {
         "{out}"
     );
     assert!(out.contains("Y: sweep 5 to 130 Hz"), "{out}");
-    assert!(out.contains("unsupported command `RESONANCE`"), "{out}");
+    assert!(out.contains("unknown command `RESONANCE`"), "{out}");
     assert!(!out.contains("printer corexy"), "{out}");
 }
 

@@ -134,7 +134,7 @@ Kiseki names the line and the reason:
 
 | message | what to do |
 |---|---|
-| ``unsupported command `PRINT_START` `` | The config has no macro of that name. Correct the call in the slicer, or define the macro. |
+| ``unknown command `PRINT_START` `` | The config has no macro of that name. Correct the call in the slicer, or define the macro. |
 | `START_PRINT: EXTRUDER=260 is above its maximum 250` | Raise the parameter's `max` in your own copy of the macro. |
 | `X 240 is outside the axis limits 0..235` | Correct **Printable area** in the slicer. |
 

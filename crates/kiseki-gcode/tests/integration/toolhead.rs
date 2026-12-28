@@ -143,6 +143,79 @@ fn t0_is_accepted_and_moves_nothing_other_tools_are_refused() {
     down(m, sim);
 }
 
+/// An unknown command is named as one, with the likely spelling (never for
+/// a numbered command); *unsupported* is for the harmless list, and the
+/// skip policy is explained in a job only (K-1551).
+#[test]
+fn unknown_commands_say_what_was_meant() {
+    let cfg = config();
+    let (m, sim) = up(&cfg, 43);
+    let refused = |unknown: UnknownPolicy, line: &str| {
+        let mut it = Interpreter {
+            unknown,
+            ..Interpreter::default()
+        };
+        it.run_line(&m, line, 1).unwrap_err().to_string()
+    };
+    let none = "not a built-in command or a macro in the config";
+    let e = refused(UnknownPolicy::Harmless, "force-move z=5");
+    assert!(
+        e.ends_with("unknown command `FORCE-MOVE`: did you mean `FORCE_MOVE`?"),
+        "{e}"
+    );
+    for (line, name) in [("QWERTYUIOP", "QWERTYUIOP"), ("M204 S500", "M204")] {
+        let e = refused(UnknownPolicy::Harmless, line);
+        assert!(
+            e.ends_with(&format!("unknown command `{name}`: {none}")),
+            "{e}"
+        );
+    }
+    let mut c = cfg.clone();
+    c.macros.renamed.push(("PRINT_BEGIN".into(), "G28"));
+    for (word, want) in [
+        ("PRINT_BEGN", Some("PRINT_BEGIN")),
+        ("FORCEMOVE", Some("FORCE_MOVE")),
+        ("SET_VELOCITY", Some("SET_VELOCITY_LIMIT")),
+        ("TURN_OF_HEATERS", Some("TURN_OFF_HEATERS")),
+        ("TURN_ON_HEATERS", None),
+        ("TURN_OFF_MOTORS", None),
+        ("BED_MESH_MAP", None),
+    ] {
+        assert_eq!(c.suggest_command(word), want, "{word}");
+    }
+    let e = refused(UnknownPolicy::Error, "M73 P1");
+    assert!(e.ends_with("unsupported command `M73`"), "{e}");
+    let mut warn = Interpreter {
+        unknown: UnknownPolicy::Warn,
+        ..Interpreter::default()
+    };
+    for (line, kind) in [("M73 P1", "unsupported"), ("M204 S500", "unknown")] {
+        let s = warn.run_line(&m, line, 1).unwrap().unwrap();
+        assert!(
+            s.starts_with(&format!("warning: skipped {kind} command")),
+            "{s}"
+        );
+    }
+
+    let job = Job::from_text("t", "M204 S500\n".to_string(), JobOptions::default());
+    let r = job.run(&m, |_| {});
+    let e = format!("{:?}", r.status.state);
+    assert!(
+        e.contains(&format!(
+            "unknown command `M204`: {none} (a print skips only"
+        )),
+        "{e}"
+    );
+    let opts = JobOptions {
+        unknown: UnknownPolicy::Ignore(vec!["M205".into()]),
+        ..JobOptions::default()
+    };
+    let r = Job::from_text("t", "M204 S500\n".to_string(), opts).run(&m, |_| {});
+    let e = format!("{:?}", r.status.state);
+    assert!(e.contains("(not in the ignore list)"), "{e}");
+    down(m, sim);
+}
+
 /// In a job, `T0` (slicers write it in their start G-code) runs on; `T1`
 /// stops the job at its line, as any refused command does: Failed, motion
 /// stopped, the lines after it never run, the machine Ready.

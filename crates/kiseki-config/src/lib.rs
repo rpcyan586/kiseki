@@ -1655,6 +1655,39 @@ impl PrinterConfig {
         })
     }
 
+    /// The command (built-in, macro or plugin) an unknown `word` (upper
+    /// case) is likely a typo of. Numbered commands are never matched:
+    /// `M204` is one digit from `M104`, not a misspelling of it. Beyond one
+    /// wrong letter, each part of `word` must resemble a part of the name:
+    /// `TURN_ON_HEATERS` is not a misspelt `TURN_OFF_HEATERS`.
+    pub fn suggest_command(&self, word: &str) -> Option<&str> {
+        let numbered = |s: &str| macros::line::classic_name(s).is_some();
+        if numbered(word) {
+            return None;
+        }
+        let names = macros::BUILTIN_COMMANDS
+            .iter()
+            .copied()
+            .chain(self.macros.list.iter().map(|m| m.name.as_str()))
+            .chain(self.macros.renamed.iter().map(|r| r.0.as_str()))
+            .chain(
+                self.plugins
+                    .iter()
+                    .flat_map(|p| p.manifest.commands.iter().map(|c| c.name.as_str())),
+            );
+        let parts = |s: &'_ str| -> Vec<String> { s.split(['_', '-']).map(String::from).collect() };
+        let typed = parts(word);
+        let alike = |name: &str| {
+            let own = parts(name);
+            kiseki_kdl::edit_distance(word, name) <= 1
+                || typed.iter().all(|t| {
+                    own.contains(t)
+                        || kiseki_kdl::suggest(t, own.iter().map(String::as_str)).is_some()
+                })
+        };
+        kiseki_kdl::suggest(word, names.filter(|n| !numbered(n) && alike(n)))
+    }
+
     /// Load and validate a printer config.
     pub fn load(path: impl AsRef<Path>, opts: &LoadOptions) -> Result<PrinterConfig, Error> {
         let path = path.as_ref();

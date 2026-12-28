@@ -3173,29 +3173,43 @@ impl Interpreter {
                 };
                 return match &self.unknown {
                     UnknownPolicy::Harmless if harmless => Ok(note(self)),
-                    UnknownPolicy::Harmless => Err(MachineError::Refused(format!(
-                        "unsupported command `{name}` (only commands that cannot affect motion, temperature or safety are skipped; see docs/config.md)"
-                    ))),
-                    UnknownPolicy::Error => Err(MachineError::Refused(format!(
-                        "unsupported command `{name}`"
-                    ))),
                     UnknownPolicy::Warn => {
                         self.skipped += 1;
-                        Ok(Some(format!(
-                            "warning: skipped unsupported command `{name}`"
-                        )))
+                        let kind = if harmless { "unsupported" } else { "unknown" };
+                        Ok(Some(format!("warning: skipped {kind} command `{name}`")))
                     }
                     UnknownPolicy::Ignore(l) if harmless || l.contains(&name) => {
                         self.skipped += 1;
                         Ok(None)
                     }
-                    UnknownPolicy::Ignore(_) => Err(MachineError::Refused(format!(
-                        "unsupported command `{name}` (not in the ignore list)"
-                    ))),
+                    _ => Err(MachineError::Refused(self.unknown_command(m, &name))),
                 };
             }
         }
         Ok(None)
+    }
+
+    /// Why the command `name` is refused: *unsupported* when it is a known
+    /// one ([`HARMLESS`]), else *unknown*, with the likely spelling. Which
+    /// commands are skipped is said only in a job: a print that stops here
+    /// may have passed others.
+    fn unknown_command(&self, m: &Machine, name: &str) -> String {
+        if HARMLESS.contains(&name) {
+            return format!("unsupported command `{name}`");
+        }
+        let hint = match m.config().suggest_command(name) {
+            Some(s) => format!("did you mean `{s}`?"),
+            None => "not a built-in command or a macro in the config".into(),
+        };
+        let policy = match &self.unknown {
+            _ if !self.in_job => "",
+            UnknownPolicy::Harmless => {
+                " (a print skips only commands that cannot affect motion, temperature or safety)"
+            }
+            UnknownPolicy::Ignore(_) => " (not in the ignore list)",
+            UnknownPolicy::Error | UnknownPolicy::Warn => "",
+        };
+        format!("unknown command `{name}`: {hint}{policy}")
     }
 
     /// The area a `BED_MESH_CALIBRATE` asks the machine for (`None`: the

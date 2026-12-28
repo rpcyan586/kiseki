@@ -497,8 +497,19 @@ The harmless list: `M73`, `M117`, `M118` (messages), `M75`, `M77`, `M31`
 > not know. Use it only on the simulator.
 
 ```text
-line 12: unsupported command `M204` (only commands that cannot affect motion, temperature or safety are skipped; see docs/config.md)
+line 12: unknown command `M204`: not a built-in command or a macro in the config (a print skips only commands that cannot affect motion, temperature or safety)
 ```
+
+The policy applies to the console too. When the name of a refused command
+is close to one that exists, the message says which:
+
+```text
+unknown command `FORCE-MOVE`: did you mean `FORCE_MOVE`?
+```
+
+Kiseki recognises the names on the harmless list but does nothing for
+them. The messages of `error` and `warn` call them *unsupported* instead of
+*unknown*.
 
 ## When a line fails
 

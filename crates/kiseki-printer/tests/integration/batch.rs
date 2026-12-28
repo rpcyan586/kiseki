@@ -202,7 +202,7 @@ fn a_batch_stops_at_its_first_error_and_exec_batch_exits_1() {
         &Signals::default(),
         &mut |o| outs.push(o),
     );
-    // An unsupported command stops the batch; the statistics of what ran
+    // An unknown command stops the batch; the statistics of what ran
     // still follow.
     assert_eq!(code, oneshot::EXIT_FAILED, "{outs:?}");
     assert!(
