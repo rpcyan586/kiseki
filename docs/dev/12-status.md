@@ -45,7 +45,7 @@ and two Z motors level the gantry. Its config is
 |---|---|---|---|
 | BTT SKR Mini E3 V3.0 | STM32G0B1 | USB | tested |
 | BTT Eddy USB | RP2040 | USB | tested; the image with the motion tick on core 1 built |
-| Cartographer V3 | STM32F042 | USB or CAN | partly built: the eddy probe and the accelerometer; not its thermistor and status LED |
+| Cartographer V3 | STM32F042 | USB or CAN | partly built: the eddy probe (tested on CAN) and the accelerometer; not its thermistor and status LED |
 | Sovol Zero main board | STM32H750 | USB, with a CAN bridge | tested |
 | Sovol Zero toolhead | STM32F103 | CAN | tested |
 | BTT EBB36 CAN V1.2 | STM32G0B1 | CAN or USB | tested |
@@ -57,9 +57,9 @@ and two Z motors level the gantry. Its config is
 | Sovol SV06 ACE toolhead | STM32F103CB | USB | tested |
 | Sovol SV06 ACE built-in host (a process, `kiseki-linux`) | Linux | socket pair | tested |
 | BTT SKR Pico V1.0 | RP2040 | USB | built |
-| Sovol SV08 main board | STM32F103VE | USB | built: all six motors on four STEP ports and their driver lines; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
+| Sovol SV08 main board | STM32F103VE | USB | all six motors on four STEP ports and their driver lines tested, the heater output built; burst limit 2 steps per tick with six motors, 8 with the four Z as a joined motor group (estimates) |
 | Sovol SV08 toolhead | STM32F103CB | USB | partly built: the image builds; its board facts (heater and fan polarity, thermistor pull-up, driver values) are placeholders |
-| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only), LDC1612, MAX31865 and LIS2DW12 |
+| Mellow Fly SHT36 V3, Plus, Max | RP2040 | USB or CAN | tested on the Max: boot behind Katapult, the CAN link and flashing over it; built: the extruder and its TMC2209, the heater, fans, thermistors, inputs, RGB chain (USB only), LDC1612, MAX31865 and LIS2DW12 |
 
 The two SV06 ACE boards have board files and a printer config. The main
 board's image builds from that config: its GD32F425 as part of the
@@ -102,8 +102,8 @@ Image sizes and their budgets are in "Size" in
 | CAN link on the STM32F103 | tested | [chapter 3](03-wire-protocol.md) |
 | CAN link on the STM32G0 (EBB36) | tested | [chapter 3](03-wire-protocol.md) |
 | CAN link on the STM32F4 (Octopus V1.1 F407, F446, F429) | built | `fw/README.md` "STM32F4 and GD32F425" |
-| CAN link on the RP2040, the controller by PIO (SHT36 V3) | built | `docs/rp2040.md` "CAN link" |
-| flashing an RP2040 over CAN through its Katapult (SHT36 V3) | built | `docs/rp2040.md` "Behind Katapult" |
+| CAN link on the RP2040, the controller by PIO (SHT36 V3) | tested | `docs/rp2040.md` "CAN link" |
+| flashing an RP2040 over CAN through its Katapult (SHT36 V3) | tested; the reset into Katapult from a running image built | `docs/rp2040.md` "Behind Katapult" |
 | USB link on the STM32F103 (SV06 ACE toolhead) | tested | `fw/README.md` |
 | UART link on the STM32F4 (SV06 ACE main board) | tested | `fw/README.md` "UART link" |
 | CAN bridge in a main board, STM32H750 | tested | `docs/gs-usb-interface.md` |
@@ -164,7 +164,7 @@ Image sizes and their budgets are in "Size" in
 | sensorless homing, `STALLGUARD_TUNE` | tested | `docs/triggered-stops.md` |
 | homing `hop` and the Z `xy-speed` | tested | `docs/config.md` "Axes, endstops and homing" |
 | eddy probe on a board of its own (Eddy USB), stop relayed by the host | tested | `docs/eddy-probe.md`, `docs/rp2040.md` |
-| eddy probe on a sensor-only device (Cartographer V3), stop relayed by the host | built | `docs/eddy-probe.md` "Sensor-only devices" |
+| eddy probe on a sensor-only device (Cartographer V3), stop relayed by the host | tested on CAN; the stop on a lost probe built | `docs/eddy-probe.md` "Sensor-only devices" |
 | eddy probe on the toolhead board's I2C (STM32F103) | tested | `docs/eddy-probe.md` |
 | eddy probe on the I2C of an SKR or EBB36 | built | `docs/eddy-probe.md` |
 | load cell (HX711): device trigger, stream, tare, contact fit | tested: wire, device trigger, simulator, STM32 reader (`load-cell` option), board and printer-config nodes with the speed check, configured at bring-up and recover, `LOAD_CELL_READ` summary of raw readings, Z homing and probing by the contact fit (`endstop load-cell=`), `LOAD_CELL_CALIBRATE_DELAY`, raw readings with tare and trigger on the monitor feed, in recordings and the web Load cell panel | `docs/load-cell.md` |
@@ -173,7 +173,7 @@ Image sizes and their budgets are in "Size" in
 | eddy travel guard | built | `docs/host-architecture.md` |
 | switch probe, `probe-at`, `PROBE` with `probes.<name>.last` | switch probe tested; `probe-at` and `PROBE` built | `docs/triggered-stops.md` |
 | Z tilt, with a switch or eddy probe, with coarse steps, with two or more Z motors | tested with two motors and a load cell; built for a switch or eddy probe, coarse steps and three motors | `docs/host-architecture.md` |
-| quad gantry level (four Z motors), with a switch probe, load cell or eddy probe | built | `docs/host-architecture.md` |
+| quad gantry level (four Z motors), with a switch probe, load cell or eddy probe | tested with an eddy probe; built with the others | `docs/host-architecture.md` |
 | bed mesh, whole bed or the print's region | tested | `docs/host-architecture.md` |
 | bed mesh scanned while moving, with the eddy probe | tested | `docs/eddy-probe.md` |
 | `force-move` | tested; built for one motor by itself | `docs/host-architecture.md` |

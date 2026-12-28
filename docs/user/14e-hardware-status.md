@@ -29,10 +29,10 @@ Currently verified with:
 | BTT Octopus V1.1 | STM32H723 | not tested |
 | BTT Octopus V1.1 | STM32F407, F446, F429 | not tested; F407 and F429 crystal unverified |
 | BTT SKR Pico V1.0 | RP2040 | not tested |
-| Sovol SV08 main board | STM32F103VE | not tested |
+| Sovol SV08 main board | STM32F103VE | motors, drivers and sensorless homing tested; bed heating not tested |
 | Sovol SV08 toolhead | STM32F103CB | not tested |
-| Mellow Fly SHT36 V3, Plus, Max | RP2040 | not tested |
-| Cartographer V3 | STM32F042 | not tested; [the way back](13a-eddy-probe.md#putting-the-original-firmware-back) to its own firmware is the chip's USB bootloader |
+| Mellow Fly SHT36 V3, Plus, Max | RP2040 | the Max tested on CAN, started and flashed; its extruder, heater, fans and sensors not tested |
+| Cartographer V3 | STM32F042 | eddy probe on CAN tested, but not the stop when the probe is lost during homing; USB and the accelerometer not tested; [the way back](13a-eddy-probe.md#putting-the-original-firmware-back) to its own firmware is the chip's USB bootloader |
 
 The firmware also builds for the STM32H743VI, for which there is no board
 file yet.
@@ -46,13 +46,13 @@ file yet.
 | USB | tested |
 | CAN through a mainboard's CAN bridge | tested |
 | CAN through another adapter | tested |
-| CAN on an RP2040 board | not tested |
+| CAN on an RP2040 board | tested |
 | UART to the printer's own Linux host (STM32F4 only) | tested |
 | flashing through Katapult over UART | tested |
 | flashing through Katapult over USB | tested |
 | flashing through Katapult over CAN, a board already waiting in Katapult | tested |
 | flashing through Katapult over CAN, the reset into Katapult from a running Kiseki image | tested |
-| flashing an RP2040 board through Katapult over CAN | not tested |
+| flashing an RP2040 board through Katapult over CAN | tested; an RP2040 resetting into Katapult by itself from a running image is not confirmed |
 | moving a board that runs Klipper in one run | tested |
 | backing up a board's firmware through Katapult (`ks-fw backup`), and restoring it (`ks-fw restore`) | tested |
 | flashing an RP2040 through its ROM bootloader | tested |
@@ -94,7 +94,7 @@ file yet.
 | switch probe | tested |
 | Z homing and probing with a load cell | tested |
 | Z tilt | tested |
-| quad gantry level | built |
+| quad gantry level | tested with an eddy probe; not tested with a switch probe or load cell |
 | bed mesh | tested |
 | bed mesh scanned while moving (eddy probe) | tested |
 
