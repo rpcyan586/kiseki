@@ -1,15 +1,98 @@
 # Kiseki
 
+[![Documentation](https://img.shields.io/badge/docs-vvuk.github.io%2Fkiseki-1f5fd6)](https://vvuk.github.io/kiseki/)
+[![Latest release](https://img.shields.io/github/v/release/vvuk/kiseki)](https://github.com/vvuk/kiseki/releases/latest)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/E65Nm6PwWa)
+
 Kiseki is control software for 3D printers, written in Rust. A host
 program on a small Linux computer, such as a Raspberry Pi, reads G-code
 and plans every move. Firmware on the printer's controller boards carries
 the moves out at the planned times. The feature baseline is
 Klipper/Kalico; the design and code are new.
 
-[![Discord](https://img.shields.io/badge/Discord-join%20the%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/E65Nm6PwWa)
+![The web interface during a print](docs/user/images/web-dashboard.png)
+
+**[Website and documentation](https://vvuk.github.io/kiseki/)** ·
+**[Getting started](https://vvuk.github.io/kiseki/user/01-getting-started.html)** ·
+**[Supported hardware](https://vvuk.github.io/kiseki/user/14e-hardware-status.html)** ·
+**[Discord](https://discord.gg/E65Nm6PwWa)**
+
+> **Notice:** Kiseki is an early project, meant for people willing to test
+> it. Read [Safety and limits](https://vvuk.github.io/kiseki/user/14a-safety-and-limits.html)
+> before you connect motors or heaters.
 
 Questions, test reports and discussion go on the
 [Kiseki Discord](https://discord.gg/E65Nm6PwWa).
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.sh | bash
+```
+
+This works on 64-bit Linux, x86 or ARM, with glibc 2.31 or newer (such as
+Debian 11 or the 64-bit Raspberry Pi OS), and on a Mac with Apple silicon. It
+installs the latest release into `~/kiseki` and puts the programs on your
+`PATH`; open a new shell afterwards. Run the same command again to upgrade.
+
+Then continue with one of these:
+
+* [Getting started](https://vvuk.github.io/kiseki/user/01-getting-started.html):
+  what the installer asks, and a first session on the simulator.
+* [Setting up your printer](https://vvuk.github.io/kiseki/user/02-setting-up-your-printer.html):
+  from a fresh install to the first print.
+* [Migrating from Klipper](https://vvuk.github.io/kiseki/user/02a-migrating-from-klipper.html):
+  moving a printer over, and the way back.
+
+## Try it without a printer
+
+Kiseki includes a simulator that runs a complete printer on your computer.
+Start a simulated Sovol Zero:
+
+```sh
+ks-printer serve --config ~/kiseki/configs/printers/sovol-zero.kdl --sim
+```
+
+If you installed the service, stop it first with
+`systemctl --user stop kiseki`. Then open `http://127.0.0.1:8780/` in a
+browser on the same computer, or `http://<this computer>:8780/` from another
+one on the network. The password is `kiseki` until you set your own. Press
+**Home all** in the Toolhead panel; after that you can move the toolhead,
+heat, and upload and print a G-code file. Ctrl-C in the terminal stops the
+printer.
+
+In a second terminal, `ks status` shows the printer's state and `ks console`
+gives a G-code prompt.
+
+## What it does
+
+* **Printers:** cartesian and CoreXY, with one or more boards connected by
+  USB, CAN or UART.
+* **Motion:** input shaping, with resonances measured by an accelerometer,
+  and pressure advance.
+* **Homing and levelling:** endstops, sensorless homing, eddy probes, load
+  cells and switch probes; bed mesh, Z tilt and quad gantry levelling.
+* **Interfaces:** a [web interface](https://vvuk.github.io/kiseki/user/07-web-interface.html),
+  a [terminal interface](https://vvuk.github.io/kiseki/user/08-terminal-interface.html),
+  a [touchscreen interface](https://vvuk.github.io/kiseki/user/09-touchscreen-interface.html)
+  and [`ks`](https://vvuk.github.io/kiseki/user/10-ks-tool.html) for the command line.
+* **Flashing:** `ks-fw` builds the firmware from your printer's config and
+  flashes it. With the Katapult bootloader you can switch between Kiseki
+  and Klipper/Kalico.
+* **Extending:** [macros](https://vvuk.github.io/kiseki/user/12-macros.html)
+  and [plugins](https://vvuk.github.io/kiseki/user/15-writing-a-plugin.html).
+
+## Supported hardware
+
+Kiseki comes with configs for the Sovol Zero, the Sovol SV06 ACE, an Ender 3
+with a BTT SKR Mini E3 V3.0, and a Voron Trident with a BTT Manta M8P and an
+EBB36 toolhead.
+[Hardware status](https://vvuk.github.io/kiseki/user/14e-hardware-status.html)
+lists the printers, boards and features, and the state of each. To add
+another printer, write a config for it, and a board file for each board that
+has none. The boards' chips must be ones that Kiseki supports.
+
+Work on the Trident and the Sovol SV08 comes next.
 
 ## Wait, is this all AI generated?!?
 
@@ -23,71 +106,18 @@ There's unfortunately still a lot of "AI text" in the UI and in the documentatio
 though. I'm slowly eradicating and cleaning that up, but I figured rough AI
 documentation is better than no documentation.
 
-## Status
-
-Kiseki is an early project, meant for people willing to test it.
-[Hardware status](https://vvuk.github.io/kiseki/user/14e-hardware-status.html) lists
-the printers, boards and features. A Trident with a BTT Manta main board and an
-EBB36 toolhead is coming next. I'll be looking at a SV08 after that (so Voron
-2.4-like), as well as a SV06 ACE (dual-Z bedslinger).
-Adding support for additional printers is straightforward, as long as the MCU
-is supported.
-
-All components also have a full simulator, so it's possible to test and explore
-without needing to run on hardware.
-
-Kiseki supports the Katapult bootloader, meaning it is easy to switch back and forth
-between Kiseki and Klipper/Kalico.
-
-## Install
-
-On 64-bit Linux (x86 or ARM, glibc 2.31 or newer: Debian 11 or newer, or
-the 64-bit Raspberry Pi OS) or on a Mac with Apple silicon:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/vvuk/kiseki/main/scripts/install.sh | bash
-```
-
-This installs the latest release into `~/kiseki` and puts `~/kiseki/bin`
-on your `PATH`; open a new shell afterwards. To install a particular
-release or a pre-release, add `KISEKI_VERSION=<tag>` before `bash`.
-[Getting started](https://vvuk.github.io/kiseki/user/01-getting-started.html) explains the rest, and
-[Setting up your printer](https://vvuk.github.io/kiseki/user/02-setting-up-your-printer.html)
-goes through a real one.
-
-## Try it on the simulator
-
-You need no printer. Every shipped printer config also runs on simulated
-boards, which run the same device logic as the firmware. Start the
-printer daemon on a simulated Sovol Zero:
-
-```sh
-ks-printer serve --config ~/kiseki/configs/printers/sovol-zero.kdl --sim
-```
-
-If you installed the service, stop it first with
-`systemctl --user stop kiseki`. The daemon keeps running in this
-terminal; Ctrl-C stops it.
-
-Then open the web interface at `http://127.0.0.1:8780/` in a browser on
-the same computer, or at `http://<this computer>:8780/` from another
-one. The password is `kiseki` until you set your own. Press
-**Home all** in the Toolhead panel. After that you can move the toolhead, heat, and upload
-and print a G-code file.
-
-The same printer answers on the command line. In a second terminal, try
-`ks status`, or `ks console` for a G-code prompt.
-[A first session on the simulator](https://vvuk.github.io/kiseki/user/01-getting-started.html#a-first-session-on-the-simulator)
-goes further.
-
 ## Documentation
 
-* The [user guide](https://vvuk.github.io/kiseki/user/) explains how to install Kiseki,
-  describe your printer, flash its boards and print.
-* The [developer guide](https://vvuk.github.io/kiseki/dev/) explains how Kiseki works
-  inside. [`docs/overview.md`](docs/overview.md) is the place to start,
-  and [`docs/decisions.md`](docs/decisions.md) records what is decided.
-* The firmware is described in [`fw/README.md`](fw/README.md).
+The guides are on the [website](https://vvuk.github.io/kiseki/):
+
+* The [user guide](https://vvuk.github.io/kiseki/user/) explains how to install
+  Kiseki, describe your printer, flash its boards and print.
+* The [developer guide](https://vvuk.github.io/kiseki/dev/) explains how Kiseki
+  works inside.
+
+In this repository, [`docs/overview.md`](docs/overview.md) is the place to
+start with the design, [`docs/decisions.md`](docs/decisions.md) records what
+is decided, and [`fw/README.md`](fw/README.md) describes the firmware.
 
 ## Building from source
 
@@ -96,12 +126,13 @@ linker. From the repository root:
 
 ```sh
 cargo build --release -p kiseki-printer -p kiseki-cli -p kiseki-tui -p kiseki-device
+rustup target add thumbv6m-none-eabi
 cargo fw build --config configs/printers/ender3-skr-mini-eddy.kdl --device main
 ```
 
 The programs are then in `target/release/`, and `cargo fw` builds and
-flashes firmware. [`docs/development.md`](docs/development.md) lists what firmware and the
-web interface need, and explains the checks and tests.
+flashes firmware. [`docs/development.md`](docs/development.md) lists what
+firmware and the web interface need, and explains the checks and tests.
 
 ## Licence
 
