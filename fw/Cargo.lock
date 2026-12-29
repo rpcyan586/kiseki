@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-board"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kdl",
  "kiseki-kdl",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-core"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "embassy-time",
  "embedded-io-async 0.7.0",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-f042"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-rp"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1169,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-stm32"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-support"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "critical-section",
  "defmt 1.2.0",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-kdl"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kdl",
  "kiseki-term",
@@ -1220,18 +1220,18 @@ dependencies = [
 
 [[package]]
 name = "kiseki-link"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "defmt 1.2.0",
 ]
 
 [[package]]
 name = "kiseki-motion-eval"
-version = "0.1.0"
+version = "0.2.4"
 
 [[package]]
 name = "kiseki-proto"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "defmt 1.2.0",
  "postcard",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-term"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "anstream",
  "anstyle",

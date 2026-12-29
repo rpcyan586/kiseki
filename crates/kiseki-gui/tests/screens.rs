@@ -591,7 +591,14 @@ fn more_display_800x480() {
     g.message(UiMsg::Session(SessionUi::Extra(Box::new(extra()))));
     g.message(UiMsg::Session(SessionUi::State(Box::new(fixture("idle")))));
     g.app().set_screen(5);
-    g.app().global::<ui::More>().set_page(4);
+    let more = g.app().global::<ui::More>();
+    more.set_page(4);
+    assert_eq!(
+        more.get_display().as_str(),
+        concat!("ks-gui ", env!("CARGO_PKG_VERSION"))
+    );
+    // A fixed version, so that a release does not change the picture.
+    more.set_display("ks-gui 0.1.0".into());
     settle(&mut g);
     snapshot("more-display-800x480.png", g.frame());
 }

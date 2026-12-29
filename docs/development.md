@@ -782,7 +782,7 @@ What the programs print is read by a person at a terminal, so it is short
   line says what happened, not why the tool decided it.
 - A blank line between phases; never repeat what an earlier line already
   said (the device path, the id, the image).
-- A banner of one line per program (`Kiseki Printer 0.1`), then what it
+- A banner of one line per program (`Kiseki Printer 0.2.4`), then what it
   works on (`Using config: <path>`).
 - Three styles, through `kiseki-term` (`bold`, `notice`, `failure`, on
   `anstyle`): **bold** for the thing the line is about (a path, a device,
@@ -991,7 +991,11 @@ tag `v*` builds the package for `x86_64-unknown-linux-gnu.2.31`,
 `aarch64-unknown-linux-gnu.2.31` and `aarch64-apple-darwin`, and the
 `fw-deps` package, named by the tag (`--id`), and publishes them with
 their `SHA256SUMS` as the tag's GitHub release. All files are attached before the release is published, so
-that GitHub's immutable releases can be on. To write the release notes
+that GitHub's immutable releases can be on. Before the tag, set the
+release's number as `version` in the root `Cargo.toml` and `fw/Cargo.toml`,
+with the lock files (`cargo metadata` in the root, `fw/` and
+`fw/step-time-bench/` updates them), and land it: the programs and the
+firmware show that number. To write the release notes
 first, save the release as a draft, then push the tag: the workflow fills
 the draft and you publish it. Do not publish a release by hand before the
 workflow has run: with immutable releases it can take no files any more.

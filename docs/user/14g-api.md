@@ -16,7 +16,7 @@ echo '{"id":1,"method":"state.get"}' | nc -U "$XDG_RUNTIME_DIR/kiseki.sock"
 ```
 
 ```text
-{"type":"hello","api":0,"daemon":"0.1.0","printer":"ender3-skr-mini-test-fixture","instance":"...","methods":[...]}
+{"type":"hello","api":0,"daemon":"0.2.4","printer":"ender3-skr-mini-test-fixture","instance":"...","methods":[...]}
 > {"id":1,"method":"gcode.run","params":{"line":"M114"}}
 {"id":1,"result":{"output":["X:50.0000 Y:50.0000 Z:3.9991 E:0.0000"],"machine":"ready (motors enabled)"},"seq":412}
 > {"id":2,"method":"subscribe","params":{"topics":["event"]}}

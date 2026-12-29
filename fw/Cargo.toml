@@ -7,7 +7,7 @@ members = ["kiseki-fw-stm32", "kiseki-fw-f042", "kiseki-fw-rp", "kiseki-fw-suppo
 default-members = ["kiseki-fw-stm32", "kiseki-fw-f042", "kiseki-fw-support"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.95"
 publish = false

@@ -2826,7 +2826,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kiseki-api"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "schemars",
  "serde",
@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-board"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kdl",
  "kiseki-kdl",
@@ -2849,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-cli"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-config"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-api",
  "kiseki-board",
@@ -2885,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-device"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-ext"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-api",
  "nix 0.26.4",
@@ -2914,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-flash"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-board",
  "kiseki-host",
@@ -2937,7 +2937,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-core"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "critical-section",
  "embassy-time",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-support"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "embedded-hal-async",
  "kiseki-board",
@@ -2962,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fwbuild"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-api",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-gcode"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-api",
  "kiseki-config",
@@ -3000,7 +3000,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-gui"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "evdev",
@@ -3023,7 +3023,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-host"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-fw-core",
  "kiseki-fw-support",
@@ -3045,14 +3045,14 @@ dependencies = [
 
 [[package]]
 name = "kiseki-httpd"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "tungstenite",
 ]
 
 [[package]]
 name = "kiseki-kdl"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kdl",
  "kiseki-term",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-link"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "defmt",
  "kiseki-time",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-linux"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-fw-core",
@@ -3090,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-machine"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-api",
  "kiseki-board",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-monitor"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "flate2",
  "kiseki-httpd",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-moonraker"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-api",
@@ -3143,14 +3143,14 @@ dependencies = [
 
 [[package]]
 name = "kiseki-motion-eval"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "kiseki-printer"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-api",
@@ -3183,7 +3183,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-proto"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "defmt",
  "postcard",
@@ -3195,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-sim"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-board",
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-stage"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-stage",
  "libloading",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-telemetry"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-term"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "anstream",
  "anstyle",
@@ -3238,15 +3238,15 @@ dependencies = [
 
 [[package]]
 name = "kiseki-thermal"
-version = "0.1.0"
+version = "0.2.4"
 
 [[package]]
 name = "kiseki-time"
-version = "0.1.0"
+version = "0.2.4"
 
 [[package]]
 name = "kiseki-tui"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "flate2",
@@ -3268,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-uf2"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "clap",
  "kiseki-proto",

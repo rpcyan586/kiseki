@@ -405,7 +405,7 @@ while no host was listening. On the simulated device, shortened:
 
 ```text
 $ ks-device --sim identify
-id sim  build hash 0000000000000000  image id none  firmware 0.1.0  compatible
+id sim  build hash 0000000000000000  image id none  firmware 0.2.4  compatible
 DeviceInfo {
     schema_hash: 13590743651427879034,
     protocol_version: 12,
@@ -526,8 +526,8 @@ goes into a printer config's `link ... id=`.
 ```text
 $ ks-device devices --sim-bus 2
 simulated CAN bus (passive scan, 86 ms bus time): 2 device(s)
-  key 9b497f938e84  node  -  id sim-2  build hash 0000000000000000  image id none  firmware 0.1.0  compatible
-  key d93d615feb9f  node  0  id sim-1  build hash 0000000000000000  image id none  firmware 0.1.0  compatible
+  key 9b497f938e84  node  -  id sim-2  build hash 0000000000000000  image id none  firmware 0.2.4  compatible
+  key d93d615feb9f  node  0  id sim-1  build hash 0000000000000000  image id none  firmware 0.2.4  compatible
 ```
 
 `board check FILE` loads a board file and prints a summary and its

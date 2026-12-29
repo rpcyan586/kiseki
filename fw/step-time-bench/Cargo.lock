@@ -76,14 +76,14 @@ dependencies = [
 
 [[package]]
 name = "kiseki-fw-support"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "kiseki-proto",
 ]
 
 [[package]]
 name = "kiseki-proto"
-version = "0.1.0"
+version = "0.2.4"
 dependencies = [
  "postcard",
  "postcard-rpc",

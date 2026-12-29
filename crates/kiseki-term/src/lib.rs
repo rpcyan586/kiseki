@@ -113,15 +113,11 @@ pub fn plain(s: &str) -> String {
     anstream::adapter::strip_str(s).to_string()
 }
 
-/// `Kiseki <Program> <major.minor>`, the first line of a program that
-/// prints a startup block (`program`: `Printer`, `Firmware Tool`). The
-/// version is this package's, which is the workspace's.
+/// `Kiseki <Program> <version>`, the first line of a program that prints a
+/// startup block (`program`: `Printer`, `Firmware Tool`). The version is
+/// this package's, which is the workspace's.
 pub fn banner(program: &str) -> String {
-    let v = env!("CARGO_PKG_VERSION");
-    format!(
-        "Kiseki {program} {}",
-        v.rsplit_once('.').map_or(v, |(major_minor, _)| major_minor)
-    )
+    format!("Kiseki {program} {}", env!("CARGO_PKG_VERSION"))
 }
 
 /// A block of `label: value` lines, the labels bold and right-aligned on
@@ -159,10 +155,11 @@ mod tests {
     }
 
     #[test]
-    fn banner_is_major_minor() {
-        let b = banner("Printer");
-        assert!(b.starts_with("Kiseki Printer "));
-        assert_eq!(b.matches('.').count(), 1, "{b}");
+    fn banner_has_the_whole_version() {
+        assert_eq!(
+            banner("Printer"),
+            concat!("Kiseki Printer ", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
