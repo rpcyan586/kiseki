@@ -900,6 +900,13 @@ EOF
             say "To have it start at boot, without a login:"
             say "  loginctl enable-linger"
         fi
+        # LimitRTPRIO in a user unit cannot go above the user manager's own
+        # limit, which pam_limits sets when the manager starts.
+        if [ -n "$enabled" ] && [ "$("$sysctl" --user show --property=DefaultLimitRTPRIO --value 2>/dev/null)" = 0 ]; then
+            say "To let its motion and link threads run at real-time priority, run this,"
+            say "then restart the computer:"
+            say "  echo '$(id -un) - rtprio 50' | sudo tee /etc/security/limits.d/kiseki.conf"
+        fi
     fi
     if [ -n "$G_RESTART" ] && [ -n "$empty" ]; then
         G_RESTART=
